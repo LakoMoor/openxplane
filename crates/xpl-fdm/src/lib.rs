@@ -1,0 +1,1479 @@
+use glam::{Quat, Vec3};
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use xpl_dataref::DataRefStore;
+use xpl_formats::{resolve_airfoil_path, AcfAircraft, AcfGear, Airfoil, EngineKind};
+use xpl_world::IsaAtmosphere;
+
+const GRAVITY: f32 = 9.80665;
+
+/// Pilot control inputs in normalized ranges.
+#[derive(Debug, Clone, Copy)]
+pub struct FlightControls {
+    /// -1.0 (nose down) to +1.0 (nose up)
+    pub pitch: f32,
+    /// -1.0 (roll left) to +1.0 (roll right)
+    pub roll: f32,
+    /// -1.0 (yaw left) to +1.0 (yaw right)
+    pub yaw: f32,
+    /// 0.0 to 1.0
+    pub throttle: f32,
+    /// Fuel mixture 0.0 (cutoff) to 1.0 (full rich)
+    pub mixture: f32,
+    /// 0.0 to 1.0
+    pub flaps: f32,
+    /// Landing gear handle (true = down, false = up for retractable gear)
+    pub gear_down: bool,
+    /// Speedbrakes / spoilers (0.0 retracted .. 1.0 full)
+    pub speedbrakes: f32,
+    /// Reverse thrust toggle (active on ground for jets/turboprops)
+    pub reverse_thrust: bool,
+    /// 0.0 to 1.0
+    pub brakes: f32,
+    /// Pitch trim (-0.5 to +0.5)
+    pub pitch_trim: f32,
+    /// Canopy / cabin doors open ratio (0.0 closed .. 1.0 open)
+    pub canopy_open: f32,
+    /// Cockpit electrical / lighting / engine switches (0.0 or 1.0)
+    pub fuel_pump: bool,
+    pub pitot_heat: bool,
+    pub beacon_light: bool,
+    pub landing_light: bool,
+    pub nav_light: bool,
+    pub strobe_light: bool,
+    pub taxi_light: bool,
+    pub alt_static_air: f32,
+    pub instrument_brightness: f32,
+    pub panel_brightness: f32,
+}
+
+impl Default for FlightControls {
+    fn default() -> Self {
+        Self {
+            pitch: 0.0,
+            roll: 0.0,
+            yaw: 0.0,
+            throttle: 0.0,
+            mixture: 1.0,
+            flaps: 0.0,
+            gear_down: true,
+            speedbrakes: 0.0,
+            reverse_thrust: false,
+            brakes: 0.5,
+            pitch_trim: 0.05,
+            canopy_open: 0.0,
+            fuel_pump: true,
+            pitot_heat: false,
+            beacon_light: true,
+            landing_light: false,
+            nav_light: true,
+            strobe_light: false,
+            taxi_light: false,
+            alt_static_air: 0.0,
+            instrument_brightness: 0.85,
+            panel_brightness: 0.85,
+        }
+    }
+}
+
+impl FlightControls {
+    /// Apply a 3D cockpit manipulator write to the corresponding flight control or switch.
+    pub fn apply_cockpit_dataref(&mut self, dataref: &str, value: f32) {
+        match dataref {
+            "sim/cockpit2/engine/actuators/throttle_ratio[0]" => {
+                self.throttle = value.clamp(0.0, 1.0);
+            }
+            "sim/cockpit2/engine/actuators/mixture_ratio[0]" => {
+                self.mixture = value.clamp(0.0, 1.0);
+            }
+            "sim/cockpit2/controls/flap_ratio" => {
+                self.flaps = value.clamp(0.0, 1.0);
+            }
+            "sim/cockpit2/controls/elevator_trim" => {
+                self.pitch_trim = value.clamp(-0.5, 0.5);
+            }
+            "sim/cockpit2/controls/yoke_pitch_ratio" => {
+                self.pitch = value.clamp(-1.0, 1.0);
+            }
+            "sim/cockpit2/controls/yoke_roll_ratio" => {
+                self.roll = value.clamp(-1.0, 1.0);
+            }
+            "sim/cockpit2/controls/yoke_heading_ratio" => {
+                self.yaw = value.clamp(-1.0, 1.0);
+            }
+            "sim/cockpit2/switches/canopy_open"
+            | "sim/flightmodel2/misc/canopy_open_ratio[0]" => {
+                self.canopy_open = value.clamp(0.0, 1.0);
+            }
+            "sim/cockpit2/engine/actuators/fuel_pump_on[0]" => {
+                self.fuel_pump = value >= 0.5;
+            }
+            "sim/cockpit2/ice/ice_pitot_heat_on_pilot" => {
+                self.pitot_heat = value >= 0.5;
+            }
+            "sim/cockpit2/switches/beacon_on" => {
+                self.beacon_light = value >= 0.5;
+            }
+            "sim/cockpit2/switches/landing_lights_on" => {
+                self.landing_light = value >= 0.5;
+            }
+            "sim/cockpit2/switches/navigation_lights_on" => {
+                self.nav_light = value >= 0.5;
+            }
+            "sim/cockpit2/switches/strobe_lights_on" => {
+                self.strobe_light = value >= 0.5;
+            }
+            "sim/cockpit2/switches/taxi_light_on" => {
+                self.taxi_light = value >= 0.5;
+            }
+            "sim/cockpit2/switches/alternate_static_air_ratio" => {
+                self.alt_static_air = value.clamp(0.0, 1.0);
+            }
+            "sim/cockpit2/switches/instrument_brightness_ratio[0]" => {
+                self.instrument_brightness = value.clamp(0.0, 1.0);
+            }
+            "sim/cockpit2/switches/panel_brightness_ratio[0]" => {
+                self.panel_brightness = value.clamp(0.0, 1.0);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct BladeElement {
+    /// Element aerodynamic center relative to CG in body coords (+X right, +Y up, +Z aft)
+    pos_rel_cg: Vec3,
+    /// Unit normal of the lifting surface in body coords
+    normal_body: Vec3,
+    /// Element planform area (m^2)
+    area_m2: f32,
+    chord_m: f32,
+    incidence_deg: f32,
+    side_mult: f32,
+    has_aileron: bool,
+    has_elevator: bool,
+    has_rudder: bool,
+    has_flap: bool,
+    airfoil_idx: usize,
+}
+
+#[derive(Debug, Clone)]
+struct GearStrut {
+    /// Wheel contact point at zero compression, relative to CG in body coords
+    wheel_rel_cg: Vec3,
+    tire_radius_m: f32,
+    spring_k: f32,
+    damper_c: f32,
+    has_brakes: bool,
+    max_steer_deg: f32,
+    compression_m: f32,
+    steer_deg: f32,
+    wheel_angle_deg: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WeatherState {
+    /// Wind speed in meters per second
+    pub wind_speed_mps: f32,
+    /// Meteorological wind direction (degrees clockwise from North, direction wind blows FROM)
+    pub wind_from_deg: f32,
+    /// Local time of day in hours (0.0..24.0)
+    pub time_of_day_hours: f32,
+}
+
+impl Default for WeatherState {
+    fn default() -> Self {
+        Self {
+            wind_speed_mps: 3.0,
+            wind_from_deg: 210.0,
+            time_of_day_hours: 10.5,
+        }
+    }
+}
+
+impl WeatherState {
+    /// World-space wind velocity vector (+X East, +Y Up, -Z North) in m/s.
+    pub fn wind_velocity_world(&self) -> Vec3 {
+        // Wind FROM theta blows TOWARD theta + 180
+        let to_rad = (self.wind_from_deg + 180.0).to_radians();
+        Vec3::new(
+            to_rad.sin() * self.wind_speed_mps,
+            0.0,
+            -to_rad.cos() * self.wind_speed_mps,
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AutopilotState {
+    pub engaged: bool,
+    pub hdg_hold: bool,
+    pub target_hdg_deg: f32,
+    pub alt_hold: bool,
+    pub target_alt_ft: f32,
+    pub nav_track: bool,
+    pub nav_bearing_deg: f32,
+    /// Coupled ILS Localizer + 3.0° Glideslope approach mode
+    pub ils_coupled: bool,
+    /// Lateral localizer deviation in CDI dots (-2.5 left .. +2.5 right)
+    pub ils_loc_dots: f32,
+    /// Vertical glideslope deviation in CDI dots (-2.5 low .. +2.5 high)
+    pub ils_gs_dots: f32,
+    pub ils_runway_hdg_deg: f32,
+}
+
+impl Default for AutopilotState {
+    fn default() -> Self {
+        Self {
+            engaged: false,
+            hdg_hold: true,
+            target_hdg_deg: 160.0,
+            alt_hold: true,
+            target_alt_ft: 2500.0,
+            nav_track: false,
+            nav_bearing_deg: 160.0,
+            ils_coupled: false,
+            ils_loc_dots: 0.0,
+            ils_gs_dots: 0.0,
+            ils_runway_hdg_deg: 160.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FuelSelector {
+    Off,
+    Left,
+    Both,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AircraftSystems {
+    pub battery_on: bool,
+    pub alternator_on: bool,
+    pub avionics_on: bool,
+    pub apu_on: bool,
+    pub starter_on: bool,
+    pub engine_running: bool,
+    pub bus_volts: f32,
+    pub hydraulic_psi: f32,
+    pub fuel_selector: FuelSelector,
+}
+
+impl Default for AircraftSystems {
+    fn default() -> Self {
+        Self {
+            battery_on: true,
+            alternator_on: true,
+            avionics_on: true,
+            apu_on: false,
+            starter_on: false,
+            engine_running: true,
+            bus_volts: 28.0,
+            hydraulic_psi: 3000.0,
+            fuel_selector: FuelSelector::Both,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForceKind {
+    Lift,
+    Drag,
+    Thrust,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ForceVector {
+    pub origin_world: Vec3,
+    pub force_world: Vec3,
+    pub kind: ForceKind,
+}
+
+/// Live 6-DOF flight state & telemetry.
+#[derive(Debug, Clone)]
+pub struct FlightState {
+    /// World position of aircraft CG (+X East, +Y Up, -Z North) in meters
+    pub position_m: Vec3,
+    /// Orientation quaternion (body -> world)
+    pub orientation: Quat,
+    /// Linear velocity in world frame (m/s)
+    pub velocity_world: Vec3,
+    /// Angular velocity in body frame (rad/s): +x pitch up, +y yaw left, +z roll left
+    pub omega_body: Vec3,
+    /// Engine / propeller RPM
+    pub prop_rpm: f32,
+    /// Propeller rotation angle (deg) for OBJ8 animation
+    pub prop_angle_deg: f32,
+    /// True if at least one landing gear wheel is touching the ground
+    pub on_ground: bool,
+    /// Indicated airspeed in knots
+    pub ias_kts: f32,
+    /// True airspeed in m/s
+    pub tas_mps: f32,
+    /// Angle of attack (deg)
+    pub aoa_deg: f32,
+    /// Sideslip angle (deg)
+    pub beta_deg: f32,
+    /// Vertical speed (feet per minute)
+    pub vsi_fpm: f32,
+    /// Heading (0..360 deg clockwise from North)
+    pub heading_deg: f32,
+    /// Pitch angle (deg, positive nose up)
+    pub pitch_deg: f32,
+    /// Bank/roll angle (deg, positive right wing down)
+    pub roll_deg: f32,
+    /// Ground elevation under the aircraft (m)
+    pub ground_elev_m: f32,
+    /// Current fuel remaining (kg)
+    pub fuel_kg: f32,
+    /// Maximum fuel capacity (kg)
+    pub fuel_max_kg: f32,
+    /// Instantaneous fuel flow (kg/s)
+    pub fuel_flow_kg_s: f32,
+}
+
+impl FlightState {
+    pub fn altitude_agl_m(&self) -> f32 {
+        (self.position_m.y - self.ground_elev_m).max(0.0)
+    }
+
+    pub fn altitude_msl_ft(&self, airport_elev_m: f32) -> f32 {
+        (self.position_m.y + airport_elev_m) / 0.3048
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FailureState {
+    pub engine_fail: bool,
+    pub electrical_fail: bool,
+    pub pitot_blocked: bool,
+    pub flaps_jammed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReplayFrame {
+    pub position_m: Vec3,
+    pub orientation: Quat,
+    pub ias_kts: f32,
+    pub prop_rpm: f32,
+    pub prop_angle_deg: f32,
+    pub pitch_deg: f32,
+    pub roll_deg: f32,
+    pub heading_deg: f32,
+    pub vsi_fpm: f32,
+    pub gear_deploy_ratio: f32,
+    pub flaps: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReplayRecorder {
+    pub frames: VecDeque<ReplayFrame>,
+    pub max_frames: usize,
+}
+
+impl Default for ReplayRecorder {
+    fn default() -> Self {
+        Self {
+            frames: VecDeque::with_capacity(3600),
+            max_frames: 3600,
+        }
+    }
+}
+
+impl ReplayRecorder {
+    pub fn record(&mut self, frame: ReplayFrame) {
+        if self.frames.len() >= self.max_frames {
+            self.frames.pop_front();
+        }
+        self.frames.push_back(frame);
+    }
+
+    pub fn clear(&mut self) {
+        self.frames.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    pub fn get(&self, idx: usize) -> Option<&ReplayFrame> {
+        self.frames.get(idx)
+    }
+}
+
+pub struct BladeElementFdm {
+    pub aircraft_name: String,
+    pub empty_plus_pilot_kg: f32,
+    pub payload_kg: f32,
+    pub mass_kg: f32,
+    pub inertia_body: Vec3,
+    pub cg_m: Vec3,
+    pub engine_kind: EngineKind,
+    pub num_engines: usize,
+    pub max_power_watts: f32,
+    pub max_thrust_lbf: f32,
+    pub max_reverse_ratio: f32,
+    pub has_retract_gear: bool,
+    pub is_helicopter: bool,
+    pub gear_deploy_ratio: f32,
+    pub n1_pct: f32,
+    pub design_prop_rpm: f32,
+    pub gear_rest_height_m: f32,
+    airfoils: Vec<Airfoil>,
+    elements: Vec<BladeElement>,
+    gears: Vec<GearStrut>,
+    pub weather: WeatherState,
+    pub autopilot: AutopilotState,
+    pub systems: AircraftSystems,
+    pub failures: FailureState,
+    pub replay: ReplayRecorder,
+    pub force_vectors: Vec<ForceVector>,
+    pub state: FlightState,
+    last_flaps_cmd: f32,
+}
+
+impl BladeElementFdm {
+    pub fn from_acf(acf: &AcfAircraft, xplane_dir: &Path, aircraft_dir: &Path) -> Self {
+        let mut airfoils: Vec<Airfoil> = Vec::new();
+        let mut afl_cache: HashMap<String, usize> = HashMap::new();
+
+        let mut load_airfoil = |filename: &str| -> usize {
+            if let Some(&idx) = afl_cache.get(filename) {
+                return idx;
+            }
+            let afl = resolve_airfoil_path(xplane_dir, aircraft_dir, filename)
+                .and_then(|p| Airfoil::from_file(&p).ok())
+                .unwrap_or_else(Airfoil::default_symmetric);
+            let idx = airfoils.len();
+            airfoils.push(afl);
+            afl_cache.insert(filename.to_string(), idx);
+            idx
+        };
+
+        let mut elements = Vec::new();
+        for wing in &acf.wings {
+            let afl_idx = load_airfoil(&wing.airfoil_root);
+            let n = wing.elements.max(1);
+            let dspan = wing.semi_len_m / (n as f32);
+            let dih = wing.dihedral_deg.to_radians();
+            let sweep = wing.sweep_deg.to_radians();
+
+            // Span direction vector in body frame (+X right, +Y up, +Z aft)
+            let span_dir = Vec3::new(
+                wing.side_mult * dih.cos() * sweep.cos(),
+                dih.sin(),
+                sweep.sin(),
+            )
+            .normalize_or_zero();
+
+            // Wing surface normal: perpendicular to span and forward (-Z)
+            // For horizontal right wing (side=+1, dih=0): span=(1,0,0), fwd=(0,0,-1) => normal=(0,1,0)
+            // For horizontal left wing (side=-1, dih=0): span=(-1,0,0) => normal=(0,1,0)
+            // For vertical fin (dih=90 deg): span=(0,1,0) => normal=(+1,0,0) or (-1,0,0)
+            let normal_body = if dih.cos().abs() < 0.25 {
+                // Vertical stabilizer
+                Vec3::new(1.0, 0.0, 0.0)
+            } else {
+                Vec3::new(-wing.side_mult * dih.sin(), dih.cos(), 0.0).normalize_or_zero()
+            };
+
+            for i in 0..n {
+                let frac = (i as f32 + 0.5) / (n as f32);
+                let chord = wing.root_chord_m + (wing.tip_chord_m - wing.root_chord_m) * frac;
+                let pos_acf = wing.root_pos_m + span_dir * (frac * wing.semi_len_m);
+                let pos_rel_cg = pos_acf - acf.cg_m;
+
+                elements.push(BladeElement {
+                    pos_rel_cg,
+                    normal_body,
+                    area_m2: (chord * dspan).max(0.01),
+                    chord_m: chord.max(0.1),
+                    incidence_deg: wing.incidence_deg,
+                    side_mult: wing.side_mult,
+                    has_aileron: wing.aileron_mask.get(i).copied().unwrap_or(false),
+                    has_elevator: wing.elevator_mask.get(i).copied().unwrap_or(false),
+                    has_rudder: wing.rudder_mask.get(i).copied().unwrap_or(false),
+                    has_flap: wing.flap_mask.get(i).copied().unwrap_or(false),
+                    airfoil_idx: afl_idx,
+                });
+            }
+        }
+
+        // Takeoff weight: empty + pilot (~85 kg) + half fuel
+        let empty_plus_pilot_kg = (acf.empty_mass_kg + 85.0).max(300.0);
+        let fuel_max_kg = acf.fuel_max_kg.max(40.0);
+        let fuel_kg = fuel_max_kg * 0.5;
+        let mass_kg = (empty_plus_pilot_kg + fuel_kg)
+            .clamp(350.0, acf.max_mass_kg.max(500.0));
+
+        // Approximate principal moments of inertia scaled by mass (Cessna 172 ~ 1300/1800/2700 kg*m^2)
+        let scale = mass_kg / 1050.0;
+        let inertia_body = Vec3::new(1800.0 * scale, 2600.0 * scale, 1300.0 * scale);
+
+        // Build landing gear struts from ACF (or sensible tricycle fallback)
+        let mut gears: Vec<GearStrut> = acf
+            .gears
+            .iter()
+            .map(|g| gear_from_acf(g, acf.cg_m, mass_kg))
+            .collect();
+        if gears.len() < 3 {
+            gears = default_tricycle_gear(mass_kg);
+        }
+
+        let gear_rest_height_m = gears
+            .iter()
+            .map(|g| -g.wheel_rel_cg.y)
+            .fold(1.0_f32, f32::max);
+
+        let state = FlightState {
+            position_m: Vec3::new(0.0, gear_rest_height_m + 0.05, 0.0),
+            orientation: Quat::IDENTITY,
+            velocity_world: Vec3::ZERO,
+            omega_body: Vec3::ZERO,
+            prop_rpm: 750.0,
+            prop_angle_deg: 0.0,
+            on_ground: true,
+            ias_kts: 0.0,
+            tas_mps: 0.0,
+            aoa_deg: 0.0,
+            beta_deg: 0.0,
+            vsi_fpm: 0.0,
+            heading_deg: 0.0,
+            pitch_deg: 0.0,
+            roll_deg: 0.0,
+            ground_elev_m: 0.0,
+            fuel_kg,
+            fuel_max_kg,
+            fuel_flow_kg_s: 0.0,
+        };
+
+        Self {
+            aircraft_name: acf.name.clone(),
+            empty_plus_pilot_kg,
+            payload_kg: 0.0,
+            mass_kg,
+            inertia_body,
+            cg_m: acf.cg_m,
+            engine_kind: acf.engine_kind,
+            num_engines: acf.num_engines,
+            max_power_watts: acf.max_power_watts,
+            max_thrust_lbf: acf.max_thrust_lbf,
+            max_reverse_ratio: acf.max_reverse_ratio,
+            has_retract_gear: acf.has_retract_gear,
+            is_helicopter: acf.is_helicopter,
+            gear_deploy_ratio: 1.0,
+            n1_pct: 22.0,
+            design_prop_rpm: acf.design_prop_rpm,
+            gear_rest_height_m,
+            airfoils,
+            elements,
+            gears,
+            weather: WeatherState::default(),
+            autopilot: AutopilotState::default(),
+            systems: AircraftSystems::default(),
+            failures: FailureState::default(),
+            replay: ReplayRecorder::default(),
+            force_vectors: Vec::with_capacity(64),
+            state,
+            last_flaps_cmd: 0.0,
+        }
+    }
+
+    pub fn reset_on_runway(&mut self, spawn_xz: Vec3, heading_rad: f32, ground_elev_m: f32) {
+        self.state.position_m = Vec3::new(
+            spawn_xz.x,
+            ground_elev_m + self.gear_rest_height_m - 0.02,
+            spawn_xz.z,
+        );
+        self.state.orientation = Quat::from_rotation_y(-heading_rad);
+        self.state.velocity_world = Vec3::ZERO;
+        self.state.omega_body = Vec3::ZERO;
+        self.state.prop_rpm = 750.0;
+        self.state.on_ground = true;
+        self.state.ground_elev_m = ground_elev_m;
+        self.update_telemetry(0.0);
+    }
+
+    /// Compute live ILS Localizer (lateral) and 3.0° Glideslope (vertical) CDI deviations
+    /// in dots (-2.5..+2.5) relative to the target runway's touchdown zone.
+    pub fn update_ils_deviations(&mut self, rwy_end1: Vec3, rwy_end2: Vec3) {
+        let delta = Vec3::new(rwy_end2.x - rwy_end1.x, 0.0, rwy_end2.z - rwy_end1.z);
+        let len = delta.length().max(100.0);
+        let fwd = delta / len;
+        let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+        let rwy_hdg = (fwd.x.atan2(-fwd.z).to_degrees() + 360.0) % 360.0;
+        self.autopilot.ils_runway_hdg_deg = rwy_hdg;
+
+        let tdz = rwy_end1 + fwd * 300.0;
+        let rel = self.state.position_m - tdz;
+        let dist_before_tdz = (-rel.dot(fwd)).max(20.0);
+        let lat_err_m = rel.dot(right);
+        let loc_angle_deg = (lat_err_m / dist_before_tdz).atan().to_degrees();
+        // Full-scale localizer deflection = ±2.5° -> ±2.5 dots
+        self.autopilot.ils_loc_dots = (loc_angle_deg).clamp(-2.5, 2.5);
+
+        let gs_angle_deg = (rel.y.max(0.0) / dist_before_tdz).atan().to_degrees();
+        // Full-scale glideslope deflection = ±0.7° around 3.0° -> ±2.5 dots
+        self.autopilot.ils_gs_dots = ((gs_angle_deg - 3.0) / 0.28).clamp(-2.5, 2.5);
+    }
+
+    pub fn step(
+        &mut self,
+        dt: f32,
+        controls: &FlightControls,
+        airport_elev_m: f32,
+        datarefs: &mut DataRefStore,
+    ) {
+        let clamped_dt = dt.clamp(0.0001, 0.05);
+        let substeps = 4;
+        let h = clamped_dt / (substeps as f32);
+
+        // Update Electrical, Starter, APU & Hydraulic systems
+        if self.failures.electrical_fail {
+            self.systems.bus_volts = 0.0;
+        } else if self.systems.alternator_on && self.systems.engine_running {
+            self.systems.bus_volts = 28.0;
+        } else if self.systems.apu_on {
+            self.systems.bus_volts = 27.5;
+        } else if self.systems.battery_on {
+            self.systems.bus_volts = 24.0;
+        } else {
+            self.systems.bus_volts = 0.0;
+        }
+        let fuel_ok = self.systems.fuel_selector != FuelSelector::Off
+            && self.state.fuel_kg > 0.01
+            && controls.mixture > 0.05
+            && !self.failures.engine_fail;
+        if !fuel_ok {
+            self.systems.engine_running = false;
+        } else if self.systems.starter_on && self.systems.bus_volts >= 18.0 {
+            self.systems.engine_running = true;
+        }
+        self.systems.hydraulic_psi = if self.systems.engine_running {
+            3000.0
+        } else if self.systems.apu_on {
+            2400.0
+        } else {
+            0.0
+        };
+
+        // Apply autopilot overrides when engaged and airborne
+        let mut eff_controls = *controls;
+        if self.autopilot.engaged && !self.state.on_ground && self.systems.bus_volts >= 18.0 {
+            if self.autopilot.ils_coupled {
+                // Coupled ILS Localizer + 3.0° Glideslope tracking with auto-flare below 15m AGL
+                let intercept_hdg =
+                    (self.autopilot.ils_runway_hdg_deg - self.autopilot.ils_loc_dots * 10.0 + 360.0)
+                        % 360.0;
+                let mut hdg_err = intercept_hdg - self.state.heading_deg;
+                while hdg_err > 180.0 {
+                    hdg_err -= 360.0;
+                }
+                while hdg_err < -180.0 {
+                    hdg_err += 360.0;
+                }
+                let target_bank = (hdg_err * 1.4).clamp(-22.0, 22.0);
+                eff_controls.roll = ((target_bank - self.state.roll_deg) * 0.04).clamp(-0.5, 0.5);
+
+                let agl = self.state.altitude_agl_m();
+                let target_vs_fpm = if agl < 15.0 {
+                    -120.0 // Gentle autoland flare
+                } else {
+                    (-550.0 - self.autopilot.ils_gs_dots * 280.0).clamp(-1100.0, 200.0)
+                };
+                let vs_err = target_vs_fpm - self.state.vsi_fpm;
+                let target_pitch = (vs_err * 0.008 + 1.5).clamp(-8.0, 10.0);
+                eff_controls.pitch =
+                    ((target_pitch - self.state.pitch_deg) * 0.05).clamp(-0.5, 0.5);
+            } else {
+                if self.autopilot.hdg_hold || self.autopilot.nav_track {
+                    let desired_hdg = if self.autopilot.nav_track {
+                        self.autopilot.nav_bearing_deg
+                    } else {
+                        self.autopilot.target_hdg_deg
+                    };
+                    let mut hdg_err = desired_hdg - self.state.heading_deg;
+                    while hdg_err > 180.0 {
+                        hdg_err -= 360.0;
+                    }
+                    while hdg_err < -180.0 {
+                        hdg_err += 360.0;
+                    }
+                    let target_bank = (hdg_err * 1.4).clamp(-25.0, 25.0);
+                    let bank_err = target_bank - self.state.roll_deg;
+                    eff_controls.roll = (bank_err * 0.035).clamp(-0.6, 0.6);
+                }
+                if self.autopilot.alt_hold {
+                    let cur_alt_ft = self.state.altitude_msl_ft(airport_elev_m);
+                    let alt_err_ft = self.autopilot.target_alt_ft - cur_alt_ft;
+                    let target_vs_fpm = (alt_err_ft * 2.5).clamp(-700.0, 700.0);
+                    let vs_err = target_vs_fpm - self.state.vsi_fpm;
+                    let target_pitch = (vs_err * 0.008 + 2.5).clamp(-8.0, 12.0);
+                    let pitch_err = target_pitch - self.state.pitch_deg;
+                    eff_controls.pitch = (pitch_err * 0.05).clamp(-0.5, 0.5);
+                }
+            }
+        }
+
+        // Apply failure overrides (jammed flaps)
+        if self.failures.flaps_jammed {
+            eff_controls.flaps = self.last_flaps_cmd;
+        } else {
+            self.last_flaps_cmd = eff_controls.flaps;
+        }
+
+        // Smooth retractable landing gear transition (0.0 up .. 1.0 down)
+        let target_gear = if !self.has_retract_gear || eff_controls.gear_down || self.state.on_ground {
+            1.0
+        } else {
+            0.0
+        };
+        let gear_rate = 0.25 * clamped_dt; // ~4s full transit
+        if self.gear_deploy_ratio < target_gear {
+            self.gear_deploy_ratio = (self.gear_deploy_ratio + gear_rate).min(target_gear);
+        } else if self.gear_deploy_ratio > target_gear {
+            self.gear_deploy_ratio = (self.gear_deploy_ratio - gear_rate).max(target_gear);
+        }
+
+        for s_idx in 0..substeps {
+            let record_vectors = s_idx + 1 == substeps;
+            self.step_sub(h, &eff_controls, airport_elev_m, record_vectors);
+        }
+
+        self.state.prop_angle_deg =
+            (self.state.prop_angle_deg + self.state.prop_rpm * 6.0 * clamped_dt) % 360.0;
+        self.update_telemetry(airport_elev_m);
+        self.publish_datarefs(&eff_controls, datarefs);
+        self.replay.record(ReplayFrame {
+            position_m: self.state.position_m,
+            orientation: self.state.orientation,
+            ias_kts: self.state.ias_kts,
+            prop_rpm: self.state.prop_rpm,
+            prop_angle_deg: self.state.prop_angle_deg,
+            pitch_deg: self.state.pitch_deg,
+            roll_deg: self.state.roll_deg,
+            heading_deg: self.state.heading_deg,
+            vsi_fpm: self.state.vsi_fpm,
+            gear_deploy_ratio: self.gear_deploy_ratio,
+            flaps: eff_controls.flaps,
+        });
+    }
+
+    fn step_sub(
+        &mut self,
+        dt: f32,
+        controls: &FlightControls,
+        airport_elev_m: f32,
+        record_vectors: bool,
+    ) {
+        let atm = IsaAtmosphere::at_altitude_m(self.state.position_m.y + airport_elev_m);
+        let rho = atm.density_kg_m3;
+        let q_inv = self.state.orientation.inverse();
+        let wind_world = self.weather.wind_velocity_world();
+        // Air-relative velocity of the aircraft in body coordinates
+        let v_body = q_inv * (self.state.velocity_world - wind_world);
+        let omega = self.state.omega_body;
+
+        let mut force_body = Vec3::ZERO;
+        let mut torque_body = Vec3::ZERO;
+        if record_vectors {
+            self.force_vectors.clear();
+        }
+
+        // 1. Blade-element aerodynamic forces & moments
+        let pitch_cmd = (controls.pitch + controls.pitch_trim).clamp(-1.0, 1.0);
+        for el in &self.elements {
+            let v_local = v_body + omega.cross(el.pos_rel_cg);
+            // Forward airspeed component along -Z
+            let v_fwd = -v_local.z;
+            let v_norm = v_local.dot(el.normal_body);
+            let v_2d_sq = v_fwd * v_fwd + v_norm * v_norm;
+            if v_2d_sq < 0.05 {
+                continue;
+            }
+            let v_2d = v_2d_sq.sqrt();
+            let mut alpha_deg = (-v_norm).atan2(v_fwd.max(0.1)).to_degrees() + el.incidence_deg;
+
+            let mut extra_cd = 0.0;
+            if el.has_aileron {
+                // Roll right (+roll): left wing (+AoA), right wing (-AoA)
+                alpha_deg -= controls.roll * 14.0 * el.side_mult;
+            }
+            if el.has_elevator {
+                // Pitch up (+pitch): tail generates downward force (-AoA)
+                alpha_deg -= pitch_cmd * 16.0;
+            }
+            if el.has_rudder {
+                // Yaw right (+yaw): vertical fin pushes tail left (-X)
+                alpha_deg -= controls.yaw * 18.0 * el.normal_body.x.signum();
+            }
+            if el.has_flap {
+                alpha_deg += controls.flaps * 12.0;
+                extra_cd += controls.flaps * 0.05;
+            }
+
+            let (cl_raw, cd_base, cm) = self.airfoils[el.airfoil_idx].sample(alpha_deg);
+            // Aerodynamic Ground Effect within 12m AGL (lift boost + induced drag reduction)
+            let agl = self.state.altitude_agl_m();
+            let ge_factor = (1.0 - (agl / 12.0).clamp(0.0, 1.0)).powi(2);
+            let cl = cl_raw * (1.0 + 0.14 * ge_factor);
+            let cd = (cd_base + extra_cd) * (1.0 - 0.22 * ge_factor);
+            let q_dyn = 0.5 * rho * v_2d_sq;
+
+            let lift_mag = q_dyn * el.area_m2 * cl;
+            let drag_mag = q_dyn * el.area_m2 * cd;
+            let moment_mag = q_dyn * el.area_m2 * el.chord_m * cm;
+
+            // Direction of airflow in the (fwd, normal) plane
+            let air_dir_2d = (Vec3::new(0.0, 0.0, -v_fwd) + el.normal_body * v_norm) / v_2d;
+            let drag_dir = -air_dir_2d;
+            // Lift is perpendicular to airflow in the (fwd, normal) plane, aligned with +normal when v_fwd > 0
+            let lift_dir = (el.normal_body * v_fwd + Vec3::new(0.0, 0.0, v_norm)) / v_2d;
+
+            let f_lift = lift_dir * lift_mag;
+            let f_drag = drag_dir * drag_mag;
+            let f_el = f_lift + f_drag;
+            force_body += f_el;
+            torque_body += el.pos_rel_cg.cross(f_el);
+            if record_vectors {
+                let origin_w = self.state.position_m + self.state.orientation * el.pos_rel_cg;
+                self.force_vectors.push(ForceVector {
+                    origin_world: origin_w,
+                    force_world: self.state.orientation * f_lift,
+                    kind: ForceKind::Lift,
+                });
+                self.force_vectors.push(ForceVector {
+                    origin_world: origin_w,
+                    force_world: self.state.orientation * f_drag,
+                    kind: ForceKind::Drag,
+                });
+            }
+            // Pitching moment about span axis (approximate X for horizontal wings)
+            if el.normal_body.y.abs() > 0.5 {
+                torque_body.x += moment_mag;
+            }
+        }
+
+        // 2. Fuselage parasitic drag (scales with aircraft size, landing gear & speedbrakes) + angular damping
+        let speed = v_body.length();
+        let size_scale = (self.empty_plus_pilot_kg / 900.0).clamp(0.5, 45.0).powf(0.67);
+        let gear_cd = if self.has_retract_gear {
+            0.35 * self.gear_deploy_ratio
+        } else {
+            0.0
+        };
+        let sb_cd = 1.8 * controls.speedbrakes.clamp(0.0, 1.0);
+        if speed > 0.1 {
+            let cd_area = (0.65 + gear_cd + sb_cd) * size_scale;
+            let f_parasitic = -v_body * (0.5 * rho * speed * cd_area);
+            force_body += f_parasitic;
+        }
+        let damp_scale = (self.mass_kg / 1050.0).clamp(0.5, 250.0);
+        torque_body -= omega
+            * Vec3::new(1400.0, 1600.0, 1200.0)
+            * damp_scale
+            * (0.25 + (speed / 50.0).min(2.0));
+
+        // 3. Multi-engine Jet / Turboprop / Piston / Helicopter Rotor propulsion & Fuel burn
+        let has_fuel = self.systems.engine_running
+            && self.systems.fuel_selector != FuelSelector::Off
+            && !self.failures.engine_fail
+            && self.state.fuel_kg > 0.01
+            && controls.mixture > 0.05;
+        let mix_factor = controls.mixture.clamp(0.0, 1.0);
+        let eff_throttle = if has_fuel {
+            controls.throttle * (0.35 + 0.65 * mix_factor)
+        } else {
+            0.0
+        };
+        let (thrust_n, burn_rate) = if self.is_helicopter {
+            // Helicopter Main Rotor (Collective = throttle, Cyclic = pitch/roll, Tail Rotor = yaw)
+            let target_rpm = if has_fuel { 395.0 } else { 0.0 };
+            self.state.prop_rpm += (target_rpm - self.state.prop_rpm) * (2.5 * dt).min(1.0);
+            let rotor_frac = (self.state.prop_rpm / 395.0).clamp(0.0, 1.0);
+            let agl = self.state.altitude_agl_m();
+            let ige_boost = 1.0 + 0.18 * (1.0 - (agl / 10.0).clamp(0.0, 1.0));
+            let max_lift = self.mass_kg * GRAVITY * 1.48 * (rho / 1.225) * ige_boost;
+            let collective_lift = max_lift * eff_throttle * rotor_frac * rotor_frac;
+            // Tilt rotor disc slightly with cyclic stick
+            let cyc_pitch = controls.pitch * 0.14;
+            let cyc_roll = controls.roll * 0.14;
+            force_body.y += collective_lift * (1.0 - 0.5 * (cyc_pitch * cyc_pitch + cyc_roll * cyc_roll));
+            force_body.z += collective_lift * cyc_pitch;
+            force_body.x += collective_lift * cyc_roll;
+            // Cyclic & tail rotor control moments
+            let m_scale = self.mass_kg * 1.8;
+            torque_body.x += controls.pitch * m_scale;
+            torque_body.z -= controls.roll * m_scale;
+            torque_body.y -= controls.yaw * m_scale * 1.2;
+            let burn = if has_fuel { 0.012 + eff_throttle * 0.025 } else { 0.0 };
+            (0.0, burn)
+        } else {
+            match self.engine_kind {
+                EngineKind::Jet | EngineKind::Rocket => {
+                    let target_n1 = if has_fuel {
+                        22.0 + eff_throttle * 78.0
+                    } else {
+                        0.0
+                    };
+                    self.n1_pct += (target_n1 - self.n1_pct) * (1.8 * dt).min(1.0);
+                    self.state.prop_rpm = self.n1_pct * 30.0;
+                    let n1_frac = ((self.n1_pct - 20.0) / 80.0).clamp(0.0, 1.0);
+                    let per_eng_n = if self.max_thrust_lbf > 10.0 {
+                        self.max_thrust_lbf * 4.448_221_6
+                    } else {
+                        self.mass_kg * GRAVITY * 0.30 / (self.num_engines.max(1) as f32)
+                    };
+                    let total_max_n = per_eng_n * (self.num_engines as f32);
+                    let alt_scale = (rho / 1.225).powf(0.75);
+                    let mut t_n = total_max_n * n1_frac.powf(1.6) * alt_scale;
+                    if controls.reverse_thrust && self.state.on_ground && self.max_reverse_ratio > 0.01 {
+                        t_n = -t_n * self.max_reverse_ratio;
+                    }
+                    let idle_burn = if has_fuel { 0.04 * (self.num_engines as f32) } else { 0.0 };
+                    let burn = idle_burn + t_n.abs() * 1.6e-5;
+                    (t_n, burn)
+                }
+                EngineKind::Turboprop | EngineKind::Piston | EngineKind::Electric => {
+                    let target_rpm = if has_fuel {
+                        700.0 + eff_throttle * (self.design_prop_rpm - 700.0)
+                    } else {
+                        0.0
+                    };
+                    self.state.prop_rpm += (target_rpm - self.state.prop_rpm) * (3.0 * dt).min(1.0);
+                    let power_avail =
+                        self.max_power_watts * (self.num_engines as f32) * eff_throttle * (rho / 1.225);
+                    let prop_eff = 0.78;
+                    let v_eff = (-v_body.z).max(16.0);
+                    let t_n = (prop_eff * power_avail) / v_eff;
+                    let idle_burn = if has_fuel {
+                        0.0012 * (self.num_engines as f32)
+                    } else {
+                        0.0
+                    };
+                    let burn = idle_burn + power_avail * 7.5e-8;
+                    (t_n, burn)
+                }
+            }
+        };
+        force_body.z -= thrust_n;
+
+        self.state.fuel_flow_kg_s = burn_rate;
+        self.state.fuel_kg = (self.state.fuel_kg - burn_rate * dt).max(0.0);
+        self.mass_kg = self.empty_plus_pilot_kg + self.payload_kg + self.state.fuel_kg;
+
+        if record_vectors && thrust_n > 1.0 {
+            let nose_w = self.state.position_m + self.state.orientation * Vec3::new(0.0, 0.0, -1.5);
+            self.force_vectors.push(ForceVector {
+                origin_world: nose_w,
+                force_world: self.state.orientation * Vec3::new(0.0, 0.0, -thrust_n),
+                kind: ForceKind::Thrust,
+            });
+        }
+
+        // 4. Gravity (world -> body)
+        let gravity_world = Vec3::new(0.0, -GRAVITY * self.mass_kg, 0.0);
+        let mut force_world = self.state.orientation * force_body + gravity_world;
+
+        // 5. Landing gear ground contact
+        let mut on_ground = false;
+        let ground_y = self.state.ground_elev_m;
+        for gear in &mut self.gears {
+            let wheel_offset_world = self.state.orientation * gear.wheel_rel_cg;
+            let wheel_pos_world = self.state.position_m + wheel_offset_world;
+            gear.steer_deg = if gear.max_steer_deg > 1.0 {
+                controls.yaw * gear.max_steer_deg
+            } else {
+                0.0
+            };
+            if wheel_pos_world.y < ground_y {
+                on_ground = true;
+                let pen = (ground_y - wheel_pos_world.y).min(0.6);
+                gear.compression_m = pen;
+                let vel_wheel_world = self.state.velocity_world
+                    + (self.state.orientation * omega.cross(gear.wheel_rel_cg));
+
+                let fn_up = (gear.spring_k * pen - gear.damper_c * vel_wheel_world.y).max(0.0);
+                let mut f_gear_world = Vec3::new(0.0, fn_up, 0.0);
+
+                // Wheel horizontal velocity in body frame
+                let v_wheel_body = q_inv * vel_wheel_world;
+                let steer_rad = gear.steer_deg.to_radians();
+                let fwd_dir = Vec3::new(steer_rad.sin(), 0.0, -steer_rad.cos());
+                let right_dir = Vec3::new(steer_rad.cos(), 0.0, steer_rad.sin());
+
+                let v_lat = v_wheel_body.dot(right_dir);
+                let v_lon = v_wheel_body.dot(fwd_dir);
+
+                let wheel_omega = v_lon / gear.tire_radius_m.max(0.12);
+                gear.wheel_angle_deg =
+                    (gear.wheel_angle_deg + wheel_omega.to_degrees() * dt).rem_euclid(360.0);
+
+                let mu_lat = 0.85;
+                let f_lat = (-v_lat * 2.5 * fn_up).clamp(-mu_lat * fn_up, mu_lat * fn_up);
+
+                let mu_roll = 0.025 + if gear.has_brakes { controls.brakes * 0.55 } else { 0.0 };
+                let f_lon = (-v_lon * 3.0 * fn_up).clamp(-mu_roll * fn_up, mu_roll * fn_up);
+
+                let f_horiz_body = right_dir * f_lat + fwd_dir * f_lon;
+                f_gear_world += self.state.orientation * f_horiz_body;
+
+                force_world += f_gear_world;
+                let f_gear_body = q_inv * f_gear_world;
+                torque_body += gear.wheel_rel_cg.cross(f_gear_body);
+            } else {
+                gear.compression_m = 0.0;
+            }
+        }
+        self.state.on_ground = on_ground;
+
+        // 6. Semi-implicit Euler integration
+        let accel_world = force_world / self.mass_kg;
+        self.state.velocity_world += accel_world * dt;
+        self.state.position_m += self.state.velocity_world * dt;
+
+        // Safety floor so aircraft never falls through the Earth
+        let min_y = ground_y + 0.5;
+        if self.state.position_m.y < min_y {
+            self.state.position_m.y = min_y;
+            if self.state.velocity_world.y < 0.0 {
+                self.state.velocity_world.y = 0.0;
+            }
+        }
+
+        let alpha_body = Vec3::new(
+            torque_body.x / self.inertia_body.x,
+            torque_body.y / self.inertia_body.y,
+            torque_body.z / self.inertia_body.z,
+        );
+        self.state.omega_body = (self.state.omega_body + alpha_body * dt).clamp(
+            Vec3::splat(-3.5),
+            Vec3::splat(3.5),
+        );
+
+        let omega_q = Quat::from_xyzw(
+            self.state.omega_body.x,
+            self.state.omega_body.y,
+            self.state.omega_body.z,
+            0.0,
+        );
+        let dq = (self.state.orientation * omega_q) * (0.5 * dt);
+        self.state.orientation = (self.state.orientation + dq).normalize();
+    }
+
+    fn update_telemetry(&mut self, airport_elev_m: f32) {
+        let atm = IsaAtmosphere::at_altitude_m(self.state.position_m.y + airport_elev_m);
+        let v_body = self.state.orientation.inverse() * self.state.velocity_world;
+        let tas = v_body.length();
+        self.state.tas_mps = tas;
+        // Indicated airspeed scales with sqrt(rho / rho_0); freezes when Pitot is blocked
+        if !self.failures.pitot_blocked {
+            self.state.ias_kts = tas * (atm.density_kg_m3 / 1.225).sqrt() * 1.9438445;
+        }
+
+        let v_fwd = -v_body.z;
+        self.state.aoa_deg = if v_fwd.abs() > 1.0 {
+            (-v_body.y).atan2(v_fwd).to_degrees()
+        } else {
+            0.0
+        };
+        self.state.beta_deg = if tas > 1.0 {
+            (v_body.x / tas).clamp(-1.0, 1.0).asin().to_degrees()
+        } else {
+            0.0
+        };
+        self.state.vsi_fpm = self.state.velocity_world.y * 196.8504;
+
+        let fwd_world = self.state.orientation * Vec3::NEG_Z;
+        let right_world = self.state.orientation * Vec3::X;
+        let up_world = self.state.orientation * Vec3::Y;
+
+        let hdg = fwd_world.x.atan2(-fwd_world.z).to_degrees();
+        self.state.heading_deg = (hdg + 360.0) % 360.0;
+        self.state.pitch_deg = fwd_world.y.clamp(-1.0, 1.0).asin().to_degrees();
+        self.state.roll_deg = (-right_world.y).atan2(up_world.y).to_degrees();
+    }
+
+    fn publish_datarefs(&self, controls: &FlightControls, dr: &mut DataRefStore) {
+        let prop_disc = if self.state.prop_rpm > 1250.0 { 1.0 } else { 0.0 };
+        for eng in 0..4 {
+            dr.set(
+                &format!("sim/flightmodel2/engines/prop_rotation_angle_deg[{eng}]"),
+                self.state.prop_angle_deg,
+            );
+            dr.set(
+                &format!("sim/flightmodel2/engines/prop_is_disc[{eng}]"),
+                prop_disc,
+            );
+            dr.set(
+                &format!("sim/flightmodel/engine/POINT_tacrad[{eng}]"),
+                self.state.prop_rpm * std::f32::consts::TAU / 60.0,
+            );
+        }
+
+        let ail_deg = controls.roll * 18.0;
+        let elev_deg = -(controls.pitch + controls.pitch_trim) * 20.0;
+        let rudd_deg = controls.yaw * 22.0;
+        let flap_deg = controls.flaps * 35.0;
+
+        for w in 0..16 {
+            let side = if w % 2 == 0 { 1.0 } else { -1.0 };
+            dr.set(&format!("sim/flightmodel2/wing/aileron1_deg[{w}]"), ail_deg * side);
+            dr.set(&format!("sim/flightmodel2/wing/elevator1_deg[{w}]"), elev_deg);
+            dr.set(&format!("sim/flightmodel2/wing/rudder1_deg[{w}]"), rudd_deg);
+            dr.set(&format!("sim/flightmodel2/wing/flap1_deg[{w}]"), flap_deg);
+        }
+        dr.set("sim/flightmodel2/controls/flap1_deploy_ratio", controls.flaps);
+        dr.set("sim/flightmodel2/controls/flap_handle_deploy_ratio", controls.flaps);
+        dr.set("sim/cockpit2/controls/flap_ratio", controls.flaps);
+        dr.set("sim/cockpit2/controls/elevator_trim", controls.pitch_trim);
+        dr.set("sim/cockpit2/controls/left_brake_ratio", controls.brakes);
+        dr.set("sim/cockpit2/controls/right_brake_ratio", controls.brakes);
+        dr.set("sim/cockpit2/controls/yoke_pitch_ratio", controls.pitch);
+        dr.set("sim/cockpit2/controls/yoke_roll_ratio", controls.roll);
+        dr.set("sim/cockpit2/controls/yoke_heading_ratio", controls.yaw);
+        dr.set("sim/cockpit2/engine/actuators/throttle_ratio[0]", controls.throttle);
+        dr.set("sim/cockpit2/engine/actuators/mixture_ratio[0]", controls.mixture);
+        dr.set(
+            "sim/cockpit2/engine/actuators/fuel_pump_on[0]",
+            if controls.fuel_pump { 1.0 } else { 0.0 },
+        );
+        dr.set(
+            "sim/cockpit2/ice/ice_pitot_heat_on_pilot",
+            if controls.pitot_heat { 1.0 } else { 0.0 },
+        );
+        dr.set(
+            "sim/cockpit2/switches/beacon_on",
+            if controls.beacon_light { 1.0 } else { 0.0 },
+        );
+        dr.set(
+            "sim/cockpit2/switches/landing_lights_on",
+            if controls.landing_light { 1.0 } else { 0.0 },
+        );
+        dr.set(
+            "sim/cockpit2/switches/navigation_lights_on",
+            if controls.nav_light { 1.0 } else { 0.0 },
+        );
+        dr.set(
+            "sim/cockpit2/switches/strobe_lights_on",
+            if controls.strobe_light { 1.0 } else { 0.0 },
+        );
+        dr.set(
+            "sim/cockpit2/switches/taxi_light_on",
+            if controls.taxi_light { 1.0 } else { 0.0 },
+        );
+        dr.set("sim/cockpit2/switches/canopy_open", controls.canopy_open);
+        dr.set(
+            "sim/cockpit2/switches/alternate_static_air_ratio",
+            controls.alt_static_air,
+        );
+        dr.set(
+            "sim/cockpit2/switches/instrument_brightness_ratio[0]",
+            controls.instrument_brightness,
+        );
+        dr.set(
+            "sim/cockpit2/switches/panel_brightness_ratio[0]",
+            controls.panel_brightness,
+        );
+
+        for (i, g) in self.gears.iter().enumerate() {
+            dr.set(
+                &format!("sim/flightmodel2/gear/tire_vertical_deflection_mtr[{i}]"),
+                g.compression_m,
+            );
+            dr.set(
+                &format!("sim/flightmodel2/gear/tire_steer_actual_deg[{i}]"),
+                g.steer_deg,
+            );
+            dr.set(
+                &format!("sim/flightmodel2/gear/tire_rotation_angle_deg[{i}]"),
+                g.wheel_angle_deg,
+            );
+            dr.set(
+                &format!("sim/flightmodel2/gear/deploy_ratio[{i}]"),
+                self.gear_deploy_ratio,
+            );
+        }
+        dr.set(
+            "sim/flightmodel2/controls/speedbrake_ratio",
+            controls.speedbrakes,
+        );
+        dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", self.n1_pct);
+
+        dr.set("sim/flightmodel/position/indicated_airspeed", self.state.ias_kts);
+        dr.set("sim/flightmodel/position/theta", self.state.pitch_deg);
+        dr.set("sim/flightmodel/position/phi", self.state.roll_deg);
+        dr.set("sim/flightmodel/position/psi", self.state.heading_deg);
+        dr.set("sim/flightmodel2/misc/canopy_open_ratio[0]", controls.canopy_open);
+    }
+
+    pub fn airfoils(&self) -> &[Airfoil] {
+        &self.airfoils
+    }
+}
+
+fn gear_from_acf(g: &AcfGear, cg_m: Vec3, mass_kg: f32) -> GearStrut {
+    let lat = g.lat_angle_deg.to_radians();
+    let lon = g.lon_angle_deg.to_radians();
+    let strut_vec = Vec3::new(
+        lat.sin() * g.leg_len_m,
+        -(lat.cos() * lon.cos()) * g.leg_len_m,
+        lon.sin() * g.leg_len_m,
+    );
+    let wheel_pos = g.pos_m + strut_vec - Vec3::Y * g.tire_radius_m;
+    // Normalize spring/damping to stable SI stiffness scaled to aircraft weight
+    let spring_k = (mass_kg * GRAVITY * 3.8).max(18_000.0);
+    let damper_c = (2.0 * (spring_k * (mass_kg / 3.0)).sqrt() * 0.75).max(2_500.0);
+    GearStrut {
+        wheel_rel_cg: wheel_pos - cg_m,
+        tire_radius_m: g.tire_radius_m.max(0.15),
+        spring_k,
+        damper_c,
+        has_brakes: g.has_brakes,
+        max_steer_deg: g.steer_deg_low_speed,
+        compression_m: 0.0,
+        steer_deg: 0.0,
+        wheel_angle_deg: 0.0,
+    }
+}
+
+fn default_tricycle_gear(mass_kg: f32) -> Vec<GearStrut> {
+    let k = mass_kg * GRAVITY * 3.8;
+    let c = 2.0 * (k * (mass_kg / 3.0)).sqrt() * 0.75;
+    vec![
+        GearStrut {
+            wheel_rel_cg: Vec3::new(0.0, -1.35, -1.6),
+            tire_radius_m: 0.19,
+            spring_k: k,
+            damper_c: c,
+            has_brakes: false,
+            max_steer_deg: 20.0,
+            compression_m: 0.0,
+            steer_deg: 0.0,
+            wheel_angle_deg: 0.0,
+        },
+        GearStrut {
+            wheel_rel_cg: Vec3::new(-1.15, -1.35, 0.45),
+            tire_radius_m: 0.21,
+            spring_k: k,
+            damper_c: c,
+            has_brakes: true,
+            max_steer_deg: 0.0,
+            compression_m: 0.0,
+            steer_deg: 0.0,
+            wheel_angle_deg: 0.0,
+        },
+        GearStrut {
+            wheel_rel_cg: Vec3::new(1.15, -1.35, 0.45),
+            tire_radius_m: 0.21,
+            spring_k: k,
+            damper_c: c,
+            has_brakes: true,
+            max_steer_deg: 0.0,
+            compression_m: 0.0,
+            steer_deg: 0.0,
+            wheel_angle_deg: 0.0,
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn cessna_172sp_takeoff_and_climb() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Cessna 172SP");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+
+        // 1. Settle on runway for 2 seconds at idle + brakes
+        let idle = FlightControls::default();
+        for _ in 0..120 {
+            fdm.step(1.0 / 60.0, &idle, 130.0, &mut dr);
+        }
+        assert!(fdm.state.on_ground, "aircraft should rest on runway");
+        assert!(fdm.state.ias_kts < 5.0, "ias={}", fdm.state.ias_kts);
+
+        // 2. Full throttle takeoff roll + rotation after 50 KIAS
+        let mut controls = FlightControls {
+            throttle: 1.0,
+            brakes: 0.0,
+            flaps: 0.33,
+            pitch_trim: 0.05,
+            ..Default::default()
+        };
+        let mut max_ias = 0.0_f32;
+        let mut max_agl = 0.0_f32;
+        for _ in 0..(25 * 60) {
+            if fdm.state.ias_kts > 50.0 {
+                controls.pitch = 0.35;
+            }
+            fdm.step(1.0 / 60.0, &controls, 130.0, &mut dr);
+            max_ias = max_ias.max(fdm.state.ias_kts);
+            max_agl = max_agl.max(fdm.state.altitude_agl_m());
+        }
+
+        assert!(
+            max_ias > 55.0,
+            "Cessna 172SP should accelerate past 55 KIAS, got {max_ias:.1}"
+        );
+        assert!(
+            max_agl > 5.0,
+            "Cessna 172SP should lift off and climb above 5m AGL, got {max_agl:.2}m (ias={:.1})",
+            fdm.state.ias_kts
+        );
+    }
+
+    #[test]
+    fn b747_400_jet_takeoff_and_gear_retract() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse B747-400");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+
+        let mut controls = FlightControls {
+            throttle: 1.0,
+            brakes: 0.0,
+            flaps: 0.35,
+            pitch_trim: 0.08,
+            gear_down: true,
+            ..Default::default()
+        };
+        let mut max_ias = 0.0_f32;
+        let mut max_agl = 0.0_f32;
+        for _ in 0..(45 * 60) {
+            if fdm.state.ias_kts > 140.0 {
+                controls.pitch = 0.40;
+            }
+            if fdm.state.altitude_agl_m() > 30.0 {
+                controls.gear_down = false;
+            }
+            fdm.step(1.0 / 60.0, &controls, 130.0, &mut dr);
+            max_ias = max_ias.max(fdm.state.ias_kts);
+            max_agl = max_agl.max(fdm.state.altitude_agl_m());
+        }
+        assert!(
+            max_ias > 145.0,
+            "B747 should accelerate past 145 kt (got {max_ias:.1} kt)"
+        );
+        assert!(
+            max_agl > 25.0,
+            "B747 should lift off and climb above 25m AGL (got {max_agl:.1}m)"
+        );
+        assert!(
+            fdm.gear_deploy_ratio < 0.5,
+            "B747 gear should retract after liftoff (ratio={})",
+            fdm.gear_deploy_ratio
+        );
+        assert!(
+            fdm.replay.len() > 100,
+            "Replay recorder should capture flight frames"
+        );
+    }
+
+    #[test]
+    fn bell_206_helicopter_hover_and_climb() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Helicopters/Bell 206/Jetranger.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Bell 206");
+        assert!(acf.is_helicopter);
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+
+        let collective = FlightControls {
+            throttle: 0.90,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        let mut max_agl = 0.0_f32;
+        for _ in 0..(8 * 60) {
+            fdm.step(1.0 / 60.0, &collective, 130.0, &mut dr);
+            max_agl = max_agl.max(fdm.state.altitude_agl_m());
+        }
+        assert!(
+            max_agl > 15.0,
+            "Bell 206 helicopter should lift off vertically above 15m AGL (got {max_agl:.1}m)"
+        );
+    }
+
+    #[test]
+    fn ils_coupled_approach_and_systems() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Cessna 172SP");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+
+        // Position 1500m south of runway end1 (0, 0, 0) heading North (-Z), slightly high & right
+        fdm.state.position_m = Vec3::new(35.0, 115.0, 1500.0);
+        fdm.state.orientation = Quat::IDENTITY;
+        fdm.state.velocity_world = Vec3::new(0.0, -3.0, -35.0);
+        fdm.state.on_ground = false;
+        fdm.autopilot.engaged = true;
+        fdm.autopilot.ils_coupled = true;
+
+        fdm.update_ils_deviations(Vec3::ZERO, Vec3::new(0.0, 0.0, -3000.0));
+        assert!(fdm.autopilot.ils_loc_dots > 0.2, "aircraft is right of localizer");
+        assert!(fdm.autopilot.ils_gs_dots > 0.2, "aircraft is above 3° glideslope");
+
+        // Verify electrical + fuel selector cutoff stops engine, and starter restarts it
+        fdm.systems.fuel_selector = FuelSelector::Off;
+        fdm.step(1.0 / 60.0, &FlightControls::default(), 130.0, &mut dr);
+        assert!(!fdm.systems.engine_running);
+
+        fdm.systems.fuel_selector = FuelSelector::Both;
+        fdm.systems.starter_on = true;
+        fdm.step(1.0 / 60.0, &FlightControls::default(), 130.0, &mut dr);
+        assert!(fdm.systems.engine_running);
+        assert!(fdm.systems.bus_volts >= 24.0);
+        assert!(fdm.systems.hydraulic_psi >= 2500.0);
+    }
+}
+

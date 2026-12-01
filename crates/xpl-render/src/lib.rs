@@ -1,0 +1,2543 @@
+mod panel;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Quat, Vec3};
+use panel::DynamicCockpitPanel;
+use std::path::Path;
+use std::sync::Arc;
+use wgpu::util::DeviceExt;
+use xpl_dataref::DataRefStore;
+use xpl_formats::{
+    find_overlay_dsfs, AcfAircraft, ForestDef, Obj8Manipulator, Obj8Model, SceneryLibrary,
+};
+use xpl_world::RunwayScene;
+
+const MAX_DRAWS_PER_FRAME: usize = 2048;
+const MODEL_ALIGN: usize = 256;
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+    pub color: [f32; 4],
+}
+
+impl Vertex {
+    pub fn layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                wgpu::VertexAttribute {
+                    offset: 12,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                wgpu::VertexAttribute {
+                    offset: 24,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 32,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct CameraUniform {
+    view_proj: [[f32; 4]; 4],
+    sun_dir: [f32; 4],
+    camera_pos: [f32; 4],
+    sun_color: [f32; 4],
+    fog_color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct ModelUniform {
+    model: [[f32; 4]; 4],
+}
+
+pub struct GpuMesh {
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    num_indices: u32,
+    texture_bind_group: Arc<wgpu::BindGroup>,
+    transparent: bool,
+}
+
+pub struct Obj8RenderPart {
+    pub name: String,
+    pub model: Obj8Model,
+    pub mesh: GpuMesh,
+    pub offset_rel_cg: Vec3,
+}
+
+pub struct AircraftRenderable {
+    pub parts: Vec<Obj8RenderPart>,
+    pub dynamic_panel: Option<DynamicCockpitPanel>,
+}
+
+pub struct SceneryInstance {
+    pub mesh_idx: usize,
+    pub transform: Mat4,
+}
+
+pub struct SceneRenderer {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub config: wgpu::SurfaceConfiguration,
+    depth_view: wgpu::TextureView,
+    opaque_pipeline: wgpu::RenderPipeline,
+    alpha_pipeline: wgpu::RenderPipeline,
+    line_pipeline: wgpu::RenderPipeline,
+    camera_buffer: wgpu::Buffer,
+    camera_bind_group: wgpu::BindGroup,
+    model_buffer: wgpu::Buffer,
+    model_bind_group: wgpu::BindGroup,
+    texture_bind_group_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    black_lit_view: wgpu::TextureView,
+    white_texture_bg: Arc<wgpu::BindGroup>,
+    terrain_tex_bg: Arc<wgpu::BindGroup>,
+    pub egui_renderer: egui_wgpu::Renderer,
+    pub world_meshes: Vec<GpuMesh>,
+    pub terrain_center_xz: (f32, f32),
+    pub scenery_meshes: Vec<GpuMesh>,
+    pub scenery_instances: Vec<SceneryInstance>,
+    pub aircraft: Option<AircraftRenderable>,
+}
+
+impl SceneRenderer {
+    pub fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        config: wgpu::SurfaceConfiguration,
+    ) -> Self {
+        Self::new_with_format(device, queue, config.format, config.width, config.height, Some(config))
+    }
+
+    pub fn new_headless(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 1,
+        };
+        Self::new_with_format(device, queue, format, width, height, Some(config))
+    }
+
+    fn new_with_format(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        _format: wgpu::TextureFormat,
+        _width: u32,
+        _height: u32,
+        config_opt: Option<wgpu::SurfaceConfiguration>,
+    ) -> Self {
+        let config = config_opt.unwrap();
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("openxplane_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        });
+
+        let camera_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("camera_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
+        let model_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("model_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(
+                        std::mem::size_of::<ModelUniform>() as u64,
+                    ),
+                },
+                count: None,
+            }],
+        });
+
+        let texture_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("texture_bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            multisampled: false,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            multisampled: false,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        },
+                        count: None,
+                    },
+                ],
+            });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("main_pipeline_layout"),
+            bind_group_layouts: &[&camera_bgl, &model_bgl, &texture_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let opaque_pipeline = create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            config.format,
+            false,
+        );
+        let alpha_pipeline = create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            config.format,
+            true,
+        );
+        let line_pipeline = create_line_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            config.format,
+        );
+
+        let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("camera_uniform"),
+            contents: bytemuck::bytes_of(&CameraUniform {
+                view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+                sun_dir: [0.45, 0.78, 0.42, 0.0],
+                camera_pos: [0.0, 2.0, 10.0, 1.0],
+                sun_color: [0.98, 0.95, 0.88, 1.0],
+                fog_color: [0.62, 0.77, 0.92, 1.0],
+            }),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera_bg"),
+            layout: &camera_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            }],
+        });
+
+        let model_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("model_dynamic_uniform"),
+            size: (MAX_DRAWS_PER_FRAME * MODEL_ALIGN) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let model_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("model_bg"),
+            layout: &model_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &model_buffer,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(std::mem::size_of::<ModelUniform>() as u64),
+                }),
+            }],
+        });
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let black_lit_view = create_rgba_texture_view(
+            &device,
+            &queue,
+            1,
+            1,
+            &[0, 0, 0, 255],
+            "black_lit_1x1",
+        );
+
+        let white_texture_bg = Arc::new(create_rgba_texture_bg(
+            &device,
+            &queue,
+            &texture_bind_group_layout,
+            &sampler,
+            &black_lit_view,
+            1,
+            1,
+            &[255, 255, 255, 255],
+            "white_1x1",
+        ));
+
+        let depth_view = create_depth_view(&device, config.width.max(1), config.height.max(1));
+        let egui_renderer = egui_wgpu::Renderer::new(&device, config.format, None, 1, false);
+
+        Self {
+            device,
+            queue,
+            config,
+            depth_view,
+            opaque_pipeline,
+            alpha_pipeline,
+            line_pipeline,
+            camera_buffer,
+            camera_bind_group,
+            model_buffer,
+            model_bind_group,
+            texture_bind_group_layout,
+            sampler,
+            black_lit_view,
+            terrain_tex_bg: white_texture_bg.clone(),
+            white_texture_bg,
+            egui_renderer,
+            world_meshes: Vec::new(),
+            terrain_center_xz: (0.0, 0.0),
+            scenery_meshes: Vec::new(),
+            scenery_instances: Vec::new(),
+            aircraft: None,
+        }
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
+        self.depth_view = create_depth_view(&self.device, width, height);
+    }
+
+    pub fn load_runway_scene(&mut self, scene: &RunwayScene) {
+        self.load_runway_scene_internal(scene, None);
+    }
+
+    pub fn load_runway_scene_textured(&mut self, scene: &RunwayScene, xplane_dir: &Path) {
+        self.load_runway_scene_internal(scene, Some(xplane_dir));
+    }
+
+    fn load_runway_scene_internal(&mut self, scene: &RunwayScene, xplane_dir: Option<&Path>) {
+        self.world_meshes.clear();
+        self.terrain_center_xz = (0.0, 0.0);
+
+        // Load real X-Plane 10 tiled terrain ground & runway asphalt .dds textures when available
+        let terrain_bg = xplane_dir
+            .and_then(|xp| {
+                let p = xp.join("Resources/default scenery/1000 world terrain/textures10/apt/apt_tmp_wet.dds");
+                load_image_texture_bg(
+                    &self.device,
+                    &self.queue,
+                    &self.texture_bind_group_layout,
+                    &self.sampler,
+                    &self.black_lit_view,
+                    &p,
+                    None,
+                )
+                .map(Arc::new)
+            })
+            .unwrap_or_else(|| self.white_texture_bg.clone());
+        self.terrain_tex_bg = terrain_bg.clone();
+
+        let runway_bg = xplane_dir
+            .and_then(|xp| {
+                let p = xp.join("Resources/bitmaps/runways/asphalt/rway_pave.dds");
+                load_image_texture_bg(
+                    &self.device,
+                    &self.queue,
+                    &self.texture_bind_group_layout,
+                    &self.sampler,
+                    &self.black_lit_view,
+                    &p,
+                    None,
+                )
+                .map(Arc::new)
+            })
+            .unwrap_or_else(|| self.white_texture_bg.clone());
+
+        let textured_terrain = !Arc::ptr_eq(&terrain_bg, &self.white_texture_bg);
+        let textured_runway = !Arc::ptr_eq(&runway_bg, &self.white_texture_bg);
+
+        // 1. Real DSF 3D terrain mesh (textured with apt_tmp_wet.dds)
+        let (g_verts, g_idxs) = if scene.has_any_dsf() {
+            build_dsf_terrain_mesh(scene, 0.0, 0.0, 14_000.0, 140, textured_terrain)
+        } else {
+            build_ground_mesh(14_000.0, 400.0)
+        };
+        self.world_meshes
+            .push(self.upload_mesh(&g_verts, &g_idxs, terrain_bg, false));
+
+        // 2. Taxiway polygons (apt.dat 110 records)
+        let mut tw_verts = Vec::new();
+        let mut tw_idxs = Vec::new();
+        for (tw_idx, tw) in scene.taxiways.iter().enumerate() {
+            append_taxiway_polygon(
+                &mut tw_verts,
+                &mut tw_idxs,
+                &tw.points,
+                tw.surface_code,
+                0.004 + (tw_idx % 12) as f32 * 0.001,
+            );
+        }
+        if !tw_verts.is_empty() {
+            self.world_meshes.push(self.upload_mesh(
+                &tw_verts,
+                &tw_idxs,
+                runway_bg.clone(),
+                false,
+            ));
+        }
+
+        // 3. Textured Runways from apt.dat (asphalt surface + crisp white markings)
+        let mut rwy_surf_verts = Vec::new();
+        let mut rwy_surf_idxs = Vec::new();
+        let mut rwy_mark_verts = Vec::new();
+        let mut rwy_mark_idxs = Vec::new();
+        for rwy in &scene.runways {
+            append_runway_geometry(
+                &mut rwy_surf_verts,
+                &mut rwy_surf_idxs,
+                &mut rwy_mark_verts,
+                &mut rwy_mark_idxs,
+                rwy.end1,
+                rwy.end2,
+                rwy.width_m,
+                textured_runway,
+            );
+        }
+        if !rwy_surf_verts.is_empty() {
+            self.world_meshes
+                .push(self.upload_mesh(&rwy_surf_verts, &rwy_surf_idxs, runway_bg, false));
+        }
+        if !rwy_mark_verts.is_empty() {
+            self.world_meshes.push(self.upload_mesh(
+                &rwy_mark_verts,
+                &rwy_mark_idxs,
+                self.white_texture_bg.clone(),
+                false,
+            ));
+        }
+    }
+
+    /// Rebuild only the DSF terrain mesh (`world_meshes[0]`) centered around `(center_x, center_z)`
+    /// as the aircraft flies across the world or loads new 1°×1° DSF tiles.
+    pub fn update_terrain_around(&mut self, scene: &RunwayScene, center_x: f32, center_z: f32) {
+        self.terrain_center_xz = (center_x, center_z);
+        if self.world_meshes.is_empty() || !scene.has_any_dsf() {
+            return;
+        }
+        let textured = !Arc::ptr_eq(&self.terrain_tex_bg, &self.white_texture_bg);
+        let (g_verts, g_idxs) =
+            build_dsf_terrain_mesh(scene, center_x, center_z, 16_000.0, 140, textured);
+        self.world_meshes[0] =
+            self.upload_mesh(&g_verts, &g_idxs, self.terrain_tex_bg.clone(), false);
+    }
+
+    /// Load deduplicated 3D scenery `.obj` buildings & landmarks from overlay `.dsf` tiles
+    /// within `max_radius_m` of the airport origin, resolving virtual `lib/...` paths via `library`.
+    pub fn load_scenery_objects(
+        &mut self,
+        scene: &RunwayScene,
+        xplane_dir: &Path,
+        library: &SceneryLibrary,
+        max_radius_m: f32,
+        max_instances: usize,
+    ) -> usize {
+        self.scenery_meshes.clear();
+        self.scenery_instances.clear();
+
+        let overlays = find_overlay_dsfs(
+            xplane_dir,
+            scene.projection.origin_lat_deg,
+            scene.projection.origin_lon_deg,
+        );
+        if overlays.is_empty() {
+            return 0;
+        }
+
+        let mut path_to_mesh: std::collections::HashMap<std::path::PathBuf, usize> =
+            std::collections::HashMap::new();
+        let mut tex_cache: std::collections::HashMap<std::path::PathBuf, Arc<wgpu::BindGroup>> =
+            std::collections::HashMap::new();
+
+        for (pack_dir, tile) in &overlays {
+            for pl in &tile.placements {
+                if self.scenery_instances.len() >= max_instances {
+                    break;
+                }
+                if !pl.object_path.to_ascii_lowercase().ends_with(".obj") {
+                    continue;
+                }
+                let local_xz =
+                    scene
+                        .projection
+                        .latlon_to_local(pl.lat_deg, pl.lon_deg, scene.elevation_m);
+                let dist = (local_xz.x * local_xz.x + local_xz.z * local_xz.z).sqrt();
+                if dist > max_radius_m {
+                    continue;
+                }
+                let Some(phys_path) = library.resolve(&pl.object_path, Some(pack_dir)) else {
+                    continue;
+                };
+
+                let mesh_idx = if let Some(&idx) = path_to_mesh.get(&phys_path) {
+                    idx
+                } else {
+                    let Ok(model) = Obj8Model::from_file(&phys_path) else {
+                        continue;
+                    };
+                    if model.vertices.is_empty() || model.indices.is_empty() {
+                        continue;
+                    }
+                    let obj_parent = phys_path.parent().unwrap_or(pack_dir);
+                    let tex_bg = model
+                        .texture
+                        .as_deref()
+                        .and_then(|tname| {
+                            let clean = tname.replace('\\', "/");
+                            let tpath = [obj_parent.join(&clean), pack_dir.join(&clean)]
+                                .into_iter()
+                                .find(|p| p.is_file())?;
+                            if let Some(cached) = tex_cache.get(&tpath) {
+                                return Some(cached.clone());
+                            }
+                            let bg = Arc::new(load_image_texture_bg(
+                                &self.device,
+                                &self.queue,
+                                &self.texture_bind_group_layout,
+                                &self.sampler,
+                                &self.black_lit_view,
+                                &tpath,
+                                None,
+                            )?);
+                            tex_cache.insert(tpath, bg.clone());
+                            Some(bg)
+                        })
+                        .unwrap_or_else(|| self.white_texture_bg.clone());
+
+                    let verts: Vec<Vertex> = model
+                        .vertices
+                        .iter()
+                        .map(|v| Vertex {
+                            position: v.position,
+                            normal: v.normal,
+                            uv: v.uv,
+                            color: [1.0, 1.0, 1.0, 1.0],
+                        })
+                        .collect();
+                    let gpu_mesh = self.upload_mesh(&verts, &model.indices, tex_bg, false);
+                    let idx = self.scenery_meshes.len();
+                    self.scenery_meshes.push(gpu_mesh);
+                    path_to_mesh.insert(phys_path, idx);
+                    idx
+                };
+
+                let ground_y = scene.sample_ground_y_local(local_xz.x, local_xz.z);
+                let pos = Vec3::new(local_xz.x, ground_y, local_xz.z);
+                let rot = Quat::from_rotation_y(-pl.heading_deg.to_radians());
+                self.scenery_instances.push(SceneryInstance {
+                    mesh_idx,
+                    transform: Mat4::from_rotation_translation(rot, pos),
+                });
+            }
+        }
+
+        // Also extrude 3D `.fac` facade buildings from overlay DSF POLY records
+        let mut fac_verts: Vec<Vertex> = Vec::new();
+        let mut fac_idxs: Vec<u32> = Vec::new();
+        let mut fac_count = 0usize;
+        for (_pack_dir, tile) in &overlays {
+            for poly in &tile.polygon_placements {
+                if !poly.def_path.to_ascii_lowercase().ends_with(".fac") {
+                    continue;
+                }
+                let Some(ring) = poly.rings.first() else {
+                    continue;
+                };
+                if ring.len() < 3 {
+                    continue;
+                }
+                let pts: Vec<Vec3> = ring
+                    .iter()
+                    .map(|&(lat, lon)| {
+                        let p = scene
+                            .projection
+                            .latlon_to_local(lat, lon, scene.elevation_m);
+                        let gy = scene.sample_ground_y_local(p.x, p.z);
+                        Vec3::new(p.x, gy, p.z)
+                    })
+                    .collect();
+                let center = pts.iter().copied().sum::<Vec3>() / (pts.len() as f32);
+                if (center.x * center.x + center.z * center.z).sqrt() > max_radius_m {
+                    continue;
+                }
+                let height_m = (poly.param as f32).clamp(8.0, 65.0);
+                append_extruded_facade(&mut fac_verts, &mut fac_idxs, &pts, height_m, fac_count);
+                fac_count += 1;
+            }
+        }
+        if !fac_verts.is_empty() {
+            let fac_bg = load_image_texture_bg(
+                &self.device,
+                &self.queue,
+                &self.texture_bind_group_layout,
+                &self.sampler,
+                &self.black_lit_view,
+                &xplane_dir.join("Resources/default scenery/1000 autogen/US/urban_high/textures/LES_res_ALB.dds"),
+                Some(&xplane_dir.join("Resources/default scenery/1000 autogen/US/urban_high/textures/LES_res_LIT.dds")),
+            )
+            .map(Arc::new)
+            .unwrap_or_else(|| self.white_texture_bg.clone());
+            let mesh_idx = self.scenery_meshes.len();
+            self.scenery_meshes
+                .push(self.upload_mesh(&fac_verts, &fac_idxs, fac_bg, false));
+            self.scenery_instances.push(SceneryInstance {
+                mesh_idx,
+                transform: Mat4::IDENTITY,
+            });
+        }
+
+        // Load real 3D DSF road ribbons + dense textured 3D autogen city districts (high-rises & suburban)
+        let road_segs = self.load_dsf_road_network(scene, &overlays, xplane_dir);
+        let city_buildings = self.load_urban_autogen_city(scene, xplane_dir);
+
+        // Load 4,500+ 3D cross-billboard forests from real X-Plane 10 `.for` + `treeset_e.png`
+        let tree_count = self.load_forest_trees(scene, xplane_dir);
+
+        // Load volumetric 3D cumulus clouds from real X-Plane 10 `cloud_puff0.png`
+        self.load_volumetric_clouds(xplane_dir, 0.55, 1150.0);
+
+        log::info!(
+            "Loaded {} 3D scenery instances ({} unique meshes, {} .fac + {} autogen buildings, {} road segs, {} .for trees) around {}",
+            self.scenery_instances.len(),
+            self.scenery_meshes.len(),
+            fac_count,
+            city_buildings,
+            road_segs,
+            tree_count,
+            scene.airport_icao
+        );
+        self.scenery_instances.len()
+    }
+
+    fn load_dsf_road_network(
+        &mut self,
+        scene: &RunwayScene,
+        overlays: &[(std::path::PathBuf, xpl_formats::DsfTile)],
+        xplane_dir: &Path,
+    ) -> usize {
+        let mut verts: Vec<Vertex> = Vec::new();
+        let mut idxs: Vec<u32> = Vec::new();
+        let mut seg_count = 0usize;
+
+        let mut emit_chain = |points: &[(f64, f64)], half_w: f32| {
+            let mut prev: Option<Vec3> = None;
+            for &(lat, lon) in points {
+                let p = scene
+                    .projection
+                    .latlon_to_local(lat, lon, scene.elevation_m);
+                if (p.x * p.x + p.z * p.z).sqrt() > 6500.0 {
+                    prev = None;
+                    continue;
+                }
+                let gy = scene.sample_ground_y_local(p.x, p.z);
+                let cur = Vec3::new(p.x, gy + 0.14, p.z);
+                if let Some(a) = prev {
+                    let edge = Vec3::new(cur.x - a.x, 0.0, cur.z - a.z);
+                    let len = edge.length();
+                    if len > 2.0 && len < 600.0 && seg_count < 4500 {
+                        let right = Vec3::new(-edge.z / len, 0.0, edge.x / len) * half_w;
+                        let base = verts.len() as u32;
+                        let col = [0.28, 0.29, 0.31, 1.0];
+                        for (pt, uv) in [
+                            (a - right, [0.0, 0.0]),
+                            (a + right, [1.0, 0.0]),
+                            (cur + right, [1.0, len / 24.0]),
+                            (cur - right, [0.0, len / 24.0]),
+                        ] {
+                            verts.push(Vertex {
+                                position: pt.to_array(),
+                                normal: [0.0, 1.0, 0.0],
+                                uv,
+                                color: col,
+                            });
+                        }
+                        idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                        seg_count += 1;
+                    }
+                }
+                prev = Some(cur);
+            }
+        };
+
+        for tile in scene.dsf_tiles.values() {
+            for chain in &tile.road_chains {
+                let hw = if chain.subtype < 20 { 8.5 } else { 5.5 };
+                emit_chain(&chain.points, hw);
+            }
+        }
+        for (_, tile) in overlays {
+            for chain in &tile.road_chains {
+                let hw = if chain.subtype < 20 { 8.5 } else { 5.5 };
+                emit_chain(&chain.points, hw);
+            }
+        }
+
+        if !verts.is_empty() {
+            let road_bg = load_image_texture_bg(
+                &self.device,
+                &self.queue,
+                &self.texture_bind_group_layout,
+                &self.sampler,
+                &self.black_lit_view,
+                &xplane_dir.join("Resources/bitmaps/runways/asphalt/rway_pave.dds"),
+                None,
+            )
+            .map(Arc::new)
+            .unwrap_or_else(|| self.white_texture_bg.clone());
+            let mesh_idx = self.scenery_meshes.len();
+            self.scenery_meshes
+                .push(self.upload_mesh(&verts, &idxs, road_bg, false));
+            self.scenery_instances.push(SceneryInstance {
+                mesh_idx,
+                transform: Mat4::IDENTITY,
+            });
+        }
+        seg_count
+    }
+
+    /// Generate dense textured urban high-rises & suburban neighborhoods around the airport
+    /// using real X-Plane 10 `1000 autogen` day + `*_LIT` night textures.
+    fn load_urban_autogen_city(&mut self, scene: &RunwayScene, xplane_dir: &Path) -> usize {
+        let styles = [
+            (
+                "Resources/default scenery/1000 autogen/US/urban_high/textures/HighRise1_ALB.dds",
+                "Resources/default scenery/1000 autogen/US/urban_high/textures/HighRise1_LIT.dds",
+                22.0_f32,
+                82.0_f32,
+                16.0_f32,
+                28.0_f32,
+            ),
+            (
+                "Resources/default scenery/1000 autogen/US/urban_high/textures/LES_res_ALB.dds",
+                "Resources/default scenery/1000 autogen/US/urban_high/textures/LES_res_LIT.dds",
+                12.0_f32,
+                38.0_f32,
+                14.0_f32,
+                24.0_f32,
+            ),
+            (
+                "Resources/default scenery/1000 autogen/US/suburban/textures/sub_res_SW_ALB.png",
+                "Resources/default scenery/1000 autogen/US/suburban/textures/sub_res_SW_LIT.dds",
+                6.0_f32,
+                13.0_f32,
+                10.0_f32,
+                18.0_f32,
+            ),
+        ];
+
+        let mut batches: Vec<(Vec<Vertex>, Vec<u32>, Arc<wgpu::BindGroup>)> = styles
+            .iter()
+            .map(|(alb, lit, _, _, _, _)| {
+                let bg = load_image_texture_bg(
+                    &self.device,
+                    &self.queue,
+                    &self.texture_bind_group_layout,
+                    &self.sampler,
+                    &self.black_lit_view,
+                    &xplane_dir.join(alb),
+                    Some(&xplane_dir.join(lit)),
+                )
+                .map(Arc::new)
+                .unwrap_or_else(|| self.white_texture_bg.clone());
+                (Vec::new(), Vec::new(), bg)
+            })
+            .collect();
+
+        let mut seed: u64 = 0xC170_2026_1725;
+        let mut next_f = || -> f32 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) as f32) / (u32::MAX as f32)
+        };
+
+        // 4 realistic city clusters around KSEA (East/Tukwila, North-East/Seattle skyline, South-East, West/Burien)
+        let hubs = [
+            (1450.0_f32, -900.0_f32, 0usize, 110usize, 850.0_f32),
+            (1800.0_f32, 1100.0_f32, 1usize, 160usize, 1100.0_f32),
+            (-1650.0_f32, -400.0_f32, 1usize, 150usize, 1000.0_f32),
+            (1200.0_f32, 200.0_f32, 2usize, 260usize, 1400.0_f32),
+            (-1350.0_f32, 900.0_f32, 2usize, 220usize, 1300.0_f32),
+        ];
+
+        let mut total = 0usize;
+        for &(hx, hz, style_idx, count, spread) in &hubs {
+            let (_, _, h_min, h_max, w_min, w_max) = styles[style_idx];
+            for _ in 0..count {
+                let ang = next_f() * std::f32::consts::TAU;
+                let rad = next_f().sqrt() * spread;
+                let x = hx + ang.cos() * rad;
+                let z = hz + ang.sin() * rad;
+                let msl = scene.sample_elevation_msl(x, z);
+                if !(8.0..=350.0).contains(&msl) {
+                    continue;
+                }
+                let mut too_close = false;
+                for rwy in &scene.runways {
+                    if dist_pt_seg_xz(x, z, rwy.end1, rwy.end2) < 520.0 {
+                        too_close = true;
+                        break;
+                    }
+                }
+                if too_close {
+                    continue;
+                }
+                let gy = scene.sample_ground_y_local(x, z);
+                let hw = (w_min + next_f() * (w_max - w_min)) * 0.5;
+                let hd = (w_min + next_f() * (w_max - w_min)) * 0.5;
+                let h = h_min + next_f() * (h_max - h_min);
+                let yaw = (next_f() * 4.0).floor() * std::f32::consts::FRAC_PI_2;
+                let c = yaw.cos();
+                let s = yaw.sin();
+                let rot = |lx: f32, lz: f32| Vec3::new(x + lx * c - lz * s, gy - 0.5, z + lx * s + lz * c);
+                let ring = [rot(-hw, -hd), rot(hw, -hd), rot(hw, hd), rot(-hw, hd)];
+                let (ref mut v, ref mut i, _) = batches[style_idx];
+                append_extruded_facade(v, i, &ring, h, total);
+                total += 1;
+            }
+        }
+
+        for (verts, idxs, bg) in batches {
+            if !verts.is_empty() {
+                let mesh_idx = self.scenery_meshes.len();
+                self.scenery_meshes
+                    .push(self.upload_mesh(&verts, &idxs, bg, false));
+                self.scenery_instances.push(SceneryInstance {
+                    mesh_idx,
+                    transform: Mat4::IDENTITY,
+                });
+            }
+        }
+        total
+    }
+
+    fn load_forest_trees(&mut self, scene: &RunwayScene, xplane_dir: &Path) -> usize {
+        let for_dir = xplane_dir.join("Resources/default scenery/1000 forests");
+        let for_path = for_dir.join("broad_cld_wet.for");
+        let Ok(fdef) = ForestDef::from_file(&for_path) else {
+            return 0;
+        };
+        if fdef.trees.is_empty() {
+            return 0;
+        }
+        let Some(tex_name) = fdef.texture.as_deref() else {
+            return 0;
+        };
+        let tex_path = for_dir.join(tex_name);
+        let Some(tex_bg) = load_image_texture_bg(
+            &self.device,
+            &self.queue,
+            &self.texture_bind_group_layout,
+            &self.sampler,
+            &self.black_lit_view,
+            &tex_path,
+            None,
+        )
+        .map(Arc::new) else {
+            return 0;
+        };
+
+        let mut verts: Vec<Vertex> = Vec::new();
+        let mut idxs: Vec<u32> = Vec::new();
+        let mut count = 0usize;
+
+        // Deterministic forest groves on green terrain hills (MSL 12m..450m) outside airport runways
+        let mut seed: u64 = 0x5EED_CAFE_1725;
+        let mut next_f = || -> f32 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) as f32) / (u32::MAX as f32)
+        };
+
+        for _ in 0..8500 {
+            if count >= 4500 {
+                break;
+            }
+            let angle = next_f() * std::f32::consts::TAU;
+            let radius = 580.0 + next_f().sqrt() * 5400.0;
+            let x = angle.cos() * radius;
+            let z = angle.sin() * radius;
+            let msl = scene.sample_elevation_msl(x, z);
+            // Skip water (< 8m MSL) and high alpine rock (> 500m MSL)
+            if !(8.0..=500.0).contains(&msl) {
+                continue;
+            }
+            // Keep clear of all runways + 260m buffer
+            let mut near_rwy = false;
+            for rwy in &scene.runways {
+                let d = dist_pt_seg_xz(x, z, rwy.end1, rwy.end2);
+                if d < 260.0 {
+                    near_rwy = true;
+                    break;
+                }
+            }
+            if near_rwy {
+                continue;
+            }
+
+            let gy = scene.sample_ground_y_local(x, z);
+            let spec = fdef.trees[(count + (next_f() * 100.0) as usize) % fdef.trees.len()];
+            let h = spec.height_min_m + next_f() * (spec.height_max_m - spec.height_min_m);
+            let hw = h * spec.width_ratio * 0.55;
+            let yaw = next_f() * std::f32::consts::PI;
+
+            // Two crossed quads per tree
+            for k in 0..2 {
+                let a = yaw + (k as f32) * std::f32::consts::FRAC_PI_2;
+                let dx = a.cos() * hw;
+                let dz = a.sin() * hw;
+                let base = verts.len() as u32;
+                let col = [0.85, 0.90, 0.82, 1.0];
+                let p0 = [x - dx, gy - 0.3, z - dz];
+                let p1 = [x + dx, gy - 0.3, z + dz];
+                let p2 = [x + dx, gy + h, z + dz];
+                let p3 = [x - dx, gy + h, z - dz];
+                verts.push(Vertex { position: p0, normal: [0.0, 1.0, 0.0], uv: [spec.u0, spec.v1], color: col });
+                verts.push(Vertex { position: p1, normal: [0.0, 1.0, 0.0], uv: [spec.u1, spec.v1], color: col });
+                verts.push(Vertex { position: p2, normal: [0.0, 1.0, 0.0], uv: [spec.u1, spec.v0], color: col });
+                verts.push(Vertex { position: p3, normal: [0.0, 1.0, 0.0], uv: [spec.u0, spec.v0], color: col });
+                idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            }
+            count += 1;
+        }
+
+        if !verts.is_empty() {
+            let mesh_idx = self.scenery_meshes.len();
+            self.scenery_meshes
+                .push(self.upload_mesh(&verts, &idxs, tex_bg, false));
+            self.scenery_instances.push(SceneryInstance {
+                mesh_idx,
+                transform: Mat4::IDENTITY,
+            });
+        }
+        count
+    }
+
+    /// Generate a volumetric 3D cumulus cloud layer using X-Plane 10's `cloud_puff0.png`.
+    pub fn load_volumetric_clouds(&mut self, xplane_dir: &Path, coverage: f32, base_alt_m: f32) {
+        if coverage <= 0.02 {
+            return;
+        }
+        let puff_path = xplane_dir.join("Resources/bitmaps/world/clouds/cloud_puff0.png");
+        let Some(tex_bg) = load_image_texture_bg(
+            &self.device,
+            &self.queue,
+            &self.texture_bind_group_layout,
+            &self.sampler,
+            &self.black_lit_view,
+            &puff_path,
+            None,
+        )
+        .map(Arc::new) else {
+            return;
+        };
+
+        let mut verts: Vec<Vertex> = Vec::new();
+        let mut idxs: Vec<u32> = Vec::new();
+        let mut seed: u64 = 0xC10D_5EED_42;
+        let mut next_f = || -> f32 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) as f32) / (u32::MAX as f32)
+        };
+
+        let num_clusters = (coverage.clamp(0.0, 1.0) * 42.0) as usize;
+        for _ in 0..num_clusters {
+            let angle = next_f() * std::f32::consts::TAU;
+            let dist = 2200.0 + next_f().sqrt() * 11_000.0;
+            let cx = angle.cos() * dist;
+            let cz = angle.sin() * dist;
+            let cy = base_alt_m + next_f() * 480.0;
+
+            for p_idx in 0..4 {
+                let ox = (next_f() - 0.5) * 420.0;
+                let oy = (next_f() - 0.5) * 110.0;
+                let oz = (next_f() - 0.5) * 420.0;
+                let w = 280.0 + next_f() * 240.0;
+                let h = 150.0 + next_f() * 120.0;
+                let yaw = next_f() * std::f32::consts::PI;
+                let col = [0.98, 0.99, 1.0, 0.72];
+                // cloud_puff0.png is a 4x4 sprite atlas of individual cumulus puffs
+                let cell = (p_idx + (next_f() * 16.0) as usize) % 16;
+                let u0 = (cell % 4) as f32 * 0.25;
+                let v0 = (cell / 4) as f32 * 0.25;
+                let u1 = u0 + 0.25;
+                let v1 = v0 + 0.25;
+
+                for k in 0..2 {
+                    let a = yaw + (k as f32) * std::f32::consts::FRAC_PI_2;
+                    let dx = a.cos() * w;
+                    let dz = a.sin() * w;
+                    let px = cx + ox;
+                    let py = cy + oy;
+                    let pz = cz + oz;
+                    let base = verts.len() as u32;
+                    verts.push(Vertex { position: [px - dx, py - h, pz - dz], normal: [0.0, 1.0, 0.0], uv: [u0, v1], color: col });
+                    verts.push(Vertex { position: [px + dx, py - h, pz + dz], normal: [0.0, 1.0, 0.0], uv: [u1, v1], color: col });
+                    verts.push(Vertex { position: [px + dx, py + h, pz + dz], normal: [0.0, 1.0, 0.0], uv: [u1, v0], color: col });
+                    verts.push(Vertex { position: [px - dx, py + h, pz - dz], normal: [0.0, 1.0, 0.0], uv: [u0, v0], color: col });
+                    idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                }
+            }
+        }
+
+        if !verts.is_empty() {
+            let mesh_idx = self.scenery_meshes.len();
+            self.scenery_meshes
+                .push(self.upload_mesh(&verts, &idxs, tex_bg, true));
+            self.scenery_instances.push(SceneryInstance {
+                mesh_idx,
+                transform: Mat4::IDENTITY,
+            });
+        }
+    }
+
+    pub fn load_aircraft(&mut self, acf: &AcfAircraft, aircraft_dir: &Path) {
+        self.load_aircraft_with_livery(acf, aircraft_dir, None);
+    }
+
+    pub fn load_aircraft_with_livery(
+        &mut self,
+        acf: &AcfAircraft,
+        aircraft_dir: &Path,
+        livery: Option<&str>,
+    ) {
+        let mut parts = Vec::new();
+        let objects_dir = aircraft_dir.join("objects");
+        let livery_dir = livery
+            .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("default"))
+            .map(|l| aircraft_dir.join("liveries").join(l));
+
+        for obj_ref in &acf.attached_objs {
+            let obj_path = if objects_dir.join(&obj_ref.filename).is_file() {
+                objects_dir.join(&obj_ref.filename)
+            } else if aircraft_dir.join(&obj_ref.filename).is_file() {
+                aircraft_dir.join(&obj_ref.filename)
+            } else {
+                continue;
+            };
+            let obj_parent = obj_path.parent().unwrap_or(&objects_dir);
+            let Ok(model) = Obj8Model::from_file(&obj_path) else {
+                log::warn!("Failed to parse OBJ8 {:?}", obj_path);
+                continue;
+            };
+
+            let transparent = obj_ref.filename.to_ascii_lowercase().contains("glass")
+                || obj_ref.filename.to_ascii_lowercase().contains("prop");
+
+            let tex_bg = model
+                .texture
+                .as_deref()
+                .and_then(|tex_name| {
+                    let mut candidates = Vec::new();
+                    if let Some(ref ld) = livery_dir {
+                        candidates.push(ld.join("objects").join(tex_name));
+                        candidates.push(ld.join(tex_name));
+                    }
+                    candidates.push(obj_parent.join(tex_name));
+                    candidates.push(objects_dir.join(tex_name));
+                    candidates.push(aircraft_dir.join(tex_name));
+                    let candidate = candidates.into_iter().find(|p| p.is_file())?;
+                    let lit_candidate = model.texture_lit.as_deref().and_then(|lit_name| {
+                        let mut lc = Vec::new();
+                        if let Some(ref ld) = livery_dir {
+                            lc.push(ld.join("objects").join(lit_name));
+                            lc.push(ld.join(lit_name));
+                        }
+                        lc.push(obj_parent.join(lit_name));
+                        lc.push(objects_dir.join(lit_name));
+                        lc.push(aircraft_dir.join(lit_name));
+                        lc.into_iter().find(|p| p.is_file())
+                    });
+                    load_image_texture_bg(
+                        &self.device,
+                        &self.queue,
+                        &self.texture_bind_group_layout,
+                        &self.sampler,
+                        &self.black_lit_view,
+                        &candidate,
+                        lit_candidate.as_deref(),
+                    )
+                    .map(Arc::new)
+                })
+                .unwrap_or_else(|| self.white_texture_bg.clone());
+
+            let verts: Vec<Vertex> = model
+                .vertices
+                .iter()
+                .map(|v| Vertex {
+                    position: v.position,
+                    normal: v.normal,
+                    uv: v.uv,
+                    color: [1.0, 1.0, 1.0, if transparent { 0.72 } else { 1.0 }],
+                })
+                .collect();
+
+            let mesh = self.upload_mesh(&verts, &model.indices, tex_bg, transparent);
+            parts.push(Obj8RenderPart {
+                name: obj_ref.filename.clone(),
+                model,
+                mesh,
+                offset_rel_cg: obj_ref.offset_m - acf.cg_m,
+            });
+        }
+
+        // Also load the aircraft's root 3D cockpit OBJ (*_cockpit.obj) for interactive switches/yokes
+        if let Ok(entries) = std::fs::read_dir(aircraft_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let lower = fname.to_ascii_lowercase();
+                if lower.ends_with("_cockpit.obj")
+                    || lower.ends_with("_cockpit_out.obj")
+                    || lower == "cockpit.obj"
+                {
+                    if let Ok(model) = Obj8Model::from_file(&p) {
+                        let tex_bg = model
+                            .texture
+                            .as_deref()
+                            .and_then(|tex_name| {
+                                let candidate = [
+                                    aircraft_dir.join(tex_name),
+                                    objects_dir.join(tex_name),
+                                ]
+                                .into_iter()
+                                .find(|c| c.is_file())?;
+                                let lit_candidate = model.texture_lit.as_deref().and_then(|ln| {
+                                    [aircraft_dir.join(ln), objects_dir.join(ln)]
+                                        .into_iter()
+                                        .find(|c| c.is_file())
+                                });
+                                load_image_texture_bg(
+                                    &self.device,
+                                    &self.queue,
+                                    &self.texture_bind_group_layout,
+                                    &self.sampler,
+                                    &self.black_lit_view,
+                                    &candidate,
+                                    lit_candidate.as_deref(),
+                                )
+                                .map(Arc::new)
+                            })
+                            .unwrap_or_else(|| self.white_texture_bg.clone());
+
+                        let verts: Vec<Vertex> = model
+                            .vertices
+                            .iter()
+                            .map(|v| Vertex {
+                                position: v.position,
+                                normal: v.normal,
+                                uv: v.uv,
+                                color: [1.0, 1.0, 1.0, 1.0],
+                            })
+                            .collect();
+                        let mesh = self.upload_mesh(&verts, &model.indices, tex_bg, false);
+                        parts.push(Obj8RenderPart {
+                            name: fname.to_string(),
+                            model,
+                            mesh,
+                            offset_rel_cg: -acf.cg_m,
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+
+        // Load live dynamic 3D cockpit instrument panel texture
+        let dynamic_panel = DynamicCockpitPanel::load(
+            &self.device,
+            &self.queue,
+            &self.texture_bind_group_layout,
+            &self.sampler,
+            aircraft_dir,
+        );
+
+        log::info!(
+            "Loaded {} OBJ8 parts for {} (dynamic_panel={})",
+            parts.len(),
+            acf.name,
+            dynamic_panel.is_some()
+        );
+        self.aircraft = Some(AircraftRenderable {
+            parts,
+            dynamic_panel,
+        });
+    }
+
+    /// Return all unique interactive manipulators across all loaded OBJ8 parts (e.g. *_cockpit.obj).
+    pub fn list_cockpit_manipulators(&self) -> Vec<Obj8Manipulator> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        if let Some(acf) = &self.aircraft {
+            for part in &acf.parts {
+                for m in part.model.list_manipulators() {
+                    if let Some(key) = m.primary_dataref() {
+                        if seen.insert(key.to_string()) {
+                            out.push(m);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Cast a ray from screen pixel `(px, py)` against all interactive 3D cockpit manipulators.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pick_cockpit_manipulator(
+        &self,
+        px: f32,
+        py: f32,
+        camera_pos: Vec3,
+        camera_target: Vec3,
+        aircraft_pos: Vec3,
+        aircraft_rot: Quat,
+        datarefs: &DataRefStore,
+    ) -> Option<(f32, Obj8Manipulator)> {
+        let acf = self.aircraft.as_ref()?;
+        let w = self.config.width.max(1) as f32;
+        let h = self.config.height.max(1) as f32;
+        let ndc_x = (2.0 * px / w) - 1.0;
+        let ndc_y = 1.0 - (2.0 * py / h);
+
+        let proj = Mat4::perspective_rh(58.0_f32.to_radians(), w / h, 0.25, 45_000.0);
+        let view = Mat4::look_at_rh(camera_pos, camera_target, Vec3::Y);
+        let inv_vp = (proj * view).inverse();
+
+        let near_w = inv_vp * glam::Vec4::new(ndc_x, ndc_y, 0.0, 1.0);
+        let far_w = inv_vp * glam::Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+        let ray_orig = near_w.truncate() / near_w.w.max(1e-6);
+        let ray_end = far_w.truncate() / far_w.w.max(1e-6);
+        let ray_dir = (ray_end - ray_orig).normalize_or_zero();
+
+        let acf_world = Mat4::from_rotation_translation(aircraft_rot, aircraft_pos);
+        let mut best: Option<(f32, Obj8Manipulator)> = None;
+
+        for part in &acf.parts {
+            let part_base = acf_world * Mat4::from_translation(part.offset_rel_cg);
+            let draws = part
+                .model
+                .evaluate_draws_with_manipulators(|dr| datarefs.get(dr));
+            for (anim_mat, offset, count, manip_opt) in draws {
+                let Some(manip) = manip_opt else {
+                    continue;
+                };
+                let world_mat = part_base * anim_mat;
+                let inv_mat = world_mat.inverse();
+                let local_orig = inv_mat.transform_point3(ray_orig);
+                let local_dir = inv_mat.transform_vector3(ray_dir).normalize_or_zero();
+
+                let start = offset as usize;
+                let end = (start + count as usize).min(part.model.indices.len());
+                for tri in part.model.indices[start..end].chunks_exact(3) {
+                    let v0 = Vec3::from(part.model.vertices[tri[0] as usize].position);
+                    let v1 = Vec3::from(part.model.vertices[tri[1] as usize].position);
+                    let v2 = Vec3::from(part.model.vertices[tri[2] as usize].position);
+                    if let Some(t_local) = ray_triangle_intersect(local_orig, local_dir, v0, v1, v2) {
+                        let hit_world = world_mat.transform_point3(local_orig + local_dir * t_local);
+                        let dist = (hit_world - ray_orig).length();
+                        if dist < 8.0 && best.as_ref().map(|(d, _)| dist < *d).unwrap_or(true) {
+                            best = Some((dist, manip.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    fn upload_mesh(
+        &self,
+        vertices: &[Vertex],
+        indices: &[u32],
+        texture_bind_group: Arc<wgpu::BindGroup>,
+        transparent: bool,
+    ) -> GpuMesh {
+        let vertex_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mesh_vb"),
+                contents: bytemuck::cast_slice(vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let index_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mesh_ib"),
+                contents: bytemuck::cast_slice(indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        GpuMesh {
+            vertex_buffer,
+            index_buffer,
+            num_indices: indices.len() as u32,
+            texture_bind_group,
+            transparent,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame(
+        &mut self,
+        output_view: &wgpu::TextureView,
+        camera_pos: Vec3,
+        camera_target: Vec3,
+        aircraft_pos: Vec3,
+        aircraft_rot: Quat,
+        datarefs: &DataRefStore,
+        time_of_day_hours: f32,
+        debug_lines: &[(Vec3, Vec3, [f32; 4])],
+        egui_primitives: &[egui::ClippedPrimitive],
+        egui_textures_delta: &egui::TexturesDelta,
+        screen_descriptor: &egui_wgpu::ScreenDescriptor,
+    ) {
+        let aspect = (self.config.width as f32) / (self.config.height.max(1) as f32);
+        let proj = Mat4::perspective_rh(58.0_f32.to_radians(), aspect, 0.25, 45_000.0);
+        let view = Mat4::look_at_rh(camera_pos, camera_target, Vec3::Y);
+        let view_proj = proj * view;
+
+        let (sun_dir, sun_color, fog_color, clear_col) = compute_sky_lighting(time_of_day_hours);
+
+        let cam_u = CameraUniform {
+            view_proj: view_proj.to_cols_array_2d(),
+            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, 0.0],
+            camera_pos: [camera_pos.x, camera_pos.y, camera_pos.z, 1.0],
+            sun_color,
+            fog_color,
+        };
+        self.queue
+            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&cam_u));
+
+        // Gather draw calls & write dynamic model transforms
+        struct DrawItem {
+            mesh_source: MeshSource,
+            offset: u32,
+            count: u32,
+            slot: u32,
+            transparent: bool,
+            use_panel_tex: bool,
+        }
+        enum MeshSource {
+            World(usize),
+            Scenery(usize),
+            Aircraft(usize),
+        }
+
+        let mut staging = vec![0u8; MAX_DRAWS_PER_FRAME * MODEL_ALIGN];
+        let mut draw_items: Vec<DrawItem> = Vec::with_capacity(128);
+        let mut next_slot: usize = 0;
+
+        let mut push_matrix = |mat: Mat4| -> Option<u32> {
+            if next_slot >= MAX_DRAWS_PER_FRAME {
+                return None;
+            }
+            let slot = next_slot;
+            next_slot += 1;
+            let mu = ModelUniform {
+                model: mat.to_cols_array_2d(),
+            };
+            let bytes = bytemuck::bytes_of(&mu);
+            staging[slot * MODEL_ALIGN..slot * MODEL_ALIGN + bytes.len()].copy_from_slice(bytes);
+            Some((slot * MODEL_ALIGN) as u32)
+        };
+
+        // World meshes
+        if let Some(id_slot) = push_matrix(Mat4::IDENTITY) {
+            for (idx, m) in self.world_meshes.iter().enumerate() {
+                draw_items.push(DrawItem {
+                    mesh_source: MeshSource::World(idx),
+                    offset: 0,
+                    count: m.num_indices,
+                    slot: id_slot,
+                    transparent: m.transparent,
+                    use_panel_tex: false,
+                });
+            }
+        }
+
+        // 3D Scenery building & landmark instances from overlay DSFs
+        for inst in &self.scenery_instances {
+            if let Some(slot) = push_matrix(inst.transform) {
+                let m = &self.scenery_meshes[inst.mesh_idx];
+                draw_items.push(DrawItem {
+                    mesh_source: MeshSource::Scenery(inst.mesh_idx),
+                    offset: 0,
+                    count: m.num_indices,
+                    slot,
+                    transparent: m.transparent,
+                    use_panel_tex: false,
+                });
+            }
+        }
+
+        // Update dynamic 3D cockpit instrument panel gauges before drawing
+        if let Some(acf_render) = self.aircraft.as_mut() {
+            if let Some(panel) = acf_render.dynamic_panel.as_mut() {
+                panel.update(&self.queue, datarefs);
+            }
+        }
+
+        // Aircraft OBJ8 meshes with live animation evaluation
+        let acf_world = Mat4::from_rotation_translation(aircraft_rot, aircraft_pos);
+        if let Some(acf_render) = &self.aircraft {
+            for (p_idx, part) in acf_render.parts.iter().enumerate() {
+                let part_base = acf_world * Mat4::from_translation(part.offset_rel_cg);
+                let draws = part.model.evaluate_draws_full(|dr| datarefs.get(dr));
+                for (anim_mat, offset, count, _manip, use_panel_tex) in draws {
+                    if let Some(slot) = push_matrix(part_base * anim_mat) {
+                        draw_items.push(DrawItem {
+                            mesh_source: MeshSource::Aircraft(p_idx),
+                            offset,
+                            count,
+                            slot,
+                            transparent: part.mesh.transparent,
+                            use_panel_tex,
+                        });
+                    }
+                }
+            }
+        }
+
+        if next_slot > 0 {
+            self.queue.write_buffer(
+                &self.model_buffer,
+                0,
+                &staging[..next_slot * MODEL_ALIGN],
+            );
+        }
+
+        for (id, image_delta) in &egui_textures_delta.set {
+            self.egui_renderer
+                .update_texture(&self.device, &self.queue, *id, image_delta);
+        }
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame_encoder"),
+            });
+
+        self.egui_renderer.update_buffers(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            egui_primitives,
+            screen_descriptor,
+        );
+
+        {
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scene_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: output_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_col),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+
+            // Pass 1: Opaque geometry
+            rpass.set_pipeline(&self.opaque_pipeline);
+            rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+            for item in draw_items.iter().filter(|d| !d.transparent) {
+                let mesh = match item.mesh_source {
+                    MeshSource::World(i) => &self.world_meshes[i],
+                    MeshSource::Scenery(i) => &self.scenery_meshes[i],
+                    MeshSource::Aircraft(i) => &self.aircraft.as_ref().unwrap().parts[i].mesh,
+                };
+                let tex_bg = if item.use_panel_tex {
+                    self.aircraft
+                        .as_ref()
+                        .and_then(|a| a.dynamic_panel.as_ref().map(|p| p.bind_group.as_ref()))
+                        .unwrap_or(&mesh.texture_bind_group)
+                } else {
+                    &mesh.texture_bind_group
+                };
+                rpass.set_bind_group(1, &self.model_bind_group, &[item.slot]);
+                rpass.set_bind_group(2, tex_bg, &[]);
+                rpass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                rpass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.draw_indexed(item.offset..item.offset + item.count, 0, 0..1);
+            }
+
+            // Pass 2: Transparent geometry (glass, prop disc)
+            rpass.set_pipeline(&self.alpha_pipeline);
+            rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+            for item in draw_items.iter().filter(|d| d.transparent) {
+                let mesh = match item.mesh_source {
+                    MeshSource::World(i) => &self.world_meshes[i],
+                    MeshSource::Scenery(i) => &self.scenery_meshes[i],
+                    MeshSource::Aircraft(i) => &self.aircraft.as_ref().unwrap().parts[i].mesh,
+                };
+                let tex_bg = if item.use_panel_tex {
+                    self.aircraft
+                        .as_ref()
+                        .and_then(|a| a.dynamic_panel.as_ref().map(|p| p.bind_group.as_ref()))
+                        .unwrap_or(&mesh.texture_bind_group)
+                } else {
+                    &mesh.texture_bind_group
+                };
+                rpass.set_bind_group(1, &self.model_bind_group, &[item.slot]);
+                rpass.set_bind_group(2, tex_bg, &[]);
+                rpass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                rpass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.draw_indexed(item.offset..item.offset + item.count, 0, 0..1);
+            }
+
+            // Pass 2b: Optional 3D aerodynamic force vectors (LineList)
+            if !debug_lines.is_empty() {
+                let mut line_verts = Vec::with_capacity(debug_lines.len() * 2);
+                for &(a, b, col) in debug_lines {
+                    line_verts.push(Vertex {
+                        position: a.to_array(),
+                        normal: [0.0, 1.0, 0.0],
+                        uv: [0.0, 0.0],
+                        color: col,
+                    });
+                    line_verts.push(Vertex {
+                        position: b.to_array(),
+                        normal: [0.0, 1.0, 0.0],
+                        uv: [0.0, 0.0],
+                        color: col,
+                    });
+                }
+                let line_vb = self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("debug_lines_vb"),
+                        contents: bytemuck::cast_slice(&line_verts),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                rpass.set_pipeline(&self.line_pipeline);
+                rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+                rpass.set_bind_group(1, &self.model_bind_group, &[0]);
+                rpass.set_bind_group(2, &self.white_texture_bg, &[]);
+                rpass.set_vertex_buffer(0, line_vb.slice(..));
+                rpass.draw(0..line_verts.len() as u32, 0..1);
+            }
+        }
+
+        // Pass 3: egui HUD overlay
+        {
+            let rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: output_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+            let mut rpass = rpass.forget_lifetime();
+            self.egui_renderer
+                .render(&mut rpass, egui_primitives, screen_descriptor);
+        }
+
+        self.queue.submit(std::iter::once(encoder.finish()));
+
+        for id in &egui_textures_delta.free {
+            self.egui_renderer.free_texture(id);
+        }
+    }
+
+    /// Render the 3D scene offscreen and return raw tightly-packed RGBA8 pixels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_to_rgba(
+        &mut self,
+        camera_pos: Vec3,
+        camera_target: Vec3,
+        aircraft_pos: Vec3,
+        aircraft_rot: Quat,
+        datarefs: &DataRefStore,
+        time_of_day_hours: f32,
+        debug_lines: &[(Vec3, Vec3, [f32; 4])],
+    ) -> Result<Vec<u8>, String> {
+        let width = self.config.width;
+        let height = self.config.height;
+
+        let color_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("offscreen_color"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let empty_delta = egui::TexturesDelta::default();
+        let screen_desc = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [width, height],
+            pixels_per_point: 1.0,
+        };
+        self.render_frame(
+            &color_view,
+            camera_pos,
+            camera_target,
+            aircraft_pos,
+            aircraft_rot,
+            datarefs,
+            time_of_day_hours,
+            debug_lines,
+            &[],
+            &empty_delta,
+            &screen_desc,
+        );
+
+        let bytes_per_pixel = 4u32;
+        let unpadded_bytes_per_row = width * bytes_per_pixel;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
+        let buffer_size = (padded_bytes_per_row * height) as u64;
+
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("screenshot_readback"),
+            size: buffer_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("screenshot_copy"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::ImageCopyTexture {
+                texture: &color_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::ImageCopyBuffer {
+                buffer: &readback,
+                layout: wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        rx.recv()
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{e:?}"))?;
+
+        let data = slice.get_mapped_range();
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for row in 0..height as usize {
+            let start = row * padded_bytes_per_row as usize;
+            let end = start + unpadded_bytes_per_row as usize;
+            rgba.extend_from_slice(&data[start..end]);
+        }
+        drop(data);
+        readback.unmap();
+        Ok(rgba)
+    }
+
+    /// Render the 3D scene offscreen and save directly to a PNG file.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_to_png(
+        &mut self,
+        camera_pos: Vec3,
+        camera_target: Vec3,
+        aircraft_pos: Vec3,
+        aircraft_rot: Quat,
+        datarefs: &DataRefStore,
+        time_of_day_hours: f32,
+        debug_lines: &[(Vec3, Vec3, [f32; 4])],
+        output_path: &Path,
+    ) -> Result<(), String> {
+        let rgba = self.render_to_rgba(
+            camera_pos,
+            camera_target,
+            aircraft_pos,
+            aircraft_rot,
+            datarefs,
+            time_of_day_hours,
+            debug_lines,
+        )?;
+        if let Some(parent) = output_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        image::save_buffer(
+            output_path,
+            &rgba,
+            self.config.width,
+            self.config.height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// Encode a sequence of RGBA8 frames into a looping animated GIF file (downscaled to `out_w x out_h`).
+pub fn save_animated_gif(
+    frames_rgba: &[Vec<u8>],
+    src_w: u32,
+    src_h: u32,
+    out_w: u32,
+    out_h: u32,
+    delay_ms: u32,
+    output_path: &Path,
+) -> Result<(), String> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    use image::{Delay, Frame, RgbaImage};
+
+    if let Some(parent) = output_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let file = std::fs::File::create(output_path).map_err(|e| e.to_string())?;
+    let mut encoder = GifEncoder::new_with_speed(file, 10);
+    encoder
+        .set_repeat(Repeat::Infinite)
+        .map_err(|e| e.to_string())?;
+
+    for raw in frames_rgba {
+        let img = RgbaImage::from_raw(src_w, src_h, raw.clone())
+            .ok_or_else(|| "invalid RGBA frame size".to_string())?;
+        let resized = image::imageops::resize(
+            &img,
+            out_w,
+            out_h,
+            image::imageops::FilterType::Triangle,
+        );
+        let frame = Frame::from_parts(
+            resized,
+            0,
+            0,
+            Delay::from_numer_denom_ms(delay_ms, 1),
+        );
+        encoder.encode_frame(frame).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    transparent: bool,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(if transparent {
+            "alpha_pipeline"
+        } else {
+            "opaque_pipeline"
+        }),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: "vs_main",
+            buffers: &[Vertex::layout()],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: "fs_main",
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(if transparent {
+                    wgpu::BlendState::ALPHA_BLENDING
+                } else {
+                    wgpu::BlendState::REPLACE
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: !transparent,
+            depth_compare: wgpu::CompareFunction::Less,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("depth_texture"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_rgba_texture_view(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    label: &str,
+) -> wgpu::TextureView {
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::ImageCopyTexture {
+            texture: &tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        rgba,
+        wgpu::ImageDataLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * width),
+            rows_per_image: Some(height),
+        },
+        size,
+    );
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_rgba_texture_bg(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    lit_view: &wgpu::TextureView,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    label: &str,
+) -> wgpu::BindGroup {
+    let view = create_rgba_texture_view(device, queue, width, height, rgba, label);
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(lit_view),
+            },
+        ],
+    })
+}
+
+fn load_image_texture_bg(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    default_lit_view: &wgpu::TextureView,
+    path: &Path,
+    lit_path: Option<&Path>,
+) -> Option<wgpu::BindGroup> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let owned_lit = lit_path.and_then(|lp| {
+        let li = image::open(lp).ok()?.to_rgba8();
+        let (lw, lh) = li.dimensions();
+        Some(create_rgba_texture_view(
+            device,
+            queue,
+            lw,
+            lh,
+            li.as_raw(),
+            lp.to_str().unwrap_or("obj8_lit"),
+        ))
+    });
+    let lit_ref = owned_lit.as_ref().unwrap_or(default_lit_view);
+    Some(create_rgba_texture_bg(
+        device,
+        queue,
+        layout,
+        sampler,
+        lit_ref,
+        w,
+        h,
+        img.as_raw(),
+        path.to_str().unwrap_or("obj8_tex"),
+    ))
+}
+
+fn build_ground_mesh(half_size: f32, tile: f32) -> (Vec<Vertex>, Vec<u32>) {
+    let mut verts = Vec::new();
+    let mut idxs = Vec::new();
+    let steps = ((half_size * 2.0) / tile) as i32;
+    let half_steps = steps / 2;
+
+    for gx in -half_steps..half_steps {
+        for gz in -half_steps..half_steps {
+            let x0 = gx as f32 * tile;
+            let z0 = gz as f32 * tile;
+            let x1 = x0 + tile;
+            let z1 = z0 + tile;
+            let checker = (gx + gz) & 1 == 0;
+            let col = if checker {
+                [0.24, 0.42, 0.21, 1.0]
+            } else {
+                [0.21, 0.38, 0.19, 1.0]
+            };
+            push_quad(
+                &mut verts,
+                &mut idxs,
+                Vec3::new(x0, -0.05, z0),
+                Vec3::new(x1, -0.05, z0),
+                Vec3::new(x1, -0.05, z1),
+                Vec3::new(x0, -0.05, z1),
+                col,
+            );
+        }
+    }
+    (verts, idxs)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_runway_geometry(
+    surf_verts: &mut Vec<Vertex>,
+    surf_idxs: &mut Vec<u32>,
+    mark_verts: &mut Vec<Vertex>,
+    mark_idxs: &mut Vec<u32>,
+    end1: Vec3,
+    end2: Vec3,
+    width: f32,
+    textured: bool,
+) {
+    let dir = Vec3::new(end2.x - end1.x, 0.0, end2.z - end1.z);
+    let len = dir.length().max(50.0);
+    let fwd = dir / len;
+    let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+    let hw = width * 0.5;
+
+    // Textured asphalt surface (tiled along runway length)
+    let p0 = end1 - right * hw + Vec3::Y * 0.02;
+    let p1 = end1 + right * hw + Vec3::Y * 0.02;
+    let p2 = end2 + right * hw + Vec3::Y * 0.02;
+    let p3 = end2 - right * hw + Vec3::Y * 0.02;
+    let surf_col = if textured {
+        [0.82, 0.83, 0.85, 1.0]
+    } else {
+        [0.16, 0.17, 0.19, 1.0]
+    };
+    let v_rep = (len / 45.0).max(1.0);
+    let base = surf_verts.len() as u32;
+    for (p, uv) in [
+        (p0, [0.0, 0.0]),
+        (p1, [1.0, 0.0]),
+        (p2, [1.0, v_rep]),
+        (p3, [0.0, v_rep]),
+    ] {
+        surf_verts.push(Vertex {
+            position: p.to_array(),
+            normal: [0.0, 1.0, 0.0],
+            uv,
+            color: surf_col,
+        });
+    }
+    surf_idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+
+    // Dashed white centerline
+    let dash_len = 30.0;
+    let dash_gap = 25.0;
+    let mut d = 35.0;
+    while d + dash_len < len - 35.0 {
+        let a = end1 + fwd * d + Vec3::Y * 0.04;
+        let b = end1 + fwd * (d + dash_len) + Vec3::Y * 0.04;
+        push_quad(
+            mark_verts,
+            mark_idxs,
+            a - right * 0.45,
+            a + right * 0.45,
+            b + right * 0.45,
+            b - right * 0.45,
+            [0.92, 0.92, 0.90, 1.0],
+        );
+        d += dash_len + dash_gap;
+    }
+
+    // Threshold piano keys at both ends
+    for &start_dist in &[8.0_f32, len - 28.0] {
+        for stripe in -3..=3 {
+            let lat = stripe as f32 * (width * 0.11);
+            let a = end1 + fwd * start_dist + right * lat + Vec3::Y * 0.04;
+            let b = a + fwd * 20.0;
+            push_quad(
+                mark_verts,
+                mark_idxs,
+                a - right * 0.7,
+                a + right * 0.7,
+                b + right * 0.7,
+                b - right * 0.7,
+                [0.94, 0.94, 0.92, 1.0],
+            );
+        }
+    }
+}
+
+fn push_quad(
+    verts: &mut Vec<Vertex>,
+    idxs: &mut Vec<u32>,
+    p0: Vec3,
+    p1: Vec3,
+    p2: Vec3,
+    p3: Vec3,
+    color: [f32; 4],
+) {
+    let base = verts.len() as u32;
+    for (p, uv) in [
+        (p0, [0.0, 0.0]),
+        (p1, [1.0, 0.0]),
+        (p2, [1.0, 1.0]),
+        (p3, [0.0, 1.0]),
+    ] {
+        verts.push(Vertex {
+            position: p.to_array(),
+            normal: [0.0, 1.0, 0.0],
+            uv,
+            color,
+        });
+    }
+    idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
+fn create_line_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("line_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: "vs_main",
+            buffers: &[Vertex::layout()],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: "fs_unlit",
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::LineList,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::Less,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn compute_sky_lighting(hour: f32) -> (Vec3, [f32; 4], [f32; 4], wgpu::Color) {
+    // 6:00 sunrise, 12:00 high sun, 18:00 sunset
+    let angle = ((hour - 6.0) / 12.0 * std::f32::consts::PI).clamp(-0.2, std::f32::consts::PI + 0.2);
+    let elev = angle.sin();
+    let horiz = angle.cos();
+    let sun_dir = Vec3::new(horiz * 0.85, elev.max(0.06), 0.42).normalize();
+
+    let day = elev.clamp(0.0, 1.0);
+    let sunset = (1.0 - (elev - 0.15).abs() * 3.5).clamp(0.0, 1.0);
+
+    let sun_r = (0.98 * day + 0.95 * sunset).clamp(0.15, 1.0);
+    let sun_g = (0.95 * day + 0.48 * sunset).clamp(0.12, 0.98);
+    let sun_b = (0.88 * day + 0.18 * sunset).clamp(0.18, 0.92);
+    let sun_color = [sun_r, sun_g, sun_b, (0.20 + day * 0.80).clamp(0.2, 1.0)];
+
+    let sky_r = (0.06 + 0.38 * day + 0.35 * sunset).clamp(0.04, 0.85);
+    let sky_g = (0.08 + 0.59 * day + 0.18 * sunset).clamp(0.05, 0.78);
+    let sky_b = (0.16 + 0.74 * day - 0.05 * sunset).clamp(0.12, 0.94);
+
+    let fog_color = [
+        (sky_r + 0.14 * day).min(0.95),
+        (sky_g + 0.08 * day).min(0.92),
+        (sky_b + 0.04 * day).min(0.96),
+        1.0,
+    ];
+    let clear_col = wgpu::Color {
+        r: sky_r as f64,
+        g: sky_g as f64,
+        b: sky_b as f64,
+        a: 1.0,
+    };
+    (sun_dir, sun_color, fog_color, clear_col)
+}
+
+fn build_dsf_terrain_mesh(
+    scene: &RunwayScene,
+    center_x: f32,
+    center_z: f32,
+    half_size: f32,
+    divisions: usize,
+    textured: bool,
+) -> (Vec<Vertex>, Vec<u32>) {
+    let n = divisions.max(16);
+    let side = n + 1;
+    let step = (half_size * 2.0) / (n as f32);
+
+    let mut heights = vec![0.0_f32; side * side];
+    let mut msls = vec![0.0_f32; side * side];
+
+    for iz in 0..side {
+        let z = center_z - half_size + iz as f32 * step;
+        for ix in 0..side {
+            let x = center_x - half_size + ix as f32 * step;
+            let idx = iz * side + ix;
+            let h = scene.sample_ground_y_local(x, z);
+            heights[idx] = h - 0.06; // slightly below runway asphalt at y=0.02
+            msls[idx] = scene.elevation_m + h;
+        }
+    }
+
+    let mut verts = Vec::with_capacity(side * side);
+    for iz in 0..side {
+        let z = center_z - half_size + iz as f32 * step;
+        for ix in 0..side {
+            let x = center_x - half_size + ix as f32 * step;
+            let idx = iz * side + ix;
+            let h = heights[idx];
+            let msl = msls[idx];
+
+            let h_l = heights[iz * side + ix.saturating_sub(1)];
+            let h_r = heights[iz * side + (ix + 1).min(n)];
+            let h_d = heights[iz.saturating_sub(1) * side + ix];
+            let h_u = heights[(iz + 1).min(n) * side + ix];
+            let normal = Vec3::new(h_l - h_r, 2.0 * step, h_d - h_u).normalize_or_zero();
+
+            let color = if textured {
+                if msl <= 1.5 {
+                    [0.14, 0.36, 0.62, 1.0] // Puget Sound coastal water
+                } else if msl > 1050.0 {
+                    [1.15, 1.18, 1.22, 1.0] // Alpine snow
+                } else {
+                    [0.72, 0.92, 0.64, 1.0] // Rich Pacific Northwest green tint over apt_tmp_wet.dds
+                }
+            } else {
+                hypsometric_color(msl)
+            };
+            verts.push(Vertex {
+                position: [x, h, z],
+                normal: normal.to_array(),
+                uv: [x / 210.0, z / 210.0],
+                color,
+            });
+        }
+    }
+
+    let mut idxs = Vec::with_capacity(n * n * 6);
+    for iz in 0..n {
+        for ix in 0..n {
+            let i00 = (iz * side + ix) as u32;
+            let i10 = (iz * side + ix + 1) as u32;
+            let i01 = ((iz + 1) * side + ix) as u32;
+            let i11 = ((iz + 1) * side + ix + 1) as u32;
+            idxs.extend_from_slice(&[i00, i10, i11, i00, i11, i01]);
+        }
+    }
+    (verts, idxs)
+}
+
+fn hypsometric_color(elev_msl: f32) -> [f32; 4] {
+    if elev_msl <= 1.5 {
+        // Puget Sound / ocean / lake water
+        [0.11, 0.27, 0.44, 1.0]
+    } else if elev_msl < 110.0 {
+        let t = (elev_msl - 1.5) / 108.5;
+        [0.24 - 0.05 * t, 0.42 - 0.07 * t, 0.22 - 0.04 * t, 1.0]
+    } else if elev_msl < 450.0 {
+        let t = (elev_msl - 110.0) / 340.0;
+        [0.19 - 0.03 * t, 0.35 - 0.07 * t, 0.18 - 0.02 * t, 1.0]
+    } else if elev_msl < 1100.0 {
+        let t = (elev_msl - 450.0) / 650.0;
+        [0.16 + 0.24 * t, 0.28 + 0.09 * t, 0.16 + 0.18 * t, 1.0]
+    } else {
+        [0.86, 0.89, 0.93, 1.0]
+    }
+}
+
+fn append_taxiway_polygon(
+    verts: &mut Vec<Vertex>,
+    idxs: &mut Vec<u32>,
+    points: &[Vec3],
+    surface_code: i32,
+    y_offset: f32,
+) {
+    if points.len() < 3 || points.len() > 200 {
+        return;
+    }
+    // Skip grass/dirt overlays so they don't hide concrete aprons
+    if surface_code == 3 || surface_code == 4 || surface_code == 15 {
+        return;
+    }
+    let col = if surface_code == 2 {
+        [0.88, 0.89, 0.90, 1.0] // concrete
+    } else {
+        [0.72, 0.74, 0.76, 1.0] // asphalt taxiway
+    };
+    let base = verts.len() as u32;
+    for p in points {
+        verts.push(Vertex {
+            position: [p.x, y_offset, p.z],
+            normal: [0.0, 1.0, 0.0],
+            uv: [p.x / 35.0, p.z / 35.0],
+            color: col,
+        });
+    }
+    // Fan triangulation from vertex 0
+    for i in 1..(points.len() as u32 - 1) {
+        idxs.extend_from_slice(&[base, base + i, base + i + 1]);
+    }
+}
+
+fn ray_triangle_intersect(orig: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3) -> Option<f32> {
+    let eps = 1e-6;
+    let e1 = v1 - v0;
+    let e2 = v2 - v0;
+    let h = dir.cross(e2);
+    let a = e1.dot(h);
+    if a.abs() < eps {
+        return None;
+    }
+    let f = 1.0 / a;
+    let s = orig - v0;
+    let u = f * s.dot(h);
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = s.cross(e1);
+    let v = f * dir.dot(q);
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = f * e2.dot(q);
+    if t > eps {
+        Some(t)
+    } else {
+        None
+    }
+}
+
+/// Append 3D runway edge lights, threshold lights, centerline lights, approach lights,
+/// and live 4-light PAPI glide-slope indicators (3° nominal) to the `LineList` buffer.
+pub fn append_runway_lighting_lines(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    scene: &RunwayScene,
+    aircraft_pos: Vec3,
+    time_of_day_hours: f32,
+) {
+    let is_dusk_or_night = !(7.0..=18.0).contains(&time_of_day_hours);
+    let star_r = if is_dusk_or_night { 1.35 } else { 0.85 };
+
+    let add_light = |lines: &mut Vec<(Vec3, Vec3, [f32; 4])>, p: Vec3, r: f32, c: [f32; 4]| {
+        lines.push((p - Vec3::X * r, p + Vec3::X * r, c));
+        lines.push((p - Vec3::Y * r, p + Vec3::Y * r, c));
+        lines.push((p - Vec3::Z * r, p + Vec3::Z * r, c));
+        let d = r * 0.72;
+        lines.push((
+            p + Vec3::new(-d, -d, 0.0),
+            p + Vec3::new(d, d, 0.0),
+            c,
+        ));
+        lines.push((
+            p + Vec3::new(-d, d, 0.0),
+            p + Vec3::new(d, -d, 0.0),
+            c,
+        ));
+    };
+
+    let white = [1.0, 0.97, 0.88, 1.0];
+    let yellow = [1.0, 0.76, 0.14, 1.0];
+    let green = [0.15, 1.0, 0.35, 1.0];
+    let red = [1.0, 0.14, 0.14, 1.0];
+
+    for rwy in &scene.runways {
+        let delta = Vec3::new(rwy.end2.x - rwy.end1.x, 0.0, rwy.end2.z - rwy.end1.z);
+        let len = delta.length().max(100.0);
+        let fwd = delta / len;
+        let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+        let hw = rwy.width_m * 0.5 + 1.5;
+
+        // 1. Live 4-light PAPI on the left side, 300m past end1 threshold (always active)
+        let papi_origin = rwy.end1 + fwd * 300.0 - right * (hw + 14.0) + Vec3::Y * 1.1;
+        let to_ac = aircraft_pos - papi_origin;
+        let horiz_dist = Vec3::new(to_ac.x, 0.0, to_ac.z).length().max(10.0);
+        let gs_angle_deg = (to_ac.y.max(0.0) / horiz_dist).atan().to_degrees();
+        // Standard FAA/ICAO 3.0° PAPI transition angles (innermost to outermost)
+        let papi_thresholds = [3.50_f32, 3.17, 2.83, 2.50];
+        let papi_r = if is_dusk_or_night { 2.2 } else { 1.4 };
+        for (i, &thresh) in papi_thresholds.iter().enumerate() {
+            let p = papi_origin - right * (i as f32 * 6.5);
+            let col = if gs_angle_deg > thresh { white } else { red };
+            add_light(lines, p, papi_r, col);
+        }
+
+        if !is_dusk_or_night {
+            continue;
+        }
+
+        // 2. Runway Edge Lights (every 60m; yellow in final 600m)
+        let mut d = 0.0_f32;
+        while d <= len {
+            let col = if d > len - 600.0 { yellow } else { white };
+            let base = rwy.end1 + fwd * d + Vec3::Y * 0.65;
+            add_light(lines, base - right * hw, star_r, col);
+            add_light(lines, base + right * hw, star_r, col);
+            // Centerline lights every 60m
+            if d > 30.0 && d < len - 30.0 {
+                let cl_col = if d > len - 300.0 { red } else { white };
+                add_light(lines, base - Vec3::Y * 0.35, star_r * 0.65, cl_col);
+            }
+            d += 60.0;
+        }
+
+        // 3. Threshold green lights (end1) and runway-end red lights (end2)
+        for i in -4..=4 {
+            let lat = (i as f32 / 4.0) * (rwy.width_m * 0.48);
+            let p1 = rwy.end1 + right * lat + Vec3::Y * 0.7;
+            let p2 = rwy.end2 + right * lat + Vec3::Y * 0.7;
+            add_light(lines, p1, star_r * 1.15, green);
+            add_light(lines, p2, star_r * 1.15, red);
+        }
+
+        // 4. Approach Lighting System (centerline bars extending 450m before end1)
+        for step in 1..=9 {
+            let dist = step as f32 * 50.0;
+            let bar_center = rwy.end1 - fwd * dist + Vec3::Y * 1.2;
+            let half_bar = if step == 6 { 18.0 } else { 4.5 };
+            for &lat in &[-half_bar, 0.0, half_bar] {
+                add_light(lines, bar_center + right * lat, star_r * 1.25, white);
+            }
+            if step <= 3 {
+                // Red terminating sidebars near threshold
+                add_light(lines, bar_center - right * 11.0, star_r * 1.1, red);
+                add_light(lines, bar_center + right * 11.0, star_r * 1.1, red);
+            }
+        }
+    }
+}
+
+fn append_extruded_facade(
+    verts: &mut Vec<Vertex>,
+    idxs: &mut Vec<u32>,
+    ring: &[Vec3],
+    height_m: f32,
+    variant: usize,
+) {
+    if ring.len() < 3 {
+        return;
+    }
+    let palette = [
+        [0.98, 0.98, 0.98, 1.0],
+        [0.94, 0.92, 0.89, 1.0],
+        [0.90, 0.93, 0.96, 1.0],
+        [0.96, 0.94, 0.90, 1.0],
+    ];
+    let wall_col = palette[variant % palette.len()];
+    let roof_col = [0.46, 0.48, 0.51, 1.0];
+
+    let n = ring.len();
+    for i in 0..n {
+        let a = ring[i];
+        let b = ring[(i + 1) % n];
+        let edge = Vec3::new(b.x - a.x, 0.0, b.z - a.z);
+        let edge_len = edge.length();
+        if edge_len < 0.5 {
+            continue;
+        }
+        let normal = Vec3::new(-edge.z / edge_len, 0.0, edge.x / edge_len);
+        let base = verts.len() as u32;
+        let a_top = Vec3::new(a.x, a.y + height_m, a.z);
+        let b_top = Vec3::new(b.x, b.y + height_m, b.z);
+        let u_rep = (edge_len / 18.0).clamp(0.5, 4.0);
+        let v_rep = (height_m / 24.0).clamp(0.5, 4.0);
+        for (p, uv) in [
+            (a, [0.0, v_rep]),
+            (b, [u_rep, v_rep]),
+            (b_top, [u_rep, 0.0]),
+            (a_top, [0.0, 0.0]),
+        ] {
+            verts.push(Vertex {
+                position: p.to_array(),
+                normal: normal.to_array(),
+                uv,
+                color: wall_col,
+            });
+        }
+        idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
+    // Flat roof fan
+    let roof_base = verts.len() as u32;
+    for p in ring {
+        verts.push(Vertex {
+            position: [p.x, p.y + height_m, p.z],
+            normal: [0.0, 1.0, 0.0],
+            uv: [0.0, 0.0],
+            color: roof_col,
+        });
+    }
+    for i in 1..(n as u32 - 1) {
+        idxs.extend_from_slice(&[roof_base, roof_base + i, roof_base + i + 1]);
+    }
+}
+
+fn dist_pt_seg_xz(px: f32, pz: f32, a: Vec3, b: Vec3) -> f32 {
+    let abx = b.x - a.x;
+    let abz = b.z - a.z;
+    let apx = px - a.x;
+    let apz = pz - a.z;
+    let len_sq = (abx * abx + abz * abz).max(1e-4);
+    let t = ((apx * abx + apz * abz) / len_sq).clamp(0.0, 1.0);
+    let cx = a.x + abx * t;
+    let cz = a.z + abz * t;
+    ((px - cx).powi(2) + (pz - cz).powi(2)).sqrt()
+}

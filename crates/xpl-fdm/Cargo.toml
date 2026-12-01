@@ -1,0 +1,10 @@
+[package]
+name = "xpl-fdm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+xpl-formats.workspace = true
+xpl-dataref.workspace = true
+xpl-world.workspace = true

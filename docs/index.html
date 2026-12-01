@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenXPlane — Clean-Room Open-Source X-Plane 10 Engine in Rust</title>
+  <meta name="description" content="OpenXPlane is a clean-room open-source Rust flight simulator engine built on wgpu that runs directly on unmodified X-Plane 10 assets (.acf, .afl, OBJ8, apt.dat)." />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="#" class="brand">
+        <span class="brand-dot"></span>
+        <span>Open<strong>XPlane</strong></span>
+      </a>
+      <nav class="nav-links">
+        <a href="#screenshots">Screenshots &amp; GIFs</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#roadmap">Roadmap</a>
+        <a href="https://github.com/lakomoor/openxplane" target="_blank" rel="noopener" class="btn btn-sm">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="pill">RUST &middot; WGPU &middot; CLEAN-ROOM ENGINE</div>
+          <h1>An Open-Source Flight Simulator Engine for <span>X-Plane 10</span> Assets</h1>
+          <p class="lead">
+            Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular Rust reimplementation of the X-Plane 10 runtime. Point it at your existing X-Plane 10 folder to parse <code>.acf</code> aircraft, <code>.afl</code> airfoil polars, OBJ8 3D models, and <code>apt.dat</code> runways—and fly with a real 6-DOF blade-element flight model.
+          </p>
+          <div class="hero-actions">
+            <a href="#screenshots" class="btn btn-primary">Screenshots &amp; GIFs</a>
+            <a href="https://github.com/lakomoor/openxplane" target="_blank" rel="noopener" class="btn btn-ghost">View on GitHub</a>
+          </div>
+          <div class="telemetry-strip">
+            <div><span class="label">GRAPHICS</span><strong>wgpu (Metal / Vulkan / DX12)</strong></div>
+            <div><span class="label">PHYSICS</span><strong>6-DOF Blade-Element</strong></div>
+            <div><span class="label">LICENSE</span><strong>GPL-3.0-or-later</strong></div>
+          </div>
+        </div>
+
+        <div class="hero-media">
+          <div class="frame">
+            <img src="assets/screenshots/ksea_climb.png" alt="Cessna 172SP climbing out of KSEA in OpenXPlane" data-lightbox="Cessna 172SP (N172SP) lifting off KSEA Runway 16L — rendered directly from X-Plane 10 OBJ8 meshes and driven by xpl-fdm blade-element physics." />
+            <div class="hud-tag">
+              <span>KSEA RWY 16L</span>
+              <span>IAS 76.6 KT</span>
+              <span>PITCH +10.9&deg;</span>
+              <span>ROLL +8.1&deg;</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Real Engine Screenshots &amp; Live GIFs</h2>
+          <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
+        </div>
+        <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/cockpit_switches.gif" alt="Animated GIF of 3D Cessna 172SP cockpit yokes, throttle, mixture, flaps, switches and live gauges" data-lightbox="Live 3D Cockpit Animation (24-frame Metal GPU capture) — moving yokes, throttle, red mixture knob, flaps lever, toggle switches, and live dynamic Six-Pack gauges." />
+            <figcaption>
+              <strong>Live 3D Cockpit Controls (GIF)</strong>
+              <span>Yokes, throttle, red mixture knob, flaps lever, switches &amp; live dynamic 3D panel gauges driven 1:1 by <code>ATTR_manip_*</code> DataRefs.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/takeoff_climb.gif" alt="Animated GIF of Cessna 172SP 6-DOF blade-element takeoff and climb at KSEA" data-lightbox="Live 6-DOF Blade-Element Takeoff & Climb at KSEA (24-frame Metal GPU capture) over real 7z-decompressed +47-123.dsf terrain." />
+            <figcaption>
+              <strong>6-DOF Takeoff &amp; Climb at KSEA (GIF)</strong>
+              <span>Real-time takeoff roll, rotation at Vr, liftoff, and climbing turn over <code>+47-123.dsf</code> Puget Sound terrain.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/cockpit_view.png" alt="Interactive 3D Cockpit with live gauges, switches, yoke, throttle and mixture" data-lightbox="Interactive 3D Cockpit (Cessna_172SP_cockpit.obj + Panel.png) — live dynamic Six-Pack gauges, clickable switches, throttle, mixture, flaps, and KSEA through the windshield." />
+            <figcaption>
+              <strong>3D Cockpit &amp; Live Dynamic Panel</strong>
+              <span>Real Cessna 172SP dashboard with live Six-Pack needles, artificial horizon, radio LEDs, and raycasted 3D switches.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/force_vectors.png" alt="Live 3D aerodynamic Lift, Drag, and Thrust force vectors on Cessna 172SP" data-lightbox="Live 3D aerodynamic force vectors (green Lift, red Drag, cyan Thrust) rendered per blade element — press V in-sim." />
+            <figcaption>
+              <strong>3D Aerodynamic Force Vectors (V)</strong>
+              <span>Real-time per-blade-element Lift (green), Drag (red), and Thrust (cyan) vectors rendered directly in 3D.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ksea_runway.png" alt="Cessna 172SP parked on KSEA runway threshold" data-lightbox="Cessna 172SP on KSEA Runway 16L threshold — 9 textured OBJ8 parts, apt.dat taxiways & runways, and real +47-123.dsf terrain." />
+            <figcaption>
+              <strong>KSEA Runway, Taxiways &amp; DSF Terrain</strong>
+              <span>All 9 OBJ8 aircraft parts, <code>apt.dat</code> runways &amp; 135 taxiways, and 7z-decompressed <code>+47-123.dsf</code> terrain.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ksea_city_flyover.png" alt="Cessna 172SP flying over textured Seattle/KSEA city skyline, 4500 trees, and DDS terrain" data-lightbox="Cessna 172SP flying over textured Seattle/KSEA — apt_tmp_wet.dds terrain, 742+ textured high-rise & suburban buildings, 4,500 .for trees, and volumetric clouds." />
+            <figcaption>
+              <strong>Textured City Skyline, Forests &amp; DDS Terrain</strong>
+              <span>Real X-Plane 10 <code>.dds</code> terrain &amp; runway textures, 742+ autogen high-rises/houses, 4,500 <code>.for</code> trees, and cumulus clouds.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/b747_night_lit.png" alt="Boeing 747-400 at night with glowing _LIT cabin windows and tail logo light" data-lightbox="Boeing 747-400 United night departure from KSEA — real 747_Fuselage_LIT.dds emissive cabin windows, illuminated tail logo, and lit KSEA runways." />
+            <figcaption>
+              <strong>Night <code>*_LIT</code> Emissive Textures (B747-400)</strong>
+              <span>Native <code>TEXTURE_LIT</code> shader blending lights up passenger windows and tail logos automatically at dusk &amp; night.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/bell206_ksea_hover.png" alt="Bell 206 JetRanger helicopter hovering above KSEA" data-lightbox="Bell 206 JetRanger hovering 18m above KSEA — helicopter collective/cyclic/tail-rotor FDM, .fac terminal building, and .for conifer trees." />
+            <figcaption>
+              <strong>Helicopter Rotorcraft FDM (Bell 206)</strong>
+              <span>Collective lift, cyclic tilt, ground-effect cushion, and tail-rotor anti-torque hovering above KSEA.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/b747_ksea_takeoff.png" alt="Boeing 747-400 United lifting off from KSEA with retracting gear" data-lightbox="Boeing 747-400 United lifting off from KSEA (18 OBJ8 parts, DDS textures, 4-engine jet propulsion at 100% N1, 180.6 KIAS, gear retracting)." />
+            <figcaption>
+              <strong>Heavy Metal Jet: Boeing 747-400 Takeoff</strong>
+              <span>All 18 OBJ8 parts &amp; <code>.dds</code> textures, 4× turbofan thrust, animated retractable gear, and 6-DOF blade-element climb over KSEA.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ksea_night_approach.png" alt="Cessna 172SP on night final approach to KSEA with runway edge lights and PAPI" data-lightbox="Dusk/Night final approach to KSEA Runway 16L — Approach Lights, green threshold, white/yellow runway edge lights, live 3° PAPI (2 white / 2 red), and Cessna nav/landing lights." />
+            <figcaption>
+              <strong>Night Approach, Runway Lights &amp; Live PAPI</strong>
+              <span>Approach bars, green thresholds, runway edge/centerline lights, live 3° PAPI glide-slope indicators, and multi-tile DSF terrain.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ksea_climb.png" alt="Cessna 172SP climbing out above KSEA" data-lightbox="Cessna 172SP climbing out over KSEA & Puget Sound DSF terrain using NACA 2412.afl polars." />
+            <figcaption>
+              <strong>Climb Over KSEA &amp; Puget Sound</strong>
+              <span>Dynamic time-of-day sky &amp; sun lighting, deflected flaps/elevator, and real DSF elevation contours.</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Modular Rust Architecture (10 Crates)</h2>
+          <p>Inspired by openOMSI: clean-room 64-bit Rust crates separating format parsing, profiles/mods, UDP multiplayer, flight physics, audio, XPLM C-ABI, and GPU rendering.</p>
+        </div>
+        <div class="crate-grid">
+          <article class="crate-card">
+            <div class="crate-name">xpl-formats</div>
+            <p>Zero-GPU parsers for <code>.afl</code> airfoils, <code>.acf</code> aircraft, OBJ8 meshes, keyframes &amp; <code>ATTR_manip_*</code>, <code>apt.dat</code> runways/taxiways, 7z <code>.dsf</code> DEM + <code>OBJT</code>, and <code>earth_nav.dat</code>.</p>
+          </article>
+          <article class="crate-card">
+            <div class="crate-name">xpl-config</div>
+            <p>openOMSI-style <code>openxplane.toml</code> pilot profiles, <code>Custom Scenery/scenery_packs.ini</code> mod catalog, and per-aircraft <code>liveries/</code> discovery.</p>
+          </article>
+          <article class="crate-card">
+            <div class="crate-name">xpl-net</div>
+            <p>Native UDP multiplayer (<code>OXPL</code> v1 binary protocol) syncing callsigns, 6-DOF positions, orientations, and airspeed across peers.</p>
+          </article>
+          <article class="crate-card">
+            <div class="crate-name">xpl-dataref</div>
+            <p>Typed X-Plane DataRef registry (<code>sim/flightmodel2/*</code>, <code>sim/cockpit2/*</code>) connecting flight physics, control surfaces, landing gear, and OBJ8 animations.</p>
+          </article>
+          <article class="crate-card">
+            <div class="crate-name">xpl-world</div>
+            <p>ISA atmosphere model, WGS84-to-local ENU projection, and DSF DEM elevation field with smooth runway flattening for ground collisions.</p>
+          </article>
+          <article class="crate-card">
+            <div class="crate-name">xpl-fdm</div>
+            <p>6-DOF Blade-Element FDM with real <code>.afl</code> polars, wind/weather, HDG/ALT autopilot, fuel burn, 3D landing gear kinematics, and force-vector telemetry.</p>
+          </article>
+          <article class="crate-card">
+            <div class="crate-name">xpl-audio</div>
+            <p>Real-time <code>rodio</code> WAV audio engine loading aircraft <code>sounds/engine/*.wav</code> loops with live RPM/throttle pitch &amp; gain modulation.</p>
+          </article>
+          <article class="crate-card">
+            <div class="crate-name">xpl-xplm</div>
+            <p>X-Plane Plugin SDK (XPLM 2.10) C-ABI layer exposing <code>XPLMFindDataRef</code>, <code>XPLMGetDataf</code>/<code>SetDataf</code>, and <code>XPLMRegisterFlightLoopCallback</code>.</p>
+          </article>
+          <article class="crate-card">
+            <div class="crate-name">xpl-render</div>
+            <p>Cross-platform <code>wgpu</code> renderer with hypsometric DSF terrain, taxiways, time-of-day sky/sun, OBJ8 animations, 3D force vectors, and headless PNG export.</p>
+          </article>
+          <article class="crate-card">
+            <div class="crate-name">xpl-app</div>
+            <p><code>winit</code> + <code>egui</code> desktop simulator with live HUD, in-sim aircraft &amp; airport switcher, Autopilot/Weather/Nav panel, and <code>.afl</code> Airfoil Polar plotter.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="roadmap" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Development Roadmap</h2>
+          <p>Incremental milestones toward broad X-Plane 10 compatibility.</p>
+        </div>
+        <div class="roadmap-list">
+          <div class="milestone done">
+            <div class="ms-badge">M1 &middot; DONE</div>
+            <div>
+              <h3>Playable Vertical Slice (Cessna 172SP)</h3>
+              <p>Parsers for <code>.afl</code>, <code>.acf</code>, OBJ8, and <code>apt.dat</code>; 6-DOF blade-element FDM with landing gear; <code>wgpu</code> 3D renderer + <code>egui</code> HUD and airport switcher.</p>
+            </div>
+          </div>
+          <div class="milestone done">
+            <div class="ms-badge">M2 &middot; DONE</div>
+            <div>
+              <h3>Full Aircraft Fidelity, Animations &amp; Audio</h3>
+              <p>Complete OBJ8 keyframe animations, full DataRef gear/control kinematics, <code>rodio</code> WAV audio from aircraft <code>sounds/engine/</code>, and live multi-aircraft switching.</p>
+            </div>
+          </div>
+          <div class="milestone done">
+            <div class="ms-badge">M3 &middot; DONE</div>
+            <div>
+              <h3>Global Scenery &amp; DSF Terrain</h3>
+              <p>Pure-Rust 7z-compressed <code>.dsf</code> tile parser (<code>DEMI</code>/<code>DEMD</code> elevation), hypsometric 3D terrain mesh with ground collisions, and <code>apt.dat</code> <code>110</code> taxiway polygons.</p>
+            </div>
+          </div>
+          <div class="milestone done">
+            <div class="ms-badge">M4 &middot; DONE</div>
+            <div>
+              <h3>Navigation, Weather &amp; Systems</h3>
+              <p><code>earth_nav.dat</code> VOR/ILS/NDB/DME navdata, HDG/ALT autopilot, wind &amp; dynamic time-of-day sky lighting, and real-time fuel burn with dynamic mass.</p>
+            </div>
+          </div>
+          <div class="milestone done">
+            <div class="ms-badge">M5 &middot; DONE</div>
+            <div>
+              <h3>XPLM C-ABI Layer &amp; Built-in Inspector Tools</h3>
+              <p>XPLM 2.10 C-ABI DataRef &amp; flight-loop layer (<code>xpl-xplm</code>) plus built-in <code>egui</code> <code>.afl</code> Airfoil Polar plotter and 3D aerodynamic force-vector visualizer.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section section-alt">
+      <div class="container quickstart-grid">
+        <div>
+          <h2>Quickstart</h2>
+          <p>Requires Rust (2021 edition) and a local copy of X-Plane 10 assets.</p>
+          <div class="code-block">
+            <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
+            <pre><code># Run unit &amp; flight-physics tests against your X-Plane 10 assets
+cargo test --workspace
+
+# Launch OpenXPlane at Seattle-Tacoma (KSEA)
+cargo run --release -p xpl-app -- \
+  --xplane-dir "/path/to/X-Plane 10" \
+  --airport KSEA
+
+# Capture headless 1600x900 GPU screenshots
+cargo run --release -p xpl-app -- \
+  --capture-screenshots docs/assets/screenshots</code></pre>
+          </div>
+        </div>
+
+        <div>
+          <h2>Flight Controls</h2>
+          <table class="controls-table">
+            <tbody>
+              <tr><td><kbd>W</kbd> / <kbd>S</kbd> or <kbd>&uarr;</kbd> / <kbd>&darr;</kbd></td><td>Pitch nose down / up</td></tr>
+              <tr><td><kbd>A</kbd> / <kbd>D</kbd> or <kbd>&larr;</kbd> / <kbd>&rarr;</kbd></td><td>Roll left / right</td></tr>
+              <tr><td><kbd>Q</kbd> / <kbd>E</kbd></td><td>Rudder &amp; nosewheel steering</td></tr>
+              <tr><td><kbd>Shift</kbd> / <kbd>Ctrl</kbd> (or <kbd>=</kbd> / <kbd>-</kbd>)</td><td>Throttle up / down</td></tr>
+              <tr><td><kbd>B</kbd></td><td>Toggle wheel brakes</td></tr>
+              <tr><td><kbd>F</kbd> / <kbd>G</kbd></td><td>Flaps down / up</td></tr>
+              <tr><td><kbd>O</kbd></td><td>Open / close cabin doors</td></tr>
+              <tr><td><kbd>M</kbd></td><td>Mute / unmute engine audio</td></tr>
+              <tr><td><kbd>V</kbd></td><td>Toggle 3D aerodynamic force vectors</td></tr>
+              <tr><td><kbd>C</kbd></td><td>Cycle camera (Chase / Cockpit / Orbit)</td></tr>
+              <tr><td><kbd>R</kbd></td><td>Reset aircraft to runway threshold</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span><strong>OpenXPlane</strong> &mdash; Clean-room open-source Rust engine. Not affiliated with Laminar Research.</span>
+      <span>Built with Rust, wgpu, winit &amp; egui.</span>
+    </div>
+  </footer>
+
+  <div id="lightbox" class="lightbox" hidden>
+    <button id="lightbox-close" class="lightbox-close" aria-label="Close">&times;</button>
+    <img id="lightbox-img" src="" alt="" />
+    <p id="lightbox-caption"></p>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

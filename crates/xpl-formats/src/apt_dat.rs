@@ -1,0 +1,254 @@
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum AptDatError {
+    #[error("failed to read apt.dat: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("airport '{0}' not found in apt.dat")]
+    NotFound(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Runway {
+    pub width_m: f32,
+    pub surface_code: i32,
+    pub end1_name: String,
+    pub end1_lat: f64,
+    pub end1_lon: f64,
+    pub end2_name: String,
+    pub end2_lat: f64,
+    pub end2_lon: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct TaxiwayPoly {
+    pub surface_code: i32,
+    /// Outer boundary loop vertices as `(lat_deg, lon_deg)`.
+    pub nodes: Vec<(f64, f64)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Airport {
+    pub icao: String,
+    pub name: String,
+    pub elevation_ft: f32,
+    pub runways: Vec<Runway>,
+    pub taxiways: Vec<TaxiwayPoly>,
+}
+
+impl Airport {
+    pub fn elevation_m(&self) -> f32 {
+        self.elevation_ft * 0.3048
+    }
+}
+
+fn parse_airport_header(line: &str) -> Option<(String, String, f32)> {
+    // Format: 1 <elev_ft> <tower> <default_bldgs> <ICAO> <Name...>
+    let mut parts = line.split_whitespace();
+    let code = parts.next()?;
+    if code != "1" {
+        return None;
+    }
+    let elev_ft = parts.next()?.parse::<f32>().ok()?;
+    let _tower = parts.next()?;
+    let _bldgs = parts.next()?;
+    let icao = parts.next()?.to_string();
+    let name = parts.collect::<Vec<_>>().join(" ");
+    Some((icao, name, elev_ft))
+}
+
+fn parse_runway_100(line: &str) -> Option<Runway> {
+    // Format: 100 <width_m> <surface> <shoulder> <smoothness> <center_lights> <edge_lights> <auto_dist>
+    //         <end1_name> <end1_lat> <end1_lon> <disp> <overrun> <markings> <approach> <tdz> <reil>
+    //         <end2_name> <end2_lat> <end2_lon> ...
+    let toks: Vec<&str> = line.split_whitespace().collect();
+    if toks.len() < 20 || toks[0] != "100" {
+        return None;
+    }
+    let width_m = toks[1].parse::<f32>().ok()?;
+    let surface_code = toks[2].parse::<i32>().unwrap_or(1);
+    let end1_name = toks[8].to_string();
+    let end1_lat = toks[9].parse::<f64>().ok()?;
+    let end1_lon = toks[10].parse::<f64>().ok()?;
+    let end2_name = toks[17].to_string();
+    let end2_lat = toks[18].parse::<f64>().ok()?;
+    let end2_lon = toks[19].parse::<f64>().ok()?;
+
+    Some(Runway {
+        width_m,
+        surface_code,
+        end1_name,
+        end1_lat,
+        end1_lon,
+        end2_name,
+        end2_lat,
+        end2_lon,
+    })
+}
+
+/// Stream-parse `apt.dat` and return the first airport matching `icao` (case-insensitive).
+pub fn find_airport(apt_dat_path: &Path, icao: &str) -> Result<Airport, AptDatError> {
+    let file = File::open(apt_dat_path)?;
+    let reader = BufReader::with_capacity(256 * 1024, file);
+    let target = icao.trim().to_ascii_uppercase();
+
+    let mut current: Option<Airport> = None;
+    let mut cur_taxiway: Option<TaxiwayPoly> = None;
+    let mut in_outer_loop = false;
+
+    for line_res in reader.lines() {
+        let line = line_res?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("1 ") || trimmed.starts_with("1\t") {
+            if let Some(mut ap) = current.take() {
+                if let Some(tw) = cur_taxiway.take() {
+                    if tw.nodes.len() >= 3 {
+                        ap.taxiways.push(tw);
+                    }
+                }
+                return Ok(ap);
+            }
+            if let Some((code, name, elev_ft)) = parse_airport_header(trimmed) {
+                if code.to_ascii_uppercase() == target {
+                    current = Some(Airport {
+                        icao: code,
+                        name,
+                        elevation_ft: elev_ft,
+                        runways: Vec::new(),
+                        taxiways: Vec::new(),
+                    });
+                }
+            }
+        } else if let Some(ap) = current.as_mut() {
+            if trimmed.starts_with("100 ") {
+                if let Some(tw) = cur_taxiway.take() {
+                    if tw.nodes.len() >= 3 {
+                        ap.taxiways.push(tw);
+                    }
+                }
+                in_outer_loop = false;
+                if let Some(rwy) = parse_runway_100(trimmed) {
+                    ap.runways.push(rwy);
+                }
+            } else if trimmed.starts_with("110 ") {
+                if let Some(tw) = cur_taxiway.take() {
+                    if tw.nodes.len() >= 3 {
+                        ap.taxiways.push(tw);
+                    }
+                }
+                let surf = trimmed
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .unwrap_or(1);
+                cur_taxiway = Some(TaxiwayPoly {
+                    surface_code: surf,
+                    nodes: Vec::new(),
+                });
+                in_outer_loop = true;
+            } else if in_outer_loop
+                && (trimmed.starts_with("111 ")
+                    || trimmed.starts_with("112 ")
+                    || trimmed.starts_with("113 ")
+                    || trimmed.starts_with("114 "))
+            {
+                let mut parts = trimmed.split_whitespace();
+                let code = parts.next().unwrap_or("");
+                if let (Some(lat_s), Some(lon_s)) = (parts.next(), parts.next()) {
+                    if let (Ok(lat), Ok(lon)) = (lat_s.parse::<f64>(), lon_s.parse::<f64>()) {
+                        if let Some(tw) = cur_taxiway.as_mut() {
+                            tw.nodes.push((lat, lon));
+                        }
+                    }
+                }
+                if code == "113" || code == "114" {
+                    // End of outer loop (ignore inner holes for Milestone 3)
+                    if let Some(tw) = cur_taxiway.take() {
+                        if tw.nodes.len() >= 3 {
+                            ap.taxiways.push(tw);
+                        }
+                    }
+                    in_outer_loop = false;
+                }
+            }
+        }
+    }
+
+    if let Some(mut ap) = current {
+        if let Some(tw) = cur_taxiway.take() {
+            if tw.nodes.len() >= 3 {
+                ap.taxiways.push(tw);
+            }
+        }
+        return Ok(ap);
+    }
+
+    Err(AptDatError::NotFound(target))
+}
+
+/// Return up to `limit` airports whose ICAO or name contains `query` (case-insensitive)
+/// and that have at least one land runway.
+pub fn search_airports(
+    apt_dat_path: &Path,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Airport>, AptDatError> {
+    let file = File::open(apt_dat_path)?;
+    let reader = BufReader::with_capacity(256 * 1024, file);
+    let q = query.trim().to_ascii_uppercase();
+
+    let mut results = Vec::new();
+    let mut current: Option<Airport> = None;
+
+    for line_res in reader.lines() {
+        let line = line_res?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("1 ") || trimmed.starts_with("1\t") {
+            if let Some(ap) = current.take() {
+                if !ap.runways.is_empty() {
+                    results.push(ap);
+                    if results.len() >= limit {
+                        return Ok(results);
+                    }
+                }
+            }
+            if let Some((code, name, elev_ft)) = parse_airport_header(trimmed) {
+                if q.is_empty()
+                    || code.to_ascii_uppercase().contains(&q)
+                    || name.to_ascii_uppercase().contains(&q)
+                {
+                    current = Some(Airport {
+                        icao: code,
+                        name,
+                        elevation_ft: elev_ft,
+                        runways: Vec::new(),
+                        taxiways: Vec::new(),
+                    });
+                }
+            }
+        } else if let Some(ap) = current.as_mut() {
+            if trimmed.starts_with("100 ") {
+                if let Some(rwy) = parse_runway_100(trimmed) {
+                    ap.runways.push(rwy);
+                }
+            }
+        }
+    }
+
+    if let Some(ap) = current {
+        if !ap.runways.is_empty() && results.len() < limit {
+            results.push(ap);
+        }
+    }
+
+    Ok(results)
+}

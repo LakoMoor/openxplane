@@ -1,0 +1,2639 @@
+use clap::Parser;
+use glam::Vec3;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
+use xpl_audio::AudioEngine;
+use xpl_config::{discover_liveries, load_scenery_packs, SceneryPackEntry, UserProfile};
+use xpl_dataref::DataRefStore;
+use xpl_fdm::{BladeElementFdm, FlightControls, ForceKind, FuelSelector};
+use xpl_formats::{
+    discover_aircraft, find_airport, find_nearby_fixes, find_nearby_navaids, find_terrain_dsf,
+    AcfAircraft, DiscoveredAircraft, NavFix, Navaid, Obj8Manipulator, SceneryLibrary,
+};
+use xpl_net::MultiplayerClient;
+use xpl_render::{append_runway_lighting_lines, save_animated_gif, SceneRenderer};
+use xpl_world::RunwayScene;
+use xpl_xplm::{discover_xpl_plugins, XplmCatalog};
+
+#[derive(Parser, Debug)]
+#[command(name = "openxplane", about = "OpenXPlane clean-room Rust flight simulator")]
+struct Cli {
+    /// Path to X-Plane 10 installation directory
+    #[arg(long)]
+    xplane_dir: Option<PathBuf>,
+
+    /// Path to .acf file (relative to xplane_dir or absolute)
+    #[arg(long, default_value = "Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf")]
+    aircraft: PathBuf,
+
+    /// Starting airport ICAO code from apt.dat
+    #[arg(long, default_value = "KSEA")]
+    airport: String,
+
+    /// Render real GPU screenshots headlessly to this directory and exit
+    #[arg(long)]
+    capture_screenshots: Option<PathBuf>,
+
+    /// Skip the OpenXPlane Launcher screen and jump straight into flight
+    #[arg(long)]
+    quick_start: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CameraMode {
+    Chase,
+    Cockpit,
+    Orbit,
+}
+
+impl CameraMode {
+    fn next(self) -> Self {
+        match self {
+            CameraMode::Chase => CameraMode::Cockpit,
+            CameraMode::Cockpit => CameraMode::Orbit,
+            CameraMode::Orbit => CameraMode::Chase,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            CameraMode::Chase => "Chase",
+            CameraMode::Cockpit => "Cockpit",
+            CameraMode::Orbit => "Orbit",
+        }
+    }
+}
+
+struct OpenXPlaneApp {
+    xplane_dir: PathBuf,
+    profile_path: PathBuf,
+    profile: UserProfile,
+    in_launcher: bool,
+    scenery_packs: Vec<SceneryPackEntry>,
+    scenery_library: SceneryLibrary,
+    scenery_object_count: usize,
+    liveries: Vec<String>,
+    selected_livery_idx: usize,
+    mp_client: Option<MultiplayerClient>,
+    aircraft_path: PathBuf,
+    aircraft_catalog: Vec<DiscoveredAircraft>,
+    selected_aircraft_idx: usize,
+    acf: AcfAircraft,
+    runway_scene: RunwayScene,
+    nearby_navaids: Vec<Navaid>,
+    nearby_fixes: Vec<NavFix>,
+    fdm: BladeElementFdm,
+    datarefs: DataRefStore,
+    controls: FlightControls,
+    canopy_target: f32,
+    show_force_vectors: bool,
+    show_airfoil_inspector: bool,
+    show_cockpit_switches: bool,
+    show_six_pack: bool,
+    show_systems_panel: bool,
+    show_hud_panel: bool,
+    show_local_map: bool,
+    map_zoom_nm: f32,
+    show_weight_balance: bool,
+    show_failures: bool,
+    show_radio_atc: bool,
+    show_aircraft_systems: bool,
+    show_plugins_dialog: bool,
+    com1_mhz: f32,
+    nav1_mhz: f32,
+    transponder: u16,
+    atc_log: Vec<String>,
+    xplm_catalog: XplmCatalog,
+    discovered_plugins: Vec<PathBuf>,
+    replay_active: bool,
+    replay_playing: bool,
+    replay_index: usize,
+    selected_airfoil_idx: usize,
+    cockpit_manipulators: Vec<Obj8Manipulator>,
+    hovered_manip: Option<Obj8Manipulator>,
+    active_drag_manip: Option<(Obj8Manipulator, (f32, f32), f32, f32)>,
+    cursor_pos_px: (f32, f32),
+    rmb_down: bool,
+    cockpit_yaw_deg: f32,
+    cockpit_pitch_deg: f32,
+    audio: Option<AudioEngine>,
+    camera_mode: CameraMode,
+    orbit_angle: f32,
+    keys: HashSet<KeyCode>,
+    last_frame: Instant,
+    fps_smooth: f32,
+    icao_input: String,
+    status_msg: String,
+
+    window: Option<Arc<Window>>,
+    surface: Option<wgpu::Surface<'static>>,
+    renderer: Option<SceneRenderer>,
+    egui_ctx: egui::Context,
+    egui_state: Option<egui_winit::State>,
+}
+
+impl OpenXPlaneApp {
+    fn new(cli: Cli) -> Self {
+        let xplane_dir = cli.xplane_dir.unwrap_or_else(detect_xplane_dir);
+        let aircraft_path = if cli.aircraft.is_absolute() {
+            cli.aircraft
+        } else {
+            xplane_dir.join(cli.aircraft)
+        };
+        let aircraft_dir = aircraft_path
+            .parent()
+            .unwrap_or(&xplane_dir)
+            .to_path_buf();
+
+        log::info!("X-Plane dir: {:?}", xplane_dir);
+        log::info!("Loading ACF: {:?}", aircraft_path);
+        let acf = AcfAircraft::from_file(&aircraft_path)
+            .expect("Failed to parse .acf aircraft file");
+
+        let apt_path = xplane_dir
+            .join("Resources/default scenery/default apt dat/Earth nav data/apt.dat");
+        let runway_scene = match find_airport(&apt_path, &cli.airport) {
+            Ok(ap) => {
+                let dsf = ap.runways.first().and_then(|r| {
+                    find_terrain_dsf(&xplane_dir, r.end1_lat, r.end1_lon).map(|(p, tile)| {
+                        log::info!("Loaded DSF terrain tile {:?}", p);
+                        tile
+                    })
+                });
+                let mut scene = RunwayScene::from_airport_with_dsf(&ap, dsf);
+                // Pre-stream adjacent 1°×1° DSF tiles near the airport (e.g. Cascades / Mt. Rainier)
+                let (olat, olon) = (
+                    scene.projection.origin_lat_deg,
+                    scene.projection.origin_lon_deg,
+                );
+                for (la, lo) in scene.missing_tile_coords_around(olat, olon, 0.35) {
+                    let tile = find_terrain_dsf(&xplane_dir, la as f64 + 0.5, lo as f64 + 0.5)
+                        .map(|(_, t)| t);
+                    scene.insert_dsf_tile(la, lo, tile);
+                }
+                log::info!(
+                    "Loaded airport {} ({}) with {} runways, {} taxiways, {} DSF tiles",
+                    ap.icao,
+                    ap.name,
+                    ap.runways.len(),
+                    ap.taxiways.len(),
+                    scene.loaded_dsf_count()
+                );
+                scene
+            }
+            Err(e) => {
+                log::warn!("Airport lookup failed ({e}); using fallback runway");
+                fallback_runway_scene()
+            }
+        };
+
+        let nav_path = xplane_dir.join("Resources/default data/earth_nav.dat");
+        let nearby_navaids = find_nearby_navaids(
+            &nav_path,
+            runway_scene.projection.origin_lat_deg,
+            runway_scene.projection.origin_lon_deg,
+            30.0,
+            12,
+        )
+        .unwrap_or_default();
+        let fix_path = xplane_dir.join("Resources/default data/earth_fix.dat");
+        let nearby_fixes = find_nearby_fixes(
+            &fix_path,
+            runway_scene.projection.origin_lat_deg,
+            runway_scene.projection.origin_lon_deg,
+            25.0,
+            24,
+        )
+        .unwrap_or_default();
+
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, &aircraft_dir);
+        let (spawn_xz, heading_rad) = runway_scene.primary_spawn();
+        fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+
+        let icao_input = runway_scene.airport_icao.clone();
+        let profile_path = xplane_dir.join("openxplane/openxplane.toml");
+        let mut profile = UserProfile::load_or_default(&profile_path);
+        profile.xplane_dir = xplane_dir.clone();
+        profile.last_airport = runway_scene.airport_icao.clone();
+        let scenery_packs = load_scenery_packs(&xplane_dir);
+        let scenery_library = SceneryLibrary::load(&xplane_dir);
+        let xplm_catalog = XplmCatalog::load_from_xplane(&xplane_dir);
+        let discovered_plugins = discover_xpl_plugins(&xplane_dir);
+        log::info!(
+            "Indexed {} virtual scenery assets, {} XPLM DataRefs, {} Commands, {} .xpl plugins",
+            scenery_library.len(),
+            xplm_catalog.datarefs.len(),
+            xplm_catalog.commands.len(),
+            discovered_plugins.len()
+        );
+        let liveries = discover_liveries(&aircraft_dir);
+        let selected_livery_idx = liveries
+            .iter()
+            .position(|l| l == &profile.last_livery)
+            .unwrap_or(0);
+        let in_launcher = !cli.quick_start && cli.capture_screenshots.is_none();
+
+        let aircraft_catalog = discover_aircraft(&xplane_dir);
+        let selected_aircraft_idx = aircraft_catalog
+            .iter()
+            .position(|a| a.acf_path == aircraft_path)
+            .unwrap_or(0);
+        let status_msg = format!(
+            "Loaded {} at {} ({}) — {} aircraft, {} scenery packs",
+            acf.name,
+            runway_scene.airport_icao,
+            runway_scene.airport_name,
+            aircraft_catalog.len(),
+            scenery_packs.len()
+        );
+
+        Self {
+            xplane_dir,
+            profile_path,
+            profile,
+            in_launcher,
+            scenery_packs,
+            scenery_library,
+            scenery_object_count: 0,
+            liveries,
+            selected_livery_idx,
+            mp_client: None,
+            aircraft_path,
+            aircraft_catalog,
+            selected_aircraft_idx,
+            acf,
+            runway_scene,
+            nearby_navaids,
+            nearby_fixes,
+            fdm,
+            datarefs: DataRefStore::new(),
+            controls: FlightControls::default(),
+            canopy_target: 0.0,
+            show_force_vectors: false,
+            show_airfoil_inspector: false,
+            show_cockpit_switches: false,
+            show_six_pack: true,
+            show_systems_panel: false,
+            show_hud_panel: true,
+            show_local_map: false,
+            map_zoom_nm: 8.0,
+            show_weight_balance: false,
+            show_failures: false,
+            show_radio_atc: false,
+            show_aircraft_systems: false,
+            show_plugins_dialog: false,
+            com1_mhz: 119.90,
+            nav1_mhz: 110.30,
+            transponder: 1200,
+            atc_log: vec!["KSEA Tower (119.90): Ready for IFR/VFR clearance.".to_string()],
+            xplm_catalog,
+            discovered_plugins,
+            replay_active: false,
+            replay_playing: false,
+            replay_index: 0,
+            selected_airfoil_idx: 0,
+            cockpit_manipulators: Vec::new(),
+            hovered_manip: None,
+            active_drag_manip: None,
+            cursor_pos_px: (0.0, 0.0),
+            rmb_down: false,
+            cockpit_yaw_deg: 0.0,
+            cockpit_pitch_deg: -10.0,
+            audio: None,
+            camera_mode: CameraMode::Chase,
+            orbit_angle: 0.4,
+            keys: HashSet::new(),
+            last_frame: Instant::now(),
+            fps_smooth: 60.0,
+            icao_input,
+            status_msg,
+            window: None,
+            surface: None,
+            renderer: None,
+            egui_ctx: egui::Context::default(),
+            egui_state: None,
+        }
+    }
+
+    fn update_controls(&mut self, dt: f32) {
+        let rate = 2.4 * dt;
+        let return_rate = 3.2 * dt;
+
+        // Pitch: S / Down = pull back (+pitch nose up), W / Up = push forward (-pitch nose down)
+        let pitch_target = match (
+            self.keys.contains(&KeyCode::KeyS) || self.keys.contains(&KeyCode::ArrowDown),
+            self.keys.contains(&KeyCode::KeyW) || self.keys.contains(&KeyCode::ArrowUp),
+        ) {
+            (true, false) => 1.0,
+            (false, true) => -1.0,
+            _ => 0.0,
+        };
+        self.controls.pitch = approach(self.controls.pitch, pitch_target, if pitch_target == 0.0 { return_rate } else { rate });
+
+        // Roll: D / Right = roll right (+1), A / Left = roll left (-1)
+        let roll_target = match (
+            self.keys.contains(&KeyCode::KeyD) || self.keys.contains(&KeyCode::ArrowRight),
+            self.keys.contains(&KeyCode::KeyA) || self.keys.contains(&KeyCode::ArrowLeft),
+        ) {
+            (true, false) => 1.0,
+            (false, true) => -1.0,
+            _ => 0.0,
+        };
+        self.controls.roll = approach(self.controls.roll, roll_target, if roll_target == 0.0 { return_rate } else { rate });
+
+        // Yaw: E = right (+1), Q = left (-1)
+        let yaw_target = match (
+            self.keys.contains(&KeyCode::KeyE),
+            self.keys.contains(&KeyCode::KeyQ),
+        ) {
+            (true, false) => 1.0,
+            (false, true) => -1.0,
+            _ => 0.0,
+        };
+        self.controls.yaw = approach(self.controls.yaw, yaw_target, if yaw_target == 0.0 { return_rate } else { rate });
+
+        // Throttle: Shift / Equal / PageUp = increase, Ctrl / Minus / PageDown = decrease
+        if self.keys.contains(&KeyCode::ShiftLeft)
+            || self.keys.contains(&KeyCode::ShiftRight)
+            || self.keys.contains(&KeyCode::Equal)
+            || self.keys.contains(&KeyCode::PageUp)
+        {
+            self.controls.throttle = (self.controls.throttle + 0.55 * dt).clamp(0.0, 1.0);
+        }
+        if self.keys.contains(&KeyCode::ControlLeft)
+            || self.keys.contains(&KeyCode::ControlRight)
+            || self.keys.contains(&KeyCode::Minus)
+            || self.keys.contains(&KeyCode::PageDown)
+        {
+            self.controls.throttle = (self.controls.throttle - 0.55 * dt).clamp(0.0, 1.0);
+        }
+
+        if self.camera_mode == CameraMode::Orbit {
+            self.orbit_angle += 0.35 * dt;
+        }
+        self.controls.canopy_open = approach(self.controls.canopy_open, self.canopy_target, 1.2 * dt);
+    }
+
+    fn compute_camera(&self) -> (Vec3, Vec3) {
+        let pos = self.fdm.state.position_m;
+        let rot = self.fdm.state.orientation;
+        match self.camera_mode {
+            CameraMode::Chase => {
+                let fwd = rot * Vec3::NEG_Z;
+                let flat_fwd = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+                let back = if flat_fwd.length_squared() > 0.01 {
+                    -flat_fwd
+                } else {
+                    rot * Vec3::Z
+                };
+                let cam_pos = pos + back * 14.0 + Vec3::Y * 4.2;
+                let target = pos + Vec3::Y * 0.6;
+                (cam_pos, target)
+            }
+            CameraMode::Cockpit => {
+                let eye_rel = self.acf.pilot_eye_m - self.acf.cg_m;
+                let cam_pos = pos + rot * eye_rel;
+                let look_rot = glam::Quat::from_rotation_y(self.cockpit_yaw_deg.to_radians())
+                    * glam::Quat::from_rotation_x(self.cockpit_pitch_deg.to_radians());
+                let target = cam_pos + (rot * look_rot) * Vec3::new(0.0, 0.0, -20.0);
+                (cam_pos, target)
+            }
+            CameraMode::Orbit => {
+                let r = 16.0;
+                let cam_pos = pos
+                    + Vec3::new(
+                        self.orbit_angle.sin() * r,
+                        4.5,
+                        self.orbit_angle.cos() * r,
+                    );
+                (cam_pos, pos)
+            }
+        }
+    }
+
+    fn teleport_to_airport(&mut self, icao: &str) {
+        let apt_path = self
+            .xplane_dir
+            .join("Resources/default scenery/default apt dat/Earth nav data/apt.dat");
+        match find_airport(&apt_path, icao) {
+            Ok(ap) => {
+                let dsf = ap.runways.first().and_then(|r| {
+                    find_terrain_dsf(&self.xplane_dir, r.end1_lat, r.end1_lon).map(|(_, t)| t)
+                });
+                let has_dsf = dsf.is_some();
+                self.runway_scene = RunwayScene::from_airport_with_dsf(&ap, dsf);
+                let nav_path = self.xplane_dir.join("Resources/default data/earth_nav.dat");
+                self.nearby_navaids = find_nearby_navaids(
+                    &nav_path,
+                    self.runway_scene.projection.origin_lat_deg,
+                    self.runway_scene.projection.origin_lon_deg,
+                    30.0,
+                    12,
+                )
+                .unwrap_or_default();
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.load_runway_scene_textured(&self.runway_scene, &self.xplane_dir);
+                    self.scenery_object_count = renderer.load_scenery_objects(
+                        &self.runway_scene,
+                        &self.xplane_dir,
+                        &self.scenery_library,
+                        6000.0,
+                        250,
+                    );
+                }
+                let (spawn_xz, heading_rad) = self.runway_scene.primary_spawn();
+                self.fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+                self.controls.throttle = 0.0;
+                self.controls.brakes = 0.5;
+                self.status_msg = format!(
+                    "Moved to {} — {} (elev {:.0} ft, {} rwy, DSF={})",
+                    ap.icao,
+                    ap.name,
+                    ap.elevation_ft,
+                    ap.runways.len(),
+                    if has_dsf { "ON" } else { "FLAT" }
+                );
+            }
+            Err(e) => {
+                self.status_msg = format!("Airport error: {e}");
+            }
+        }
+    }
+
+    fn switch_aircraft(&mut self, acf_path: PathBuf) {
+        let aircraft_dir = acf_path.parent().unwrap_or(&self.xplane_dir).to_path_buf();
+        match AcfAircraft::from_file(&acf_path) {
+            Ok(new_acf) => {
+                let mut new_fdm =
+                    BladeElementFdm::from_acf(&new_acf, &self.xplane_dir, &aircraft_dir);
+                let (spawn_xz, heading_rad) = self.runway_scene.primary_spawn();
+                new_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+                let new_liveries = discover_liveries(&aircraft_dir);
+                self.liveries = new_liveries;
+                self.selected_livery_idx = 0;
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.load_aircraft_with_livery(&new_acf, &aircraft_dir, None);
+                    self.cockpit_manipulators = renderer.list_cockpit_manipulators();
+                }
+                if let Some(audio) = self.audio.as_mut() {
+                    audio.load_aircraft_sounds(&aircraft_dir);
+                }
+                if let Some(win) = self.window.as_ref() {
+                    win.set_title(&format!("OpenXPlane — {}", new_acf.name));
+                }
+                self.status_msg = format!(
+                    "Loaded {} ({} wings, {} OBJ8 parts)",
+                    new_acf.name,
+                    new_acf.wings.len(),
+                    new_acf.attached_objs.len()
+                );
+                self.aircraft_path = acf_path;
+                self.acf = new_acf;
+                self.fdm = new_fdm;
+                self.controls = FlightControls::default();
+                self.canopy_target = 0.0;
+            }
+            Err(e) => {
+                self.status_msg = format!("Failed to load aircraft: {e}");
+            }
+        }
+    }
+
+    fn set_cockpit_dataref(&mut self, dr: &str, val: f32) {
+        self.datarefs.set(dr, val);
+        self.controls.apply_cockpit_dataref(dr, val);
+        if dr == "sim/cockpit2/switches/canopy_open"
+            || dr == "sim/flightmodel2/misc/canopy_open_ratio[0]"
+        {
+            self.canopy_target = val.clamp(0.0, 1.0);
+        }
+    }
+
+    fn build_ui(&mut self) -> (Option<String>, Option<PathBuf>, bool) {
+        let mut teleport_req = None;
+        let mut aircraft_req = None;
+        let mut quit_req = false;
+        let s = self.fdm.state.clone();
+        let alt_msl_ft = s.altitude_msl_ft(self.runway_scene.elevation_m);
+        let alt_agl_ft = s.altitude_agl_m() / 0.3048;
+
+        // openOMSI-style Launcher overlay (shown on startup unless --quick-start, or via File -> Launcher)
+        if self.in_launcher {
+            let mut livery_changed = false;
+            egui::Window::new("OpenXPlane Launcher")
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .default_width(540.0)
+                .collapsible(false)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.heading("OpenXPlane — Open-Source X-Plane 10 Engine");
+                    ui.small(format!(
+                        "X-Plane 10: {} | {} 3D scenery objects loaded",
+                        self.xplane_dir.display(),
+                        self.scenery_object_count
+                    ));
+                    ui.separator();
+
+                    egui::Grid::new("launcher_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                        ui.label("Pilot Callsign:");
+                        ui.text_edit_singleline(&mut self.profile.callsign);
+                        ui.end_row();
+
+                        ui.label("Aircraft:");
+                        let cur_acf = self
+                            .aircraft_catalog
+                            .get(self.selected_aircraft_idx)
+                            .map(|a| a.display_name.as_str())
+                            .unwrap_or("Select Aircraft");
+                        egui::ComboBox::from_id_salt("launcher_acf")
+                            .selected_text(cur_acf)
+                            .width(320.0)
+                            .show_ui(ui, |ui| {
+                                for (i, entry) in self.aircraft_catalog.iter().enumerate() {
+                                    if ui
+                                        .selectable_value(
+                                            &mut self.selected_aircraft_idx,
+                                            i,
+                                            &entry.display_name,
+                                        )
+                                        .clicked()
+                                    {
+                                        aircraft_req = Some(entry.acf_path.clone());
+                                    }
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.label("Livery:");
+                        let cur_liv = self
+                            .liveries
+                            .get(self.selected_livery_idx)
+                            .map(String::as_str)
+                            .unwrap_or("Default");
+                        egui::ComboBox::from_id_salt("launcher_livery")
+                            .selected_text(cur_liv)
+                            .width(320.0)
+                            .show_ui(ui, |ui| {
+                                for (i, liv) in self.liveries.iter().enumerate() {
+                                    if ui
+                                        .selectable_value(&mut self.selected_livery_idx, i, liv)
+                                        .clicked()
+                                    {
+                                        livery_changed = true;
+                                    }
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.label("Airport ICAO:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.icao_input).desired_width(90.0));
+                            if ui.button("Load Airport").clicked() {
+                                teleport_req = Some(self.icao_input.clone());
+                            }
+                            for preset in ["KSEA", "KJFK", "KSFO", "LOWI"] {
+                                if ui.small_button(preset).clicked() {
+                                    self.icao_input = preset.to_string();
+                                    teleport_req = Some(preset.to_string());
+                                }
+                            }
+                        });
+                        ui.end_row();
+
+                        ui.label("Time of Day:");
+                        ui.add(egui::Slider::new(&mut self.fdm.weather.time_of_day_hours, 5.0..=20.0).suffix(" h"));
+                        ui.end_row();
+
+                        ui.label("Multiplayer (UDP):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.profile.mp_bind_addr).desired_width(115.0));
+                            ui.label("→");
+                            ui.add(egui::TextEdit::singleline(&mut self.profile.mp_peer_addr).desired_width(115.0));
+                            if self.mp_client.is_some() {
+                                if ui.button("Disconnect").clicked() {
+                                    self.mp_client = None;
+                                    self.profile.mp_enabled = false;
+                                }
+                            } else if ui.button("Connect").clicked() {
+                                match MultiplayerClient::bind(
+                                    &self.profile.mp_bind_addr,
+                                    &self.profile.mp_peer_addr,
+                                ) {
+                                    Ok(c) => {
+                                        self.mp_client = Some(c);
+                                        self.profile.mp_enabled = true;
+                                        self.status_msg = "Multiplayer UDP connected".to_string();
+                                    }
+                                    Err(e) => {
+                                        self.status_msg = format!("MP error: {e}");
+                                    }
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    });
+
+                    ui.separator();
+                    ui.collapsing(
+                        format!("Scenery Packs (scenery_packs.ini: {})", self.scenery_packs.len()),
+                        |ui| {
+                            egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
+                                for pack in &self.scenery_packs {
+                                    let mark = if pack.enabled { "✔" } else { "✖" };
+                                    ui.monospace(format!("{mark} {}", pack.path));
+                                }
+                            });
+                        },
+                    );
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(egui::RichText::new("▶ Launch Flight").strong().size(16.0))
+                            .clicked()
+                        {
+                            self.in_launcher = false;
+                            self.camera_mode = CameraMode::Cockpit;
+                        }
+                        if ui.button("Save Profile (openxplane.toml)").clicked() {
+                            self.profile.last_airport = self.runway_scene.airport_icao.clone();
+                            self.profile.last_livery = self
+                                .liveries
+                                .get(self.selected_livery_idx)
+                                .cloned()
+                                .unwrap_or_else(|| "Default".to_string());
+                            self.profile.time_of_day_hours = self.fdm.weather.time_of_day_hours;
+                            match self.profile.save(&self.profile_path) {
+                                Ok(_) => {
+                                    self.status_msg =
+                                        format!("Saved profile to {}", self.profile_path.display());
+                                }
+                                Err(e) => {
+                                    self.status_msg = format!("Save failed: {e}");
+                                }
+                            }
+                        }
+                        if ui.button("Quit").clicked() {
+                            quit_req = true;
+                        }
+                    });
+                    ui.small(&self.status_msg);
+                });
+
+            if livery_changed {
+                let liv = self
+                    .liveries
+                    .get(self.selected_livery_idx)
+                    .cloned()
+                    .unwrap_or_else(|| "Default".to_string());
+                let aircraft_dir = self
+                    .aircraft_path
+                    .parent()
+                    .unwrap_or(&self.xplane_dir)
+                    .to_path_buf();
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.load_aircraft_with_livery(&self.acf, &aircraft_dir, Some(&liv));
+                }
+                self.status_msg = format!("Applied livery: {liv}");
+            }
+            return (teleport_req, aircraft_req, quit_req);
+        }
+
+        // X-Plane 10 style top menu bar
+        egui::TopBottomPanel::top("xplane_menubar").show(&self.egui_ctx, |ui| {
+            egui::menu::bar(ui, |ui| {
+                ui.menu_button("File", |ui| {
+                    if ui.button("OpenXPlane Launcher").clicked() {
+                        self.in_launcher = true;
+                        self.camera_mode = CameraMode::Orbit;
+                        ui.close_menu();
+                    }
+                    if ui.button("Reset to Runway (R)").clicked() {
+                        let (xz, hdg) = self.runway_scene.primary_spawn();
+                        self.fdm.reset_on_runway(xz, hdg, 0.0);
+                        self.controls.throttle = 0.0;
+                        self.controls.brakes = 0.5;
+                        self.replay_active = false;
+                        ui.close_menu();
+                    }
+                    if ui.button("Toggle Flight Replay (P)").clicked() {
+                        self.replay_active = !self.replay_active;
+                        self.replay_playing = false;
+                        self.replay_index = self.fdm.replay.len().saturating_sub(1);
+                        ui.close_menu();
+                    }
+                    if ui.button("Quit (Esc)").clicked() {
+                        quit_req = true;
+                        ui.close_menu();
+                    }
+                });
+                ui.menu_button("Aircraft", |ui| {
+                    ui.label("Switch Aircraft:");
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for (i, entry) in self.aircraft_catalog.iter().enumerate() {
+                            if ui
+                                .selectable_label(
+                                    self.selected_aircraft_idx == i,
+                                    &entry.display_name,
+                                )
+                                .clicked()
+                            {
+                                self.selected_aircraft_idx = i;
+                                aircraft_req = Some(entry.acf_path.clone());
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.checkbox(&mut self.show_weight_balance, "Weight & Fuel...");
+                    ui.checkbox(&mut self.show_aircraft_systems, "Electrical / APU / Fuel...");
+                    ui.checkbox(&mut self.show_failures, "Equipment Failures...");
+                    if ui.button("Toggle Landing Gear (G)").clicked() {
+                        self.controls.gear_down = !self.controls.gear_down;
+                        ui.close_menu();
+                    }
+                    if ui.button("Toggle Cabin Doors (O)").clicked() {
+                        self.canopy_target = if self.canopy_target > 0.5 { 0.0 } else { 1.0 };
+                        ui.close_menu();
+                    }
+                    ui.checkbox(&mut self.show_force_vectors, "Show Force Vectors (V)");
+                    ui.checkbox(&mut self.show_airfoil_inspector, "Airfoil Polar Inspector (.afl)");
+                });
+                ui.menu_button("Location", |ui| {
+                    ui.checkbox(&mut self.show_local_map, "Local Map (M)");
+                    ui.separator();
+                    for code in ["KSEA", "KJFK", "KSFO", "EGLL", "LOWI", "0B7"] {
+                        if ui.button(format!("Go to {code}")).clicked() {
+                            self.icao_input = code.to_string();
+                            teleport_req = Some(code.to_string());
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("Environment", |ui| {
+                    ui.checkbox(&mut self.show_systems_panel, "Weather / Autopilot / Nav");
+                    ui.checkbox(&mut self.show_radio_atc, "Radio Stack / ATC / ILS");
+                });
+                ui.menu_button("Plugins", |ui| {
+                    ui.checkbox(&mut self.show_plugins_dialog, "Plugin Admin & XPLM Catalog");
+                });
+                ui.menu_button("View", |ui| {
+                    if ui.selectable_label(self.camera_mode == CameraMode::Cockpit, "3D Cockpit (C)").clicked() {
+                        self.camera_mode = CameraMode::Cockpit;
+                        ui.close_menu();
+                    }
+                    if ui.selectable_label(self.camera_mode == CameraMode::Chase, "Chase View").clicked() {
+                        self.camera_mode = CameraMode::Chase;
+                        ui.close_menu();
+                    }
+                    if ui.selectable_label(self.camera_mode == CameraMode::Orbit, "Orbit View").clicked() {
+                        self.camera_mode = CameraMode::Orbit;
+                        ui.close_menu();
+                    }
+                    if ui.button("Reset Cockpit Head Look").clicked() {
+                        self.cockpit_yaw_deg = 0.0;
+                        self.cockpit_pitch_deg = -10.0;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    ui.checkbox(&mut self.show_six_pack, "2D Instrument Six-Pack");
+                    ui.checkbox(&mut self.show_hud_panel, "Flight Data HUD");
+                    ui.checkbox(&mut self.show_cockpit_switches, "Cockpit Switches (1:1)");
+                });
+                ui.menu_button("Sound", |ui| {
+                    if let Some(audio) = self.audio.as_mut() {
+                        let label = if audio.muted { "Unmute Engine Audio (M)" } else { "Mute Engine Audio (M)" };
+                        if ui.button(label).clicked() {
+                            audio.muted = !audio.muted;
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.monospace(format!(
+                        "{} | {} | {:.0} kt | {:.0} ft | {:.0} FPS",
+                        self.acf.name,
+                        self.runway_scene.airport_icao,
+                        s.ias_kts,
+                        alt_msl_ft,
+                        self.fps_smooth
+                    ));
+                });
+            });
+        });
+
+        // Floating tooltip when hovering a 3D cockpit button/lever/switch
+        if let Some(ref manip) = self.hovered_manip {
+            let dr = manip.primary_dataref().unwrap_or("");
+            let cur_val = self.datarefs.get(dr);
+            let hint = match manip {
+                Obj8Manipulator::Toggle { .. }
+                | Obj8Manipulator::Push { .. }
+                | Obj8Manipulator::Radio { .. }
+                | Obj8Manipulator::Command { .. } => "Click",
+                Obj8Manipulator::DragAxis { .. } | Obj8Manipulator::DragXy { .. } => "Drag",
+                Obj8Manipulator::None => "",
+            };
+            egui::Area::new(egui::Id::new("cockpit_hover_tip"))
+                .fixed_pos(egui::pos2(self.cursor_pos_px.0 + 16.0, self.cursor_pos_px.1 + 16.0))
+                .interactable(false)
+                .show(&self.egui_ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.monospace(format!(
+                            "[{}] {} = {:.2}",
+                            hint,
+                            manip.display_label(),
+                            cur_val
+                        ));
+                    });
+                });
+        }
+
+        // Classic X-Plane 10 bottom Six-Pack instrument strip
+        if self.show_six_pack {
+            egui::Area::new(egui::Id::new("six_pack_strip"))
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -8.0))
+                .show(&self.egui_ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(egui::Color32::from_rgba_unmultiplied(18, 22, 28, 225))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(65, 82, 102)))
+                        .rounding(8.0)
+                        .inner_margin(8.0)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                draw_dial(ui, "IAS", &format!("{:.0} kt", s.ias_kts), (s.ias_kts / 160.0).clamp(0.0, 1.0));
+                                draw_attitude(ui, s.pitch_deg, s.roll_deg);
+                                draw_dial(ui, "ALT", &format!("{:.0} ft", alt_msl_ft), ((alt_msl_ft % 1000.0) / 1000.0).clamp(0.0, 1.0));
+                                draw_dial(ui, "HDG", &format!("{:03.0}°", s.heading_deg), (s.heading_deg / 360.0).clamp(0.0, 1.0));
+                                draw_dial(ui, "VSI", &format!("{:+.0}", s.vsi_fpm), ((s.vsi_fpm + 2000.0) / 4000.0).clamp(0.0, 1.0));
+                                draw_dial(ui, "RPM", &format!("{:.0}", s.prop_rpm), (s.prop_rpm / self.fdm.design_prop_rpm.max(1000.0)).clamp(0.0, 1.0));
+                            });
+                        });
+                });
+        }
+
+        // Cockpit Switches 1:1 Mirror Panel (all manipulators parsed from *_cockpit.obj)
+        if self.show_cockpit_switches {
+            let manips = self.cockpit_manipulators.clone();
+            let mut updates: Vec<(String, f32)> = Vec::new();
+            egui::Window::new(format!("Cockpit Switches 1:1 ({})", manips.len()))
+                .default_pos([420.0, 42.0])
+                .resizable(true)
+                .show(&self.egui_ctx, |ui| {
+                    ui.small("Tip: In 3D Cockpit (C), click/drag these directly on the panel, or use RMB to look around.");
+                    ui.separator();
+                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                        for m in &manips {
+                            match m {
+                                Obj8Manipulator::Toggle { v_on, v_off, dataref, .. } => {
+                                    let cur = self.datarefs.get(dataref);
+                                    let mut on = (cur - *v_on).abs() < (cur - *v_off).abs();
+                                    if ui.checkbox(&mut on, m.display_label()).changed() {
+                                        updates.push((dataref.clone(), if on { *v_on } else { *v_off }));
+                                    }
+                                }
+                                Obj8Manipulator::DragAxis { v1, v2, dataref, .. } => {
+                                    let lo = v1.min(*v2);
+                                    let hi = v1.max(*v2);
+                                    let mut val = self.datarefs.get(dataref).clamp(lo, hi);
+                                    if ui.add(egui::Slider::new(&mut val, lo..=hi).text(m.display_label())).changed() {
+                                        updates.push((dataref.clone(), val));
+                                    }
+                                }
+                                Obj8Manipulator::DragXy { x_min, x_max, dr_x, .. } => {
+                                    let lo = x_min.min(*x_max);
+                                    let hi = x_min.max(*x_max);
+                                    let mut val = self.datarefs.get(dr_x).clamp(lo, hi);
+                                    if ui.add(egui::Slider::new(&mut val, lo..=hi).text(m.display_label())).changed() {
+                                        updates.push((dr_x.clone(), val));
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                });
+            for (dr, v) in updates {
+                self.set_cockpit_dataref(&dr, v);
+            }
+        }
+
+        if self.show_hud_panel {
+        egui::Window::new("OpenXPlane HUD")
+            .default_pos([12.0, 36.0])
+            .resizable(false)
+            .show(&self.egui_ctx, |ui| {
+                ui.strong(&self.acf.name);
+                ui.label(format!(
+                    "{} — {} | {:.0} FPS | Cam: {}",
+                    self.runway_scene.airport_icao,
+                    self.runway_scene.airport_name,
+                    self.fps_smooth,
+                    self.camera_mode.label()
+                ));
+                ui.separator();
+                egui::Grid::new("hud_grid").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
+                    ui.label("Airspeed (KIAS):");
+                    ui.monospace(format!("{:6.1} kt", s.ias_kts));
+                    ui.end_row();
+
+                    ui.label("Altitude MSL / AGL:");
+                    ui.monospace(format!("{:6.0} ft / {:5.0} ft", alt_msl_ft, alt_agl_ft));
+                    ui.end_row();
+
+                    ui.label("Vertical Speed:");
+                    ui.monospace(format!("{:+6.0} fpm", s.vsi_fpm));
+                    ui.end_row();
+
+                    ui.label("Heading / Pitch / Roll:");
+                    ui.monospace(format!(
+                        "{:03.0}° / {:+5.1}° / {:+5.1}°",
+                        s.heading_deg, s.pitch_deg, s.roll_deg
+                    ));
+                    ui.end_row();
+
+                    ui.label("AoA / Beta:");
+                    ui.monospace(format!("{:+5.1}° / {:+5.1}°", s.aoa_deg, s.beta_deg));
+                    ui.end_row();
+
+                    ui.label("Engine RPM / Throttle:");
+                    ui.monospace(format!(
+                        "{:4.0} RPM ({:3.0}%)",
+                        s.prop_rpm,
+                        self.controls.throttle * 100.0
+                    ));
+                    ui.end_row();
+
+                    ui.label("Flaps / Brakes / Ground:");
+                    ui.monospace(format!(
+                        "{:3.0}% / {} / {}",
+                        self.controls.flaps * 100.0,
+                        if self.controls.brakes > 0.1 { "ON" } else { "OFF" },
+                        if s.on_ground { "GND" } else { "AIR" }
+                    ));
+                    ui.end_row();
+
+                    ui.label("Fuel / Flow:");
+                    ui.monospace(format!(
+                        "{:5.1}/{:4.0} kg ({:.1} kg/h)",
+                        s.fuel_kg,
+                        s.fuel_max_kg,
+                        s.fuel_flow_kg_s * 3600.0
+                    ));
+                    ui.end_row();
+                });
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Throttle:");
+                    ui.add(egui::Slider::new(&mut self.controls.throttle, 0.0..=1.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Pitch Trim:");
+                    ui.add(egui::Slider::new(&mut self.controls.pitch_trim, -0.35..=0.35));
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Release Brakes (B)").clicked() {
+                        self.controls.brakes = if self.controls.brakes > 0.1 { 0.0 } else { 0.8 };
+                    }
+                    if ui.button("Reset Runway (R)").clicked() {
+                        let (xz, hdg) = self.runway_scene.primary_spawn();
+                        self.fdm.reset_on_runway(xz, hdg, 0.0);
+                        self.controls.throttle = 0.0;
+                        self.controls.brakes = 0.5;
+                    }
+                    if ui.button("Camera (C)").clicked() {
+                        self.camera_mode = self.camera_mode.next();
+                    }
+                    if ui.button("Doors (O)").clicked() {
+                        self.canopy_target = if self.canopy_target > 0.5 { 0.0 } else { 1.0 };
+                    }
+                    if let Some(audio) = self.audio.as_mut() {
+                        let label = if audio.muted { "Unmute (M)" } else { "Mute (M)" };
+                        if ui.button(label).clicked() {
+                            audio.muted = !audio.muted;
+                        }
+                    }
+                });
+
+                ui.separator();
+                if !self.aircraft_catalog.is_empty() {
+                    let current_label = self
+                        .aircraft_catalog
+                        .get(self.selected_aircraft_idx)
+                        .map(|a| a.display_name.as_str())
+                        .unwrap_or("Select Aircraft");
+                    ui.horizontal(|ui| {
+                        ui.label("Aircraft:");
+                        egui::ComboBox::from_id_salt("aircraft_picker")
+                            .selected_text(current_label)
+                            .width(210.0)
+                            .show_ui(ui, |ui| {
+                                for (i, entry) in self.aircraft_catalog.iter().enumerate() {
+                                    if ui
+                                        .selectable_value(
+                                            &mut self.selected_aircraft_idx,
+                                            i,
+                                            &entry.display_name,
+                                        )
+                                        .clicked()
+                                    {
+                                        aircraft_req = Some(entry.acf_path.clone());
+                                    }
+                                }
+                            });
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Airport ICAO:");
+                    ui.add(egui::TextEdit::singleline(&mut self.icao_input).desired_width(64.0));
+                    if ui.button("Go").clicked() {
+                        teleport_req = Some(self.icao_input.clone());
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.show_force_vectors, "Force Vectors (V)");
+                    ui.checkbox(&mut self.show_airfoil_inspector, "Airfoil Polar");
+                });
+                ui.small(&self.status_msg);
+            });
+        }
+
+        // Navigation, Autopilot & Weather panel
+        if self.show_systems_panel {
+        egui::Window::new("Systems: Autopilot / Weather / Nav")
+            .default_pos([930.0, 36.0])
+            .default_open(true)
+            .resizable(false)
+            .show(&self.egui_ctx, |ui| {
+                ui.strong("Autopilot");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.fdm.autopilot.engaged, "AP Master");
+                    ui.checkbox(&mut self.fdm.autopilot.hdg_hold, "HDG");
+                    ui.checkbox(&mut self.fdm.autopilot.nav_track, "NAV");
+                    ui.checkbox(&mut self.fdm.autopilot.alt_hold, "ALT");
+                });
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.autopilot.target_hdg_deg, 0.0..=360.0)
+                        .text("Target HDG°"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.autopilot.target_alt_ft, 500.0..=14000.0)
+                        .text("Target ALT ft"),
+                );
+
+                ui.separator();
+                ui.strong("Weather & Sky");
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.weather.time_of_day_hours, 5.0..=20.0)
+                        .text("Time (hr)"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.weather.wind_speed_mps, 0.0..=25.0)
+                        .text("Wind m/s"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.weather.wind_from_deg, 0.0..=360.0)
+                        .text("Wind From°"),
+                );
+
+                ui.separator();
+                ui.strong(format!("Nearby Navaids ({})", self.nearby_navaids.len()));
+                egui::Grid::new("nav_grid").num_columns(5).spacing([8.0, 2.0]).show(ui, |ui| {
+                    for nav in self.nearby_navaids.iter().take(6) {
+                        ui.monospace(&nav.ident);
+                        ui.label(nav.kind.label());
+                        ui.monospace(format!("{:6.2}", nav.freq_mhz));
+                        ui.monospace(format!("{:4.1}nm {:03.0}°", nav.distance_nm, nav.bearing_deg));
+                        if ui.small_button("Track").clicked() {
+                            self.fdm.autopilot.nav_bearing_deg = nav.bearing_deg;
+                            self.fdm.autopilot.target_hdg_deg = nav.bearing_deg;
+                            self.fdm.autopilot.nav_track = true;
+                            self.fdm.autopilot.engaged = true;
+                            self.status_msg = format!(
+                                "AP NAV tracking {} ({:.2} MHz, {:03.0}°)",
+                                nav.ident, nav.freq_mhz, nav.bearing_deg
+                            );
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+        }
+
+        // Built-in .afl Airfoil Polar Inspector
+        if self.show_airfoil_inspector && !self.fdm.airfoils().is_empty() {
+            let airfoils = self.fdm.airfoils();
+            let idx = self.selected_airfoil_idx.min(airfoils.len() - 1);
+            let afl = &airfoils[idx];
+            let cur_aoa = s.aoa_deg;
+            let (cur_cl, cur_cd, cur_cm) = afl.sample(cur_aoa);
+
+            egui::Window::new("Airfoil Polar Inspector (.afl)")
+                .default_pos([420.0, 12.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Airfoil:");
+                        egui::ComboBox::from_id_salt("afl_picker")
+                            .selected_text(&afl.name)
+                            .show_ui(ui, |ui| {
+                                for (i, a) in airfoils.iter().enumerate() {
+                                    ui.selectable_value(&mut self.selected_airfoil_idx, i, &a.name);
+                                }
+                            });
+                    });
+                    ui.monospace(format!(
+                        "Re: {:.1}M | t/c: {:.2} | AoA {:+.1}° -> Cl={:+.2} Cd={:.3} Cm={:+.3}",
+                        afl.reynolds_millions, afl.thickness_ratio, cur_aoa, cur_cl, cur_cd, cur_cm
+                    ));
+
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(320.0, 150.0),
+                        egui::Sense::hover(),
+                    );
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(12, 18, 28));
+                    let map_pt = |aoa: f32, val: f32| -> egui::Pos2 {
+                        let x = rect.left() + ((aoa + 25.0) / 50.0).clamp(0.0, 1.0) * rect.width();
+                        let y = rect.bottom() - ((val + 1.8) / 3.6).clamp(0.0, 1.0) * rect.height();
+                        egui::pos2(x, y)
+                    };
+                    // Axes
+                    let zero_y = map_pt(0.0, 0.0).y;
+                    let zero_x = map_pt(0.0, 0.0).x;
+                    painter.line_segment(
+                        [egui::pos2(rect.left(), zero_y), egui::pos2(rect.right(), zero_y)],
+                        egui::Stroke::new(1.0, egui::Color32::from_gray(60)),
+                    );
+                    painter.line_segment(
+                        [egui::pos2(zero_x, rect.top()), egui::pos2(zero_x, rect.bottom())],
+                        egui::Stroke::new(1.0, egui::Color32::from_gray(60)),
+                    );
+                    let mut cl_pts = Vec::with_capacity(51);
+                    let mut cd_pts = Vec::with_capacity(51);
+                    for deg in -25..=25 {
+                        let (cl, cd, _) = afl.sample(deg as f32);
+                        cl_pts.push(map_pt(deg as f32, cl));
+                        cd_pts.push(map_pt(deg as f32, cd * 4.0));
+                    }
+                    painter.add(egui::Shape::line(
+                        cl_pts,
+                        egui::Stroke::new(2.0, egui::Color32::from_rgb(56, 189, 248)),
+                    ));
+                    painter.add(egui::Shape::line(
+                        cd_pts,
+                        egui::Stroke::new(1.5, egui::Color32::from_rgb(251, 146, 60)),
+                    ));
+                    let cur_x = map_pt(cur_aoa, 0.0).x;
+                    painter.line_segment(
+                        [egui::pos2(cur_x, rect.top()), egui::pos2(cur_x, rect.bottom())],
+                        egui::Stroke::new(1.5, egui::Color32::YELLOW),
+                    );
+                    ui.small("Blue: Cl(α) | Orange: 4×Cd(α) | Yellow: Live AoA (-25°..+25°)");
+                });
+        }
+
+        // X-Plane 10 Local Map (M) — Runways, VOR/ILS/NDB, earth_fix.dat waypoints & flight track
+        if self.show_local_map {
+            let mut open = self.show_local_map;
+            egui::Window::new(format!("Local Map — {}", self.runway_scene.airport_icao))
+                .open(&mut open)
+                .default_pos([340.0, 48.0])
+                .default_size([480.0, 460.0])
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Range (NM):");
+                        ui.add(egui::Slider::new(&mut self.map_zoom_nm, 2.0..=30.0));
+                        if ui.button("3 NM Final").clicked() {
+                            if let Some(rwy) = self.runway_scene.runways.first() {
+                                let dir = Vec3::new(rwy.end2.x - rwy.end1.x, 0.0, rwy.end2.z - rwy.end1.z)
+                                    .normalize_or_zero();
+                                let dist_m = 3.0 * 1852.0;
+                                let alt_m = dist_m * 3.0_f32.to_radians().tan();
+                                self.fdm.state.position_m = rwy.end1 - dir * dist_m + Vec3::Y * alt_m;
+                                self.fdm.state.orientation = glam::Quat::from_rotation_y(-rwy.heading_rad);
+                                let spd = if self.acf.engine_kind == xpl_formats::EngineKind::Jet { 78.0 } else { 36.0 };
+                                self.fdm.state.velocity_world = dir * spd;
+                                self.fdm.state.on_ground = false;
+                                self.controls.throttle = 0.45;
+                                self.controls.gear_down = true;
+                                self.controls.flaps = 0.5;
+                            }
+                        }
+                    });
+
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 380.0),
+                        egui::Sense::hover(),
+                    );
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(13, 21, 32));
+
+                    let ac = self.fdm.state.position_m;
+                    let range_m = self.map_zoom_nm * 1852.0;
+                    let px_per_m = (rect.width().min(rect.height()) * 0.48) / range_m;
+                    let to_screen = |wx: f32, wz: f32| -> egui::Pos2 {
+                        let dx = (wx - ac.x) * px_per_m;
+                        let dz = (wz - ac.z) * px_per_m;
+                        egui::pos2(rect.center().x + dx, rect.center().y + dz)
+                    };
+
+                    // Range rings
+                    for frac in [0.5_f32, 1.0] {
+                        painter.circle_stroke(
+                            rect.center(),
+                            rect.width().min(rect.height()) * 0.48 * frac,
+                            egui::Stroke::new(1.0, egui::Color32::from_rgb(35, 55, 78)),
+                        );
+                    }
+
+                    // Runways
+                    for rwy in &self.runway_scene.runways {
+                        let p1 = to_screen(rwy.end1.x, rwy.end1.z);
+                        let p2 = to_screen(rwy.end2.x, rwy.end2.z);
+                        painter.line_segment([p1, p2], egui::Stroke::new(4.0, egui::Color32::from_rgb(200, 210, 220)));
+                    }
+
+                    // Navaids (VOR/ILS/NDB)
+                    for nav in &self.nearby_navaids {
+                        let loc = self.runway_scene.projection.latlon_to_local(
+                            nav.lat_deg,
+                            nav.lon_deg,
+                            self.runway_scene.elevation_m,
+                        );
+                        let p = to_screen(loc.x, loc.z);
+                        if rect.contains(p) {
+                            let col = egui::Color32::from_rgb(56, 189, 248);
+                            painter.circle_stroke(p, 5.0, egui::Stroke::new(1.5, col));
+                            painter.text(
+                                p + egui::vec2(7.0, -6.0),
+                                egui::Align2::LEFT_TOP,
+                                format!("{} {:.2}", nav.ident, nav.freq_mhz),
+                                egui::FontId::monospace(10.0),
+                                col,
+                            );
+                        }
+                    }
+
+                    // IFR Fixes (earth_fix.dat)
+                    for fx in &self.nearby_fixes {
+                        let loc = self.runway_scene.projection.latlon_to_local(
+                            fx.lat_deg,
+                            fx.lon_deg,
+                            self.runway_scene.elevation_m,
+                        );
+                        let p = to_screen(loc.x, loc.z);
+                        if rect.contains(p) {
+                            let col = egui::Color32::from_rgb(180, 195, 210);
+                            painter.circle_filled(p, 2.5, col);
+                            painter.text(
+                                p + egui::vec2(5.0, -4.0),
+                                egui::Align2::LEFT_TOP,
+                                &fx.ident,
+                                egui::FontId::monospace(9.0),
+                                col,
+                            );
+                        }
+                    }
+
+                    // Flight trail from replay buffer
+                    let trail: Vec<egui::Pos2> = self
+                        .fdm
+                        .replay
+                        .frames
+                        .iter()
+                        .step_by(12)
+                        .map(|f| to_screen(f.position_m.x, f.position_m.z))
+                        .collect();
+                    if trail.len() >= 2 {
+                        painter.add(egui::Shape::line(
+                            trail,
+                            egui::Stroke::new(1.5, egui::Color32::from_rgb(250, 204, 21)),
+                        ));
+                    }
+
+                    // Aircraft icon + heading line
+                    let hdg_rad = self.fdm.state.heading_deg.to_radians();
+                    let hdg_vec = egui::vec2(hdg_rad.sin(), -hdg_rad.cos());
+                    painter.line_segment(
+                        [rect.center(), rect.center() + hdg_vec * 28.0],
+                        egui::Stroke::new(2.0, egui::Color32::from_rgb(74, 222, 128)),
+                    );
+                    painter.circle_filled(rect.center(), 4.5, egui::Color32::from_rgb(74, 222, 128));
+                });
+            self.show_local_map = open;
+        }
+
+        // X-Plane 10 Weight & Balance Dialog
+        if self.show_weight_balance {
+            let mut open = self.show_weight_balance;
+            egui::Window::new("Weight & Balance / Fuel")
+                .open(&mut open)
+                .default_pos([340.0, 90.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.label(format!(
+                        "Aircraft: {} ({} × {})",
+                        self.acf.name,
+                        self.acf.num_engines,
+                        self.acf.engine_kind.label()
+                    ));
+                    ui.label(format!("Empty + Pilot: {:.0} kg", self.fdm.empty_plus_pilot_kg));
+                    let max_payload = (self.acf.max_mass_kg - self.fdm.empty_plus_pilot_kg).max(500.0);
+                    ui.add(
+                        egui::Slider::new(&mut self.fdm.payload_kg, 0.0..=max_payload)
+                            .text("Payload (kg)"),
+                    );
+                    let max_fuel = self.fdm.state.fuel_max_kg.max(10.0);
+                    ui.add(
+                        egui::Slider::new(&mut self.fdm.state.fuel_kg, 0.0..=max_fuel)
+                            .text("Fuel (kg)"),
+                    );
+                    self.fdm.mass_kg =
+                        self.fdm.empty_plus_pilot_kg + self.fdm.payload_kg + self.fdm.state.fuel_kg;
+                    ui.separator();
+                    ui.strong(format!(
+                        "Total Gross Weight: {:.0} kg (MTOW: {:.0} kg)",
+                        self.fdm.mass_kg, self.acf.max_mass_kg
+                    ));
+                });
+            self.show_weight_balance = open;
+        }
+
+        // X-Plane 10 Equipment Failures Dialog
+        if self.show_failures {
+            let mut open = self.show_failures;
+            egui::Window::new("Equipment Failures")
+                .open(&mut open)
+                .default_pos([340.0, 260.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.checkbox(&mut self.fdm.failures.engine_fail, "Engine Failure (All Engines Out)");
+                    ui.checkbox(&mut self.fdm.failures.electrical_fail, "Electrical Bus Failure");
+                    ui.checkbox(&mut self.fdm.failures.pitot_blocked, "Pitot Tube Blocked (Frozen IAS)");
+                    ui.checkbox(&mut self.fdm.failures.flaps_jammed, "Flap Actuator Jammed");
+                    ui.separator();
+                    if ui.button("Fix All Systems").clicked() {
+                        self.fdm.failures = Default::default();
+                    }
+                });
+            self.show_failures = open;
+        }
+
+        // X-Plane 10 Radio Stack / ATC / Coupled ILS Dialog
+        if self.show_radio_atc {
+            let mut open = self.show_radio_atc;
+            egui::Window::new("Radio Stack / ATC / Coupled ILS")
+                .open(&mut open)
+                .default_pos([340.0, 48.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("COM1:");
+                        ui.add(egui::DragValue::new(&mut self.com1_mhz).speed(0.025).range(118.0..=136.975).suffix(" MHz"));
+                        ui.label("NAV1:");
+                        ui.add(egui::DragValue::new(&mut self.nav1_mhz).speed(0.05).range(108.0..=117.95).suffix(" MHz"));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("XPDR Squawk:");
+                        ui.add(egui::DragValue::new(&mut self.transponder).range(0..=7777));
+                    });
+                    ui.separator();
+                    ui.strong("Coupled ILS Approach (LOC + 3° GS + Autoland)");
+                    ui.checkbox(&mut self.fdm.autopilot.ils_coupled, "Engage ILS APP Mode");
+                    ui.monospace(format!(
+                        "LOC Dev: {:+.2} dots | GS Dev: {:+.2} dots | RWY HDG: {:03.0}°",
+                        self.fdm.autopilot.ils_loc_dots,
+                        self.fdm.autopilot.ils_gs_dots,
+                        self.fdm.autopilot.ils_runway_hdg_deg
+                    ));
+                    ui.separator();
+                    ui.strong("ATC Communications");
+                    ui.horizontal(|ui| {
+                        if ui.button("Request Clearance").clicked() {
+                            self.atc_log.push(format!(
+                                "{} Delivery: {}, cleared IFR direct {} runway heading, climb 5000, squawk {:04}.",
+                                self.runway_scene.airport_icao, self.profile.callsign, self.runway_scene.airport_icao, self.transponder
+                            ));
+                        }
+                        if ui.button("Request Takeoff").clicked() {
+                            self.atc_log.push(format!(
+                                "{} Tower: {}, wind {:.0} at {:.0} kt, cleared for takeoff.",
+                                self.runway_scene.airport_icao, self.profile.callsign, self.fdm.weather.wind_from_deg, self.fdm.weather.wind_speed_mps * 1.94384
+                            ));
+                        }
+                        if ui.button("Request Landing").clicked() {
+                            self.atc_log.push(format!(
+                                "{} Tower: {}, cleared to land ILS RWY, PAPI active.",
+                                self.runway_scene.airport_icao, self.profile.callsign
+                            ));
+                        }
+                    });
+                    egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
+                        for msg in self.atc_log.iter().rev().take(8) {
+                            ui.small(msg);
+                        }
+                    });
+                });
+            self.show_radio_atc = open;
+        }
+
+        // X-Plane 10 Aircraft Systems: Electrical / APU / Starter / Fuel Selector
+        if self.show_aircraft_systems {
+            let mut open = self.show_aircraft_systems;
+            egui::Window::new("Aircraft Systems (Electrical / APU / Fuel)")
+                .open(&mut open)
+                .default_pos([340.0, 220.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.checkbox(&mut self.fdm.systems.battery_on, "Master Battery");
+                    ui.checkbox(&mut self.fdm.systems.alternator_on, "Alternator / Generator");
+                    ui.checkbox(&mut self.fdm.systems.avionics_on, "Avionics Bus");
+                    ui.checkbox(&mut self.fdm.systems.apu_on, "APU Generator & Bleed");
+                    ui.checkbox(&mut self.fdm.systems.starter_on, "Engine Starter Crank");
+                    ui.horizontal(|ui| {
+                        ui.label("Fuel Selector:");
+                        ui.selectable_value(&mut self.fdm.systems.fuel_selector, FuelSelector::Off, "OFF");
+                        ui.selectable_value(&mut self.fdm.systems.fuel_selector, FuelSelector::Left, "LEFT");
+                        ui.selectable_value(&mut self.fdm.systems.fuel_selector, FuelSelector::Both, "BOTH");
+                        ui.selectable_value(&mut self.fdm.systems.fuel_selector, FuelSelector::Right, "RIGHT");
+                    });
+                    ui.separator();
+                    ui.monospace(format!(
+                        "Bus: {:.1} V | Hyd: {:.0} PSI | Engine: {}",
+                        self.fdm.systems.bus_volts,
+                        self.fdm.systems.hydraulic_psi,
+                        if self.fdm.systems.engine_running { "RUNNING" } else { "STOPPED" }
+                    ));
+                });
+            self.show_aircraft_systems = open;
+        }
+
+        // X-Plane 10 Plugin Admin & XPLM 2.10 Catalog Dialog
+        if self.show_plugins_dialog {
+            let mut open = self.show_plugins_dialog;
+            egui::Window::new("Plugin Admin (XPLM 2.10)")
+                .open(&mut open)
+                .default_pos([340.0, 320.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.label(format!(
+                        "Official X-Plane 10 Registry: {} DataRefs, {} Commands",
+                        self.xplm_catalog.datarefs.len(),
+                        self.xplm_catalog.commands.len()
+                    ));
+                    ui.separator();
+                    ui.strong(format!("Discovered .xpl Plugins ({}):", self.discovered_plugins.len()));
+                    for p in &self.discovered_plugins {
+                        ui.small(p.file_name().and_then(|s| s.to_str()).unwrap_or("plugin.xpl"));
+                    }
+                });
+            self.show_plugins_dialog = open;
+        }
+
+        // X-Plane 10 Flight Replay Bar (P)
+        if self.replay_active {
+            egui::TopBottomPanel::bottom("replay_bar").show(&self.egui_ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("REPLAY MODE");
+                    if ui.button(if self.replay_playing { "Pause" } else { "Play" }).clicked() {
+                        self.replay_playing = !self.replay_playing;
+                    }
+                    let max_idx = self.fdm.replay.len().saturating_sub(1);
+                    if max_idx > 0 {
+                        ui.add(
+                            egui::Slider::new(&mut self.replay_index, 0..=max_idx)
+                                .text(format!("Frame / {} ({:.1}s)", max_idx, max_idx as f32 / 60.0)),
+                        );
+                    }
+                    if ui.button("Exit Replay (P)").clicked() {
+                        self.replay_active = false;
+                        self.replay_playing = false;
+                    }
+                });
+            });
+        }
+
+        egui::Window::new("Flight Controls")
+            .default_pos([12.0, 440.0])
+            .default_open(false)
+            .resizable(false)
+            .show(&self.egui_ctx, |ui| {
+                ui.label("W / S or Up / Down : Pitch nose down / up");
+                ui.label("A / D or Left / Right : Roll left / right");
+                ui.label("Q / E : Rudder & nosewheel steering");
+                ui.label("Shift / Ctrl (or = / -) : Throttle up / down");
+                ui.label("B : Toggle wheel brakes | G : Landing gear");
+                ui.label("1 / 2 (or F) : Flaps up / down | 3 / 4 : Speedbrakes");
+                ui.label("M : Local Map | P : Flight Replay | U : Mute audio");
+                ui.label("O : Open / close cabin doors | V : Force vectors");
+                ui.label("C : Switch camera (Chase / Cockpit / Orbit)");
+                ui.label("R : Reset aircraft to runway threshold");
+            });
+
+        (teleport_req, aircraft_req, quit_req)
+    }
+}
+
+impl ApplicationHandler for OpenXPlaneApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title(format!("OpenXPlane — {}", self.acf.name))
+            .with_inner_size(LogicalSize::new(1280.0, 800.0));
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .expect("Failed to create window"),
+        );
+
+        let instance = wgpu::Instance::default();
+        let surface = instance
+            .create_surface(window.clone())
+            .expect("Failed to create wgpu surface");
+
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        }))
+        .expect("No suitable GPU adapter found");
+
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("openxplane_device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: Default::default(),
+            },
+            None,
+        ))
+        .expect("Failed to request GPU device");
+
+        let size = window.inner_size();
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .unwrap_or(caps.formats[0]);
+
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&device, &config);
+
+        let mut renderer = SceneRenderer::new(device, queue, config);
+        renderer.load_runway_scene_textured(&self.runway_scene, &self.xplane_dir);
+        self.scenery_object_count = renderer.load_scenery_objects(
+            &self.runway_scene,
+            &self.xplane_dir,
+            &self.scenery_library,
+            6000.0,
+            250,
+        );
+        let aircraft_dir = self
+            .aircraft_path
+            .parent()
+            .unwrap_or(&self.xplane_dir)
+            .to_path_buf();
+        renderer.load_aircraft(&self.acf, &aircraft_dir);
+        self.cockpit_manipulators = renderer.list_cockpit_manipulators();
+
+        let mut audio = AudioEngine::new();
+        audio.load_aircraft_sounds(&aircraft_dir);
+        self.audio = Some(audio);
+
+        let egui_state = egui_winit::State::new(
+            self.egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            &window,
+            Some(window.scale_factor() as f32),
+            None,
+            None,
+        );
+
+        self.window = Some(window);
+        self.surface = Some(surface);
+        self.renderer = Some(renderer);
+        self.egui_state = Some(egui_state);
+        self.last_frame = Instant::now();
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if let (Some(egui_state), Some(window)) = (self.egui_state.as_mut(), self.window.as_ref()) {
+            let resp = egui_state.on_window_event(window, &event);
+            if resp.consumed {
+                return;
+            }
+        }
+
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(new_size) => {
+                if let (Some(surface), Some(renderer)) =
+                    (self.surface.as_ref(), self.renderer.as_mut())
+                {
+                    renderer.resize(new_size.width, new_size.height);
+                    surface.configure(&renderer.device, &renderer.config);
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let (nx, ny) = (position.x as f32, position.y as f32);
+                let dx = nx - self.cursor_pos_px.0;
+                let dy = ny - self.cursor_pos_px.1;
+                self.cursor_pos_px = (nx, ny);
+
+                if self.rmb_down && self.camera_mode == CameraMode::Cockpit {
+                    self.cockpit_yaw_deg = (self.cockpit_yaw_deg - dx * 0.18).clamp(-135.0, 135.0);
+                    self.cockpit_pitch_deg = (self.cockpit_pitch_deg - dy * 0.15).clamp(-65.0, 55.0);
+                } else if let Some((ref manip, start_px, start_v1, start_v2)) =
+                    self.active_drag_manip.clone()
+                {
+                    let total_dx = nx - start_px.0;
+                    let total_dy = start_px.1 - ny; // drag up = positive
+                    match manip {
+                        Obj8Manipulator::DragAxis {
+                            v1, v2, dataref, ..
+                        } => {
+                            let lo = v1.min(*v2);
+                            let hi = v1.max(*v2);
+                            let span = (hi - lo).max(1e-4);
+                            let delta = (total_dy + total_dx * 0.5) / 140.0 * span;
+                            let val = (start_v1 + delta).clamp(lo, hi);
+                            self.set_cockpit_dataref(dataref, val);
+                        }
+                        Obj8Manipulator::DragXy {
+                            x_min,
+                            x_max,
+                            y_min,
+                            y_max,
+                            dr_x,
+                            dr_y,
+                            ..
+                        } => {
+                            let vx = (start_v1 + (total_dx / 120.0) * (x_max - x_min))
+                                .clamp(x_min.min(*x_max), x_min.max(*x_max));
+                            self.set_cockpit_dataref(dr_x, vx);
+                            if !dr_y.is_empty() {
+                                let vy = (start_v2 + (total_dy / 120.0) * (y_max - y_min))
+                                    .clamp(y_min.min(*y_max), y_min.max(*y_max));
+                                self.set_cockpit_dataref(dr_y, vy);
+                            }
+                        }
+                        _ => {}
+                    }
+                } else if let Some(renderer) = self.renderer.as_ref() {
+                    let (cam_pos, cam_target) = self.compute_camera();
+                    self.hovered_manip = renderer
+                        .pick_cockpit_manipulator(
+                            nx,
+                            ny,
+                            cam_pos,
+                            cam_target,
+                            self.fdm.state.position_m,
+                            self.fdm.state.orientation,
+                            &self.datarefs,
+                        )
+                        .map(|(_, m)| m);
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if button == MouseButton::Right {
+                    self.rmb_down = state == ElementState::Pressed;
+                } else if button == MouseButton::Left {
+                    match state {
+                        ElementState::Pressed => {
+                            if let Some(manip) = self.hovered_manip.clone() {
+                                match &manip {
+                                    Obj8Manipulator::Toggle {
+                                        v_on,
+                                        v_off,
+                                        dataref,
+                                        ..
+                                    } => {
+                                        let cur = self.datarefs.get(dataref);
+                                        let next = if (cur - *v_on).abs() < (cur - *v_off).abs() {
+                                            *v_off
+                                        } else {
+                                            *v_on
+                                        };
+                                        self.set_cockpit_dataref(dataref, next);
+                                        self.status_msg = format!(
+                                            "Cockpit: {} -> {:.1}",
+                                            manip.display_label(),
+                                            next
+                                        );
+                                    }
+                                    Obj8Manipulator::Push { v_down, dataref, .. }
+                                    | Obj8Manipulator::Radio { v_down, dataref, .. } => {
+                                        self.set_cockpit_dataref(dataref, *v_down);
+                                    }
+                                    Obj8Manipulator::DragAxis { dataref, .. } => {
+                                        let v0 = self.datarefs.get(dataref);
+                                        self.active_drag_manip =
+                                            Some((manip, self.cursor_pos_px, v0, 0.0));
+                                    }
+                                    Obj8Manipulator::DragXy { dr_x, dr_y, .. } => {
+                                        let vx = self.datarefs.get(dr_x);
+                                        let vy = if dr_y.is_empty() {
+                                            0.0
+                                        } else {
+                                            self.datarefs.get(dr_y)
+                                        };
+                                        self.active_drag_manip =
+                                            Some((manip, self.cursor_pos_px, vx, vy));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        ElementState::Released => {
+                            self.active_drag_manip = None;
+                        }
+                    }
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    match event.state {
+                        ElementState::Pressed => {
+                            if !event.repeat {
+                                match code {
+                                    KeyCode::KeyC => self.camera_mode = self.camera_mode.next(),
+                                    KeyCode::KeyB => {
+                                        self.controls.brakes =
+                                            if self.controls.brakes > 0.1 { 0.0 } else { 0.8 };
+                                    }
+                                    KeyCode::KeyF | KeyCode::Digit2 => {
+                                        self.controls.flaps =
+                                            (self.controls.flaps + 0.333).min(1.0);
+                                    }
+                                    KeyCode::Digit1 => {
+                                        self.controls.flaps =
+                                            (self.controls.flaps - 0.333).max(0.0);
+                                    }
+                                    KeyCode::Digit3 => {
+                                        self.controls.speedbrakes =
+                                            (self.controls.speedbrakes - 0.25).max(0.0);
+                                    }
+                                    KeyCode::Digit4 => {
+                                        self.controls.speedbrakes =
+                                            (self.controls.speedbrakes + 0.25).min(1.0);
+                                    }
+                                    KeyCode::KeyG => {
+                                        self.controls.gear_down = !self.controls.gear_down;
+                                    }
+                                    KeyCode::KeyO => {
+                                        self.canopy_target =
+                                            if self.canopy_target > 0.5 { 0.0 } else { 1.0 };
+                                    }
+                                    KeyCode::KeyM => {
+                                        self.show_local_map = !self.show_local_map;
+                                    }
+                                    KeyCode::KeyU => {
+                                        if let Some(audio) = self.audio.as_mut() {
+                                            audio.muted = !audio.muted;
+                                        }
+                                    }
+                                    KeyCode::KeyP => {
+                                        self.replay_active = !self.replay_active;
+                                        self.replay_playing = false;
+                                        self.replay_index = self.fdm.replay.len().saturating_sub(1);
+                                    }
+                                    KeyCode::KeyV => {
+                                        self.show_force_vectors = !self.show_force_vectors;
+                                    }
+                                    KeyCode::KeyR => {
+                                        let (xz, hdg) = self.runway_scene.primary_spawn();
+                                        self.fdm.reset_on_runway(xz, hdg, 0.0);
+                                        self.controls.throttle = 0.0;
+                                        self.controls.brakes = 0.5;
+                                        self.replay_active = false;
+                                    }
+                                    KeyCode::Escape => event_loop.exit(),
+                                    _ => {}
+                                }
+                            }
+                            self.keys.insert(code);
+                        }
+                        ElementState::Released => {
+                            self.keys.remove(&code);
+                        }
+                    }
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
+                self.last_frame = now;
+                self.fps_smooth = self.fps_smooth * 0.92 + (1.0 / dt) * 0.08;
+
+                if self.replay_active && !self.fdm.replay.is_empty() {
+                    if self.replay_playing {
+                        let max_idx = self.fdm.replay.len().saturating_sub(1);
+                        if self.replay_index < max_idx {
+                            self.replay_index += 1;
+                        } else {
+                            self.replay_playing = false;
+                        }
+                    }
+                    if let Some(rf) = self.fdm.replay.get(self.replay_index).cloned() {
+                        self.fdm.state.position_m = rf.position_m;
+                        self.fdm.state.orientation = rf.orientation;
+                        self.fdm.state.ias_kts = rf.ias_kts;
+                        self.fdm.state.prop_rpm = rf.prop_rpm;
+                        self.fdm.state.prop_angle_deg = rf.prop_angle_deg;
+                        self.fdm.state.pitch_deg = rf.pitch_deg;
+                        self.fdm.state.roll_deg = rf.roll_deg;
+                        self.fdm.state.heading_deg = rf.heading_deg;
+                        self.fdm.state.vsi_fpm = rf.vsi_fpm;
+                        self.fdm.gear_deploy_ratio = rf.gear_deploy_ratio;
+                    }
+                } else {
+                    self.update_controls(dt);
+                    let cur_pos = self.fdm.state.position_m;
+                    self.fdm.state.ground_elev_m =
+                        self.runway_scene.sample_ground_y_local(cur_pos.x, cur_pos.z);
+                    if let Some(rwy) = self.runway_scene.runways.first() {
+                        self.fdm.update_ils_deviations(rwy.end1, rwy.end2);
+                    }
+                    self.fdm.step(
+                        dt,
+                        &self.controls,
+                        self.runway_scene.elevation_m,
+                        &mut self.datarefs,
+                    );
+                }
+                xpl_xplm::tick_xplm(dt, &mut self.datarefs);
+                if let Some(mp) = self.mp_client.as_mut() {
+                    mp.send_state(
+                        &self.profile.callsign,
+                        self.fdm.state.position_m,
+                        self.fdm.state.orientation,
+                        self.fdm.state.ias_kts,
+                        self.fdm.state.prop_angle_deg,
+                    );
+                    mp.poll(&self.profile.callsign);
+                }
+                if let Some(audio) = self.audio.as_mut() {
+                    audio.update(
+                        self.fdm.state.prop_rpm,
+                        self.fdm.design_prop_rpm,
+                        self.controls.throttle,
+                    );
+                }
+
+                let (raw_input, scale_factor, width, height) = {
+                    let window = self.window.as_ref().unwrap();
+                    let egui_state = self.egui_state.as_mut().unwrap();
+                    let sz = window.inner_size();
+                    (
+                        egui_state.take_egui_input(window),
+                        window.scale_factor() as f32,
+                        sz.width.max(1),
+                        sz.height.max(1),
+                    )
+                };
+
+                self.egui_ctx.begin_pass(raw_input);
+                let (teleport_req, aircraft_req, quit_req) = self.build_ui();
+                let full_output = self.egui_ctx.end_pass();
+                if quit_req {
+                    event_loop.exit();
+                    return;
+                }
+
+                if let (Some(egui_state), Some(window)) =
+                    (self.egui_state.as_mut(), self.window.as_ref())
+                {
+                    egui_state.handle_platform_output(window, full_output.platform_output);
+                }
+
+                let egui_primitives = self
+                    .egui_ctx
+                    .tessellate(full_output.shapes, full_output.pixels_per_point);
+
+                let (cam_pos, cam_target) = self.compute_camera();
+                let screen_desc = egui_wgpu::ScreenDescriptor {
+                    size_in_pixels: [width, height],
+                    pixels_per_point: scale_factor,
+                };
+
+                // Stream adjacent 1°×1° DSF tiles on demand and recenter terrain mesh every 4 km
+                let ac_pos = self.fdm.state.position_m;
+                let (cur_lat, cur_lon) = self
+                    .runway_scene
+                    .projection
+                    .local_to_latlon(ac_pos.x, ac_pos.z);
+                let missing_tiles = self
+                    .runway_scene
+                    .missing_tile_coords_around(cur_lat, cur_lon, 0.35);
+                let mut loaded_new_tile = false;
+                for (la, lo) in missing_tiles {
+                    let tile = find_terrain_dsf(&self.xplane_dir, la as f64 + 0.5, lo as f64 + 0.5)
+                        .map(|(p, t)| {
+                            log::info!("Streamed DSF terrain tile {:?}", p);
+                            t
+                        });
+                    if self.runway_scene.insert_dsf_tile(la, lo, tile) {
+                        loaded_new_tile = true;
+                    }
+                }
+                if let Some(renderer) = self.renderer.as_mut() {
+                    let (tcx, tcz) = renderer.terrain_center_xz;
+                    let moved_m = ((ac_pos.x - tcx).powi(2) + (ac_pos.z - tcz).powi(2)).sqrt();
+                    if loaded_new_tile || moved_m > 4_000.0 {
+                        renderer.update_terrain_around(&self.runway_scene, ac_pos.x, ac_pos.z);
+                    }
+                }
+
+                let mut debug_lines = if self.show_force_vectors {
+                    build_force_lines(&self.fdm)
+                } else {
+                    Vec::new()
+                };
+                append_runway_lighting_lines(
+                    &mut debug_lines,
+                    &self.runway_scene,
+                    self.fdm.state.position_m,
+                    self.fdm.weather.time_of_day_hours,
+                );
+                append_aircraft_light_lines(
+                    &mut debug_lines,
+                    self.fdm.state.position_m,
+                    self.fdm.state.orientation,
+                    &self.controls,
+                    self.orbit_angle + self.fdm.state.prop_angle_deg * 0.002,
+                );
+                // Render remote multiplayer peers as glowing cyan aircraft silhouettes
+                if let Some(mp) = self.mp_client.as_ref() {
+                    for peer in mp.peers.values() {
+                        let p = peer.position_m;
+                        let r = peer.orientation;
+                        let col = [0.22, 0.78, 1.0, 1.0];
+                        debug_lines.push((p + r * Vec3::new(-5.5, 0.0, 0.0), p + r * Vec3::new(5.5, 0.0, 0.0), col));
+                        debug_lines.push((p + r * Vec3::new(0.0, 0.0, -3.5), p + r * Vec3::new(0.0, 0.0, 4.5), col));
+                        debug_lines.push((p + r * Vec3::new(0.0, 0.0, 4.2), p + r * Vec3::new(0.0, 1.8, 4.5), col));
+                    }
+                }
+
+                if let (Some(surface), Some(renderer)) =
+                    (self.surface.as_ref(), self.renderer.as_mut())
+                {
+                    match surface.get_current_texture() {
+                        Ok(frame) => {
+                            let view = frame
+                                .texture
+                                .create_view(&wgpu::TextureViewDescriptor::default());
+                            renderer.render_frame(
+                                &view,
+                                cam_pos,
+                                cam_target,
+                                self.fdm.state.position_m,
+                                self.fdm.state.orientation,
+                                &self.datarefs,
+                                self.fdm.weather.time_of_day_hours,
+                                &debug_lines,
+                                &egui_primitives,
+                                &full_output.textures_delta,
+                                &screen_desc,
+                            );
+                            frame.present();
+                        }
+                        Err(wgpu::SurfaceError::Lost) => {
+                            surface.configure(&renderer.device, &renderer.config);
+                        }
+                        Err(wgpu::SurfaceError::OutOfMemory) => event_loop.exit(),
+                        Err(e) => log::warn!("Surface error: {:?}", e),
+                    }
+                }
+
+                if let Some(icao) = teleport_req {
+                    self.teleport_to_airport(&icao);
+                }
+                if let Some(acf_path) = aircraft_req {
+                    self.switch_aircraft(acf_path);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(window) = self.window.as_ref() {
+            window.request_redraw();
+        }
+    }
+}
+
+fn draw_dial(ui: &mut egui::Ui, label: &str, value: &str, frac: f32) {
+    let size = egui::vec2(74.0, 74.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    let c = rect.center();
+    let r = rect.width() * 0.46;
+    p.circle_filled(c, r, egui::Color32::from_rgb(14, 18, 24));
+    p.circle_stroke(c, r, egui::Stroke::new(1.5, egui::Color32::from_rgb(90, 110, 130)));
+
+    // Needle from -135 deg to +135 deg
+    let ang = (-225.0 + frac * 270.0).to_radians();
+    let tip = egui::pos2(c.x + ang.cos() * (r * 0.78), c.y + ang.sin() * (r * 0.78));
+    p.line_segment([c, tip], egui::Stroke::new(2.0, egui::Color32::from_rgb(250, 204, 21)));
+    p.circle_filled(c, 3.0, egui::Color32::WHITE);
+
+    p.text(
+        egui::pos2(c.x, c.y - r * 0.42),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::monospace(10.0),
+        egui::Color32::from_rgb(148, 163, 184),
+    );
+    p.text(
+        egui::pos2(c.x, c.y + r * 0.48),
+        egui::Align2::CENTER_CENTER,
+        value,
+        egui::FontId::monospace(10.5),
+        egui::Color32::WHITE,
+    );
+}
+
+fn draw_attitude(ui: &mut egui::Ui, pitch_deg: f32, roll_deg: f32) {
+    let size = egui::vec2(82.0, 74.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    let c = rect.center();
+    let r = 34.0;
+    // Sky / ground split shifted by pitch and tilted by roll
+    p.circle_filled(c, r, egui::Color32::from_rgb(42, 115, 195));
+    let pitch_px = (pitch_deg / 30.0).clamp(-1.0, 1.0) * (r * 0.65);
+    let roll = (-roll_deg).to_radians();
+    let dx = roll.cos() * r;
+    let dy = roll.sin() * r;
+    let nx = -roll.sin();
+    let ny = roll.cos();
+    let h_center = egui::pos2(c.x + nx * pitch_px, c.y + ny * pitch_px);
+    let ground_poly = vec![
+        egui::pos2(h_center.x - dx, h_center.y - dy),
+        egui::pos2(h_center.x + dx, h_center.y + dy),
+        egui::pos2(h_center.x + dx + nx * r, h_center.y + dy + ny * r),
+        egui::pos2(h_center.x - dx + nx * r, h_center.y - dy + ny * r),
+    ];
+    p.with_clip_rect(rect).add(egui::Shape::convex_polygon(
+        ground_poly,
+        egui::Color32::from_rgb(122, 82, 46),
+        egui::Stroke::NONE,
+    ));
+    p.line_segment(
+        [
+            egui::pos2(h_center.x - dx * 0.9, h_center.y - dy * 0.9),
+            egui::pos2(h_center.x + dx * 0.9, h_center.y + dy * 0.9),
+        ],
+        egui::Stroke::new(1.5, egui::Color32::WHITE),
+    );
+    // Fixed aircraft wing reference bars
+    p.line_segment(
+        [egui::pos2(c.x - 14.0, c.y), egui::pos2(c.x - 4.0, c.y)],
+        egui::Stroke::new(2.0, egui::Color32::YELLOW),
+    );
+    p.line_segment(
+        [egui::pos2(c.x + 4.0, c.y), egui::pos2(c.x + 14.0, c.y)],
+        egui::Stroke::new(2.0, egui::Color32::YELLOW),
+    );
+    p.circle_stroke(c, r, egui::Stroke::new(1.8, egui::Color32::from_rgb(90, 110, 130)));
+}
+
+fn approach(current: f32, target: f32, max_delta: f32) -> f32 {
+    if current < target {
+        (current + max_delta).min(target)
+    } else {
+        (current - max_delta).max(target)
+    }
+}
+
+fn detect_xplane_dir() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if cwd.join("Aircraft").is_dir() {
+        return cwd;
+    }
+    if let Some(parent) = cwd.parent() {
+        if parent.join("Aircraft").is_dir() {
+            return parent.to_path_buf();
+        }
+    }
+    Path::new("/Users/lakomoor/ported/XPL/X-Plane 10").to_path_buf()
+}
+
+fn append_aircraft_light_lines(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    pos: Vec3,
+    rot: glam::Quat,
+    ctrl: &FlightControls,
+    phase: f32,
+) {
+    let mut add_star = |local: Vec3, radius: f32, col: [f32; 4]| {
+        let w = pos + rot * local;
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            lines.push((w - axis * radius, w + axis * radius, col));
+        }
+    };
+    if ctrl.nav_light {
+        add_star(Vec3::new(-5.4, 0.75, 0.1), 0.25, [1.0, 0.15, 0.15, 1.0]); // Left Red
+        add_star(Vec3::new(5.4, 0.75, 0.1), 0.25, [0.15, 1.0, 0.25, 1.0]);  // Right Green
+    }
+    if ctrl.beacon_light && (phase * 3.0).sin() > 0.3 {
+        add_star(Vec3::new(0.0, 1.65, 4.9), 0.32, [1.0, 0.1, 0.1, 1.0]); // Tail Red Beacon
+    }
+    if ctrl.strobe_light && (phase * 7.0).sin() > 0.75 {
+        add_star(Vec3::new(-5.45, 0.75, 0.15), 0.42, [1.0, 1.0, 1.0, 1.0]);
+        add_star(Vec3::new(5.45, 0.75, 0.15), 0.42, [1.0, 1.0, 1.0, 1.0]);
+    }
+    if ctrl.landing_light {
+        add_star(Vec3::new(-1.8, 0.65, -0.4), 0.35, [1.0, 0.98, 0.85, 1.0]);
+        let orig = pos + rot * Vec3::new(-1.8, 0.65, -0.4);
+        let beam_end = pos + rot * Vec3::new(-1.8, -0.6, -24.0);
+        lines.push((orig, beam_end, [1.0, 0.96, 0.78, 0.85]));
+    }
+}
+
+fn build_force_lines(fdm: &BladeElementFdm) -> Vec<(Vec3, Vec3, [f32; 4])> {
+    let mut lines = Vec::with_capacity(fdm.force_vectors.len());
+    for fv in &fdm.force_vectors {
+        let (scale, color) = match fv.kind {
+            ForceKind::Lift => (0.0022, [0.15, 0.95, 0.35, 1.0]),
+            ForceKind::Drag => (0.0055, [0.98, 0.25, 0.20, 1.0]),
+            ForceKind::Thrust => (0.0014, [0.20, 0.85, 1.0, 1.0]),
+        };
+        let end = fv.origin_world + fv.force_world * scale;
+        lines.push((fv.origin_world, end, color));
+    }
+    lines
+}
+
+fn fallback_runway_scene() -> RunwayScene {
+    let ap = xpl_formats::Airport {
+        icao: "OXPL".to_string(),
+        name: "OpenXPlane Test Field".to_string(),
+        elevation_ft: 400.0,
+        runways: vec![xpl_formats::Runway {
+            width_m: 45.0,
+            surface_code: 1,
+            end1_name: "36".to_string(),
+            end1_lat: 47.431,
+            end1_lon: -122.309,
+            end2_name: "18".to_string(),
+            end2_lat: 47.460,
+            end2_lon: -122.309,
+        }],
+        taxiways: Vec::new(),
+    };
+    RunwayScene::from_airport(&ap)
+}
+
+fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for headless screenshots");
+
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_headless"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    let aircraft_dir = app
+        .aircraft_path
+        .parent()
+        .unwrap_or(&app.xplane_dir)
+        .to_path_buf();
+    renderer.load_aircraft(&app.acf, &aircraft_dir);
+
+    // 1. Hero runway shot on KSEA threshold (with DSF terrain & taxiways)
+    let idle = FlightControls::default();
+    for _ in 0..90 {
+        app.fdm.step(1.0 / 60.0, &idle, app.runway_scene.elevation_m, &mut app.datarefs);
+    }
+    let p = app.fdm.state.position_m;
+    let r = app.fdm.state.orientation;
+    let cam_hero = p + r * Vec3::new(9.5, 2.8, -10.5);
+    renderer
+        .render_to_png(
+            cam_hero,
+            p + Vec3::Y * 0.4,
+            p,
+            r,
+            &app.datarefs,
+            10.5,
+            &[],
+            &out_dir.join("ksea_runway.png"),
+        )
+        .expect("save ksea_runway.png");
+    log::info!("Saved ksea_runway.png");
+
+    // 2. 3D Cockpit perspective from pilot's eyes showing live dynamic panel, yokes, levers & runway
+    let eye_rel = app.acf.pilot_eye_m - app.acf.cg_m;
+    let cam_cockpit = p + r * (eye_rel + Vec3::new(0.18, -0.06, -0.05));
+    let tgt_cockpit = cam_cockpit + r * Vec3::new(-0.04, -0.22, -1.2);
+    renderer
+        .render_to_png(
+            cam_cockpit,
+            tgt_cockpit,
+            p,
+            r,
+            &app.datarefs,
+            10.5,
+            &[],
+            &out_dir.join("cockpit_view.png"),
+        )
+        .expect("save cockpit_view.png");
+    log::info!("Saved cockpit_view.png");
+
+    // 2b. Animated GIF proving 3D cockpit controls, yokes, levers, switches & live gauges!
+    let mut cockpit_gif_frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let phase = t * std::f32::consts::TAU;
+        let mut demo_ctrl = FlightControls::default();
+        demo_ctrl.roll = phase.sin() * 0.75;
+        demo_ctrl.pitch = (phase * 0.5).sin() * 0.55;
+        demo_ctrl.throttle = (t * 1.2).min(1.0);
+        demo_ctrl.mixture = 1.0 - (t * 0.35);
+        demo_ctrl.flaps = t;
+        demo_ctrl.pitch_trim = -0.3 + t * 0.6;
+        demo_ctrl.fuel_pump = (f / 4) % 2 == 0;
+        demo_ctrl.landing_light = f >= 8;
+        demo_ctrl.strobe_light = f >= 12;
+        demo_ctrl.pitot_heat = f >= 16;
+        app.fdm
+            .step(1.0 / 30.0, &demo_ctrl, app.runway_scene.elevation_m, &mut app.datarefs);
+        let p_c = app.fdm.state.position_m;
+        let r_c = app.fdm.state.orientation;
+        let cam_c = p_c + r_c * (eye_rel + Vec3::new(0.18, -0.06, -0.05));
+        let tgt_c = cam_c + r_c * Vec3::new(-0.04, -0.22, -1.2);
+        let rgba = renderer
+            .render_to_rgba(cam_c, tgt_c, p_c, r_c, &app.datarefs, 10.5, &[])
+            .expect("render cockpit gif frame");
+        cockpit_gif_frames.push(rgba);
+    }
+    save_animated_gif(
+        &cockpit_gif_frames,
+        1600,
+        900,
+        800,
+        450,
+        90,
+        &out_dir.join("cockpit_switches.gif"),
+    )
+    .expect("save cockpit_switches.gif");
+    log::info!("Saved cockpit_switches.gif ({} frames)", cockpit_gif_frames.len());
+
+    // Reset back to KSEA threshold cleanly for takeoff GIF + climb screenshots
+    let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+    app.fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+
+    // 3. Simulate real takeoff & climb over KSEA + Puget Sound DSF terrain + capture takeoff_climb.gif
+    let mut ctrl = FlightControls {
+        throttle: 1.0,
+        brakes: 0.0,
+        flaps: 0.33,
+        pitch_trim: 0.06,
+        landing_light: true,
+        strobe_light: true,
+        ..Default::default()
+    };
+    let mut takeoff_gif_frames = Vec::with_capacity(24);
+    for step in 0..(14 * 60) {
+        let pos_now = app.fdm.state.position_m;
+        app.fdm.state.ground_elev_m = app
+            .runway_scene
+            .sample_ground_y_local(pos_now.x, pos_now.z);
+        if app.fdm.state.ias_kts > 50.0 {
+            ctrl.pitch = 0.24;
+        }
+        if step > 11 * 60 && step < 12 * 60 {
+            ctrl.roll = 0.10;
+        } else {
+            ctrl.roll = 0.0;
+        }
+        app.fdm
+            .step(1.0 / 60.0, &ctrl, app.runway_scene.elevation_m, &mut app.datarefs);
+
+        // Capture 24 evenly spaced frames from t=4s..14s for takeoff_climb.gif
+        if step >= 4 * 60 && (step - 4 * 60) % 25 == 0 && takeoff_gif_frames.len() < 24 {
+            let pf = app.fdm.state.position_m;
+            let rf = app.fdm.state.orientation;
+            let fwd_f = (rf * Vec3::NEG_Z).normalize_or_zero();
+            let flat_f = Vec3::new(fwd_f.x, 0.0, fwd_f.z).normalize_or_zero();
+            let flat_r = Vec3::new(-flat_f.z, 0.0, flat_f.x);
+            let cam_f = pf - flat_f * 11.0 - flat_r * 6.5 + Vec3::Y * 3.2;
+            let rgba = renderer
+                .render_to_rgba(cam_f, pf + Vec3::Y * 0.3, pf, rf, &app.datarefs, 14.5, &[])
+                .expect("render takeoff gif frame");
+            takeoff_gif_frames.push(rgba);
+        }
+    }
+    save_animated_gif(
+        &takeoff_gif_frames,
+        1600,
+        900,
+        800,
+        450,
+        100,
+        &out_dir.join("takeoff_climb.gif"),
+    )
+    .expect("save takeoff_climb.gif");
+    log::info!("Saved takeoff_climb.gif ({} frames)", takeoff_gif_frames.len());
+    let p2 = app.fdm.state.position_m;
+    let r2 = app.fdm.state.orientation;
+    let fwd2 = (r2 * Vec3::NEG_Z).normalize_or_zero();
+    let flat_fwd = Vec3::new(fwd2.x, 0.0, fwd2.z).normalize_or_zero();
+    let flat_right = Vec3::new(-flat_fwd.z, 0.0, flat_fwd.x);
+    let cam_climb = p2 - flat_fwd * 10.5 - flat_right * 6.5 + Vec3::Y * 3.0;
+    renderer
+        .render_to_png(
+            cam_climb,
+            p2 + Vec3::Y * 0.3,
+            p2,
+            r2,
+            &app.datarefs,
+            14.5, // crisp afternoon sunlight over Puget Sound DSF terrain
+            &[],
+            &out_dir.join("ksea_climb.png"),
+        )
+        .expect("save ksea_climb.png");
+    log::info!(
+        "Saved ksea_climb.png (IAS={:.1}kt, AGL={:.1}m, Pitch={:+.1}deg, Roll={:+.1}deg)",
+        app.fdm.state.ias_kts,
+        app.fdm.state.altitude_agl_m(),
+        app.fdm.state.pitch_deg,
+        app.fdm.state.roll_deg
+    );
+
+    // 3b. Reference-style Cessna 172SP City Flyover (dense textured skyline, 4500 trees, textured KSEA)
+    let city_pos = Vec3::new(580.0, 95.0, -520.0);
+    let city_rot = glam::Quat::from_rotation_y(-2.15)
+        * glam::Quat::from_rotation_z(-12.0_f32.to_radians())
+        * glam::Quat::from_rotation_x(3.0_f32.to_radians());
+    let cam_city = city_pos + Vec3::new(-10.5, 2.5, 9.5);
+    let target_city = city_pos + Vec3::new(6.0, -1.8, -4.5);
+    renderer
+        .render_to_png(
+            cam_city,
+            target_city,
+            city_pos,
+            city_rot,
+            &app.datarefs,
+            13.5,
+            &[],
+            &out_dir.join("ksea_city_flyover.png"),
+        )
+        .expect("save ksea_city_flyover.png");
+    log::info!("Saved ksea_city_flyover.png (Cessna 172SP over dense textured Seattle/KSEA skyline)");
+
+    // 4. Live 3D aerodynamic force vectors view (Lift/Drag/Thrust)
+    let force_lines = build_force_lines(&app.fdm);
+    let cam_vec = p2 - flat_fwd * 9.5 + flat_right * 7.5 + Vec3::Y * 2.8;
+    renderer
+        .render_to_png(
+            cam_vec,
+            p2 + Vec3::Y * 0.4,
+            p2,
+            r2,
+            &app.datarefs,
+            11.0,
+            &force_lines,
+            &out_dir.join("force_vectors.png"),
+        )
+        .expect("save force_vectors.png");
+    log::info!("Saved force_vectors.png ({} vectors)", force_lines.len());
+
+    // 5. Dusk/Night final approach to KSEA with Runway Edge Lights, Threshold Lights & live 3° PAPI
+    if let Some(rwy) = app.runway_scene.runways.first().cloned() {
+        let dir = Vec3::new(rwy.end2.x - rwy.end1.x, 0.0, rwy.end2.z - rwy.end1.z).normalize_or_zero();
+        let right = Vec3::new(-dir.z, 0.0, dir.x);
+        // Position aircraft ~520m before threshold on exact 3.0° glide slope to PAPI (820m * tan(3.0°) ≈ 43m AGL)
+        let approach_pos = rwy.end1 - dir * 520.0 + Vec3::Y * 43.0;
+        let approach_rot = glam::Quat::from_rotation_y(-rwy.heading_rad)
+            * glam::Quat::from_rotation_x(-2.5_f32.to_radians());
+        let mut night_ctrl = FlightControls::default();
+        night_ctrl.landing_light = true;
+        night_ctrl.nav_light = true;
+        night_ctrl.beacon_light = true;
+        night_ctrl.strobe_light = true;
+        let mut night_lines = Vec::new();
+        append_runway_lighting_lines(&mut night_lines, &app.runway_scene, approach_pos, 20.5);
+        append_aircraft_light_lines(&mut night_lines, approach_pos, approach_rot, &night_ctrl, 0.1);
+        let cam_night = approach_pos - dir * 13.5 + right * 4.2 + Vec3::Y * 4.0;
+        let target_night = rwy.end1 + dir * 280.0 + Vec3::Y * 2.0;
+        renderer
+            .render_to_png(
+                cam_night,
+                target_night,
+                approach_pos,
+                approach_rot,
+                &app.datarefs,
+                20.5, // dusk/night sky
+                &night_lines,
+                &out_dir.join("ksea_night_approach.png"),
+            )
+            .expect("save ksea_night_approach.png");
+        log::info!(
+            "Saved ksea_night_approach.png ({} lighting primitives, {} DSF tiles loaded)",
+            night_lines.len(),
+            app.runway_scene.loaded_dsf_count()
+        );
+    }
+
+    // 6. Heavy Metal Multi-Engine Jet Takeoff: Boeing 747-400 United lifting off from KSEA!
+    let b747_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+    if b747_path.is_file() {
+        if let Ok(b747_acf) = AcfAircraft::from_file(&b747_path) {
+            let b747_dir = b747_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b747_acf, &b747_dir);
+            let mut b747_fdm = BladeElementFdm::from_acf(&b747_acf, &app.xplane_dir, &b747_dir);
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            b747_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+            let mut b747_dr = DataRefStore::new();
+            let mut b747_ctrl = FlightControls {
+                throttle: 1.0,
+                brakes: 0.0,
+                flaps: 0.35,
+                pitch_trim: 0.08,
+                gear_down: true,
+                landing_light: true,
+                nav_light: true,
+                beacon_light: true,
+                strobe_light: true,
+                ..Default::default()
+            };
+            for _ in 0..(38 * 60) {
+                if b747_fdm.state.ias_kts > 140.0 {
+                    b747_ctrl.pitch = 0.42;
+                }
+                if b747_fdm.state.altitude_agl_m() > 35.0 {
+                    b747_ctrl.gear_down = false;
+                }
+                let p = b747_fdm.state.position_m;
+                b747_fdm.state.ground_elev_m = app.runway_scene.sample_ground_y_local(p.x, p.z);
+                b747_fdm.step(1.0 / 60.0, &b747_ctrl, app.runway_scene.elevation_m, &mut b747_dr);
+                if b747_fdm.state.altitude_agl_m() > 60.0 {
+                    break;
+                }
+            }
+            let pb = b747_fdm.state.position_m;
+            let rb = b747_fdm.state.orientation;
+            let fwdb = (rb * Vec3::NEG_Z).normalize_or_zero();
+            let flat_f = Vec3::new(fwdb.x, 0.0, fwdb.z).normalize_or_zero();
+            let flat_r = Vec3::new(-flat_f.z, 0.0, flat_f.x);
+            let cam_b747 = pb + flat_f * 42.0 - flat_r * 58.0 + Vec3::Y * 14.0;
+            renderer
+                .render_to_png(
+                    cam_b747,
+                    pb + Vec3::Y * 2.0,
+                    pb,
+                    rb,
+                    &b747_dr,
+                    15.5,
+                    &[],
+                    &out_dir.join("b747_ksea_takeoff.png"),
+                )
+                .expect("save b747_ksea_takeoff.png");
+            log::info!(
+                "Saved b747_ksea_takeoff.png (B747-400 IAS={:.1}kt, AGL={:.1}m, N1={:.0}%, Gear={:.2})",
+                b747_fdm.state.ias_kts,
+                b747_fdm.state.altitude_agl_m(),
+                b747_fdm.n1_pct,
+                b747_fdm.gear_deploy_ratio
+            );
+
+            // 7. Night Boeing 747-400 with glowing *_LIT cabin windows & lit KSEA runways
+            let mut b747_night_lines = Vec::new();
+            append_runway_lighting_lines(&mut b747_night_lines, &app.runway_scene, pb, 21.0);
+            append_aircraft_light_lines(&mut b747_night_lines, pb, rb, &b747_ctrl, 0.2);
+            renderer
+                .render_to_png(
+                    cam_b747,
+                    pb + Vec3::Y * 2.0,
+                    pb,
+                    rb,
+                    &b747_dr,
+                    21.0,
+                    &b747_night_lines,
+                    &out_dir.join("b747_night_lit.png"),
+                )
+                .expect("save b747_night_lit.png");
+            log::info!("Saved b747_night_lit.png (B747-400 with *_LIT emissive cabin windows)");
+        }
+    }
+
+    // 8. Helicopter Rotorcraft FDM: Bell 206 JetRanger hovering & climbing over KSEA!
+    let bell_path = app
+        .xplane_dir
+        .join("Aircraft/Helicopters/Bell 206/Jetranger.acf");
+    if bell_path.is_file() {
+        if let Ok(bell_acf) = AcfAircraft::from_file(&bell_path) {
+            let bell_dir = bell_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&bell_acf, &bell_dir);
+            let mut bell_fdm = BladeElementFdm::from_acf(&bell_acf, &app.xplane_dir, &bell_dir);
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            bell_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+            let mut bell_dr = DataRefStore::new();
+            let bell_ctrl = FlightControls {
+                throttle: 0.86,
+                pitch: -0.05,
+                brakes: 0.0,
+                ..Default::default()
+            };
+            for _ in 0..(6 * 60) {
+                let p = bell_fdm.state.position_m;
+                bell_fdm.state.ground_elev_m = app.runway_scene.sample_ground_y_local(p.x, p.z);
+                bell_fdm.step(1.0 / 60.0, &bell_ctrl, app.runway_scene.elevation_m, &mut bell_dr);
+                if bell_fdm.state.altitude_agl_m() > 18.0 {
+                    break;
+                }
+            }
+            let ph = bell_fdm.state.position_m;
+            let rh = bell_fdm.state.orientation;
+            let fwdh = (rh * Vec3::NEG_Z).normalize_or_zero();
+            let flat_f = Vec3::new(fwdh.x, 0.0, fwdh.z).normalize_or_zero();
+            let flat_r = Vec3::new(-flat_f.z, 0.0, flat_f.x);
+            let cam_heli = ph + flat_f * 10.5 - flat_r * 11.5 + Vec3::Y * 3.8;
+            renderer
+                .render_to_png(
+                    cam_heli,
+                    ph + Vec3::Y * 0.6,
+                    ph,
+                    rh,
+                    &bell_dr,
+                    14.5,
+                    &[],
+                    &out_dir.join("bell206_ksea_hover.png"),
+                )
+                .expect("save bell206_ksea_hover.png");
+            log::info!(
+                "Saved bell206_ksea_hover.png (Bell 206 AGL={:.1}m, RotorRPM={:.0})",
+                bell_fdm.state.altitude_agl_m(),
+                bell_fdm.state.prop_rpm
+            );
+        }
+    }
+}
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let cli = Cli::parse();
+    let capture_dir = cli.capture_screenshots.clone();
+    let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = capture_dir {
+        capture_screenshots(app, &dir);
+        return;
+    }
+    let event_loop = EventLoop::new().expect("Failed to create winit EventLoop");
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = app;
+    event_loop.run_app(&mut app).expect("Event loop error");
+}

@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/xpl-formats",
+    "crates/xpl-config",
+    "crates/xpl-net",
+    "crates/xpl-dataref",
+    "crates/xpl-world",
+    "crates/xpl-fdm",
+    "crates/xpl-audio",
+    "crates/xpl-xplm",
+    "crates/xpl-render",
+    "crates/xpl-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+glam = "0.29"
+thiserror = "2.0"
+log = "0.4"
+env_logger = "0.11"
+bytemuck = { version = "1.19", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "dds", "gif"] }
+wgpu = "22.1"
+winit = "0.30"
+egui = "0.29"
+egui-wgpu = "0.29"
+egui-winit = "0.29"
+pollster = "0.4"
+clap = { version = "4.5", features = ["derive"] }
+rodio = { version = "0.20", default-features = false, features = ["wav"] }
+sevenz-rust = "0.6"
+
+xpl-formats = { path = "crates/xpl-formats" }
+xpl-config = { path = "crates/xpl-config" }
+xpl-net = { path = "crates/xpl-net" }
+xpl-dataref = { path = "crates/xpl-dataref" }
+xpl-world = { path = "crates/xpl-world" }
+xpl-fdm = { path = "crates/xpl-fdm" }
+xpl-audio = { path = "crates/xpl-audio" }
+xpl-xplm = { path = "crates/xpl-xplm" }
+xpl-render = { path = "crates/xpl-render" }

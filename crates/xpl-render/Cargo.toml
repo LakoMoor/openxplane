@@ -1,0 +1,16 @@
+[package]
+name = "xpl-render"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+image.workspace = true
+wgpu.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+log.workspace = true
+xpl-formats.workspace = true
+xpl-dataref.workspace = true
+xpl-world.workspace = true

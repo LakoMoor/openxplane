@@ -1,0 +1,363 @@
+use glam::Vec3;
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::Path;
+use thiserror::Error;
+
+pub const FT_TO_M: f32 = 0.3048;
+pub const LB_TO_KG: f32 = 0.45359237;
+pub const HP_TO_WATTS: f32 = 745.69987;
+
+#[derive(Debug, Error)]
+pub enum AcfError {
+    #[error("failed to read .acf file: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid .acf format")]
+    InvalidFormat,
+}
+
+#[derive(Debug, Clone)]
+pub struct AcfWing {
+    pub index: usize,
+    /// Root position in meters, X-Plane body coordinates (+X right, +Y up, +Z aft)
+    pub root_pos_m: Vec3,
+    pub root_chord_m: f32,
+    pub tip_chord_m: f32,
+    pub semi_len_m: f32,
+    pub dihedral_deg: f32,
+    pub sweep_deg: f32,
+    pub incidence_deg: f32,
+    /// -1.0 for left wing, +1.0 for right wing
+    pub side_mult: f32,
+    pub elements: usize,
+    pub airfoil_root: String,
+    pub airfoil_tip: String,
+    pub aileron_mask: Vec<bool>,
+    pub elevator_mask: Vec<bool>,
+    pub rudder_mask: Vec<bool>,
+    pub flap_mask: Vec<bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AcfGear {
+    pub index: usize,
+    pub gear_type: i32,
+    /// Attachment point in meters (+X right, +Y up, +Z aft)
+    pub pos_m: Vec3,
+    pub leg_len_m: f32,
+    pub tire_radius_m: f32,
+    pub lat_angle_deg: f32,
+    pub lon_angle_deg: f32,
+    pub spring_const: f32,
+    pub damping_const: f32,
+    pub has_brakes: bool,
+    pub steer_deg_low_speed: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct AcfAttachedObj {
+    pub index: usize,
+    pub filename: String,
+    /// Offset in feet converted to meters
+    pub offset_m: Vec3,
+    pub phi_deg: f32,
+    pub the_deg: f32,
+    pub psi_deg: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineKind {
+    Piston,
+    Turboprop,
+    Jet,
+    Rocket,
+    Electric,
+}
+
+impl EngineKind {
+    pub fn from_acf_type(raw: &str) -> Self {
+        let u = raw.to_ascii_uppercase();
+        if u.starts_with("JET") {
+            EngineKind::Jet
+        } else if u.starts_with("TRB") {
+            EngineKind::Turboprop
+        } else if u.starts_with("ROC") {
+            EngineKind::Rocket
+        } else if u.starts_with("ELC") || u.starts_with("ELEC") {
+            EngineKind::Electric
+        } else {
+            EngineKind::Piston
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EngineKind::Piston => "Piston",
+            EngineKind::Turboprop => "Turboprop",
+            EngineKind::Jet => "Jet",
+            EngineKind::Rocket => "Rocket",
+            EngineKind::Electric => "Electric",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AcfAircraft {
+    pub version: u32,
+    pub name: String,
+    pub description: String,
+    pub empty_mass_kg: f32,
+    pub max_mass_kg: f32,
+    pub fuel_max_kg: f32,
+    pub cg_m: Vec3,
+    pub pilot_eye_m: Vec3,
+    pub num_engines: usize,
+    pub engine_kind: EngineKind,
+    pub max_power_watts: f32,
+    /// Per-engine max static jet/rocket thrust in pounds-force (`acf/_thrust_max_limit`)
+    pub max_thrust_lbf: f32,
+    /// Reverse thrust throttle ratio (`acf/_throt_max_rev`)
+    pub max_reverse_ratio: f32,
+    pub has_retract_gear: bool,
+    pub is_helicopter: bool,
+    pub design_prop_rpm: f32,
+    pub wings: Vec<AcfWing>,
+    pub gears: Vec<AcfGear>,
+    pub attached_objs: Vec<AcfAttachedObj>,
+    pub properties: HashMap<String, String>,
+}
+
+impl AcfAircraft {
+    pub fn from_file(path: &Path) -> Result<Self, AcfError> {
+        let content = fs::read_to_string(path)?;
+        Self::parse(&content)
+    }
+
+    pub fn parse(content: &str) -> Result<Self, AcfError> {
+        let mut lines = content.lines();
+        let _endian = lines.next().ok_or(AcfError::InvalidFormat)?;
+        let version_line = lines.next().ok_or(AcfError::InvalidFormat)?;
+        let version = version_line
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(1004);
+
+        let mut props: HashMap<String, String> = HashMap::new();
+        for line in lines {
+            if let Some(rest) = line.strip_prefix("P ") {
+                if let Some((key, val)) = rest.split_once(' ') {
+                    props.insert(key.trim().to_string(), val.trim().to_string());
+                }
+            }
+        }
+
+        if props.is_empty() {
+            return Err(AcfError::InvalidFormat);
+        }
+
+        let get_f32 = |k: &str, default: f32| -> f32 {
+            props
+                .get(k)
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(default)
+        };
+        let get_i32 = |k: &str, default: i32| -> i32 {
+            props
+                .get(k)
+                .and_then(|v| v.parse::<i32>().ok())
+                .unwrap_or(default)
+        };
+        let get_str = |k: &str| -> String { props.get(k).cloned().unwrap_or_default() };
+
+        let name = {
+            let n = get_str("acf/_name");
+            if n.is_empty() {
+                "Unnamed Aircraft".to_string()
+            } else {
+                n
+            }
+        };
+        let description = get_str("acf/_descrip");
+        let empty_mass_kg = get_f32("acf/_m_empty", 1721.0) * LB_TO_KG;
+        let max_mass_kg = get_f32("acf/_m_max", 2558.0) * LB_TO_KG;
+        let fuel_max_kg = get_f32("acf/_m_fuel_max_tot", 350.0) * LB_TO_KG;
+
+        let cg_m = Vec3::new(
+            0.0,
+            get_f32("acf/_cgY", 0.3) * FT_TO_M,
+            get_f32("acf/_cgZ", 3.3) * FT_TO_M,
+        );
+        let pilot_eye_m = Vec3::new(
+            get_f32("acf/_pe_xyz/0", -0.8) * FT_TO_M,
+            get_f32("acf/_pe_xyz/1", 1.5) * FT_TO_M,
+            get_f32("acf/_pe_xyz/2", 3.5) * FT_TO_M,
+        );
+
+        let num_engines = get_i32("acf/_num_engn", 1).max(1) as usize;
+        let engine_kind = EngineKind::from_acf_type(&get_str("_engn/0/_type"));
+        let max_power_hp = get_f32("acf/_power_max_limit", 180.0).max(50.0);
+        let max_power_watts = max_power_hp * HP_TO_WATTS;
+        let max_thrust_lbf = get_f32("acf/_thrust_max_limit", 0.0).max(0.0);
+        let max_reverse_ratio = get_f32("acf/_throt_max_rev", 0.0).clamp(0.0, 1.0);
+        let has_retract_gear = (0..10).any(|i| get_i32(&format!("_gear/{i}/_gear_can_retract"), 0) != 0);
+        let prop0_type = get_i32("_prop/0/_prop_type", 0);
+        let is_helicopter = prop0_type == 3 || prop0_type == 5;
+        let design_prop_rpm = get_f32("_prop/0/_des_rpm_prp", 2550.0).max(1000.0);
+
+        // Extract wings (indices 8..56 are aerodynamic surfaces; 0..7 are propellers/rotors)
+        let mut wing_indices: BTreeMap<usize, ()> = BTreeMap::new();
+        for key in props.keys() {
+            if let Some(rest) = key.strip_prefix("_wing/") {
+                if let Some((idx_str, _)) = rest.split_once('/') {
+                    if let Ok(idx) = idx_str.parse::<usize>() {
+                        if idx >= 8 {
+                            wing_indices.insert(idx, ());
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut wings = Vec::new();
+        for idx in wing_indices.keys().copied() {
+            let exists = get_i32(&format!("_part/{idx}/_part_specs_eq"), 0) != 0;
+            let semi_len_ft = get_f32(&format!("_wing/{idx}/_semilen_SEG"), 0.0);
+            if !exists || semi_len_ft <= 0.05 {
+                continue;
+            }
+
+            let elements = (get_i32(&format!("_wing/{idx}/_els"), 5).clamp(1, 10)) as usize;
+            let root_pos_m = Vec3::new(
+                get_f32(&format!("_part/{idx}/_part_x"), 0.0) * FT_TO_M,
+                get_f32(&format!("_part/{idx}/_part_y"), 0.0) * FT_TO_M,
+                get_f32(&format!("_part/{idx}/_part_z"), 0.0) * FT_TO_M,
+            );
+            let root_chord_m = get_f32(&format!("_wing/{idx}/_Croot"), 4.0) * FT_TO_M;
+            let tip_chord_m = get_f32(&format!("_wing/{idx}/_Ctip"), 3.0) * FT_TO_M;
+            let dihedral_deg = get_f32(&format!("_wing/{idx}/_dihed_design"), 0.0);
+            let sweep_deg = get_f32(&format!("_wing/{idx}/_sweep_design"), 0.0);
+            let incidence_deg = get_f32(&format!("_wing/{idx}/_incid_el/0"), 0.0);
+            let side_mult = get_f32(&format!("_wing/{idx}/_is_right_mult"), 1.0);
+            let airfoil_root = get_str(&format!("_wing/{idx}/_afl_file_R0"));
+            let airfoil_tip = get_str(&format!("_wing/{idx}/_afl_file_T0"));
+
+            let read_mask = |prefix: &str| -> Vec<bool> {
+                (0..elements)
+                    .map(|e| get_i32(&format!("_wing/{idx}/{prefix}/{e}"), 0) != 0)
+                    .collect()
+            };
+
+            wings.push(AcfWing {
+                index: idx,
+                root_pos_m,
+                root_chord_m,
+                tip_chord_m,
+                semi_len_m: semi_len_ft * FT_TO_M,
+                dihedral_deg,
+                sweep_deg,
+                incidence_deg,
+                side_mult,
+                elements,
+                airfoil_root,
+                airfoil_tip,
+                aileron_mask: read_mask("_ailn1"),
+                elevator_mask: read_mask("_elev1"),
+                rudder_mask: read_mask("_rudd1"),
+                flap_mask: read_mask("_flap1"),
+            });
+        }
+
+        // Extract landing gear struts
+        let mut gear_indices: BTreeMap<usize, ()> = BTreeMap::new();
+        for key in props.keys() {
+            if let Some(rest) = key.strip_prefix("_gear/") {
+                if let Some((idx_str, _)) = rest.split_once('/') {
+                    if let Ok(idx) = idx_str.parse::<usize>() {
+                        gear_indices.insert(idx, ());
+                    }
+                }
+            }
+        }
+
+        let mut gears = Vec::new();
+        for idx in gear_indices.keys().copied() {
+            let gear_type = get_i32(&format!("_gear/{idx}/_gear_type"), 0);
+            if gear_type <= 0 {
+                continue;
+            }
+            gears.push(AcfGear {
+                index: idx,
+                gear_type,
+                pos_m: Vec3::new(
+                    get_f32(&format!("_gear/{idx}/_gear_x"), 0.0) * FT_TO_M,
+                    get_f32(&format!("_gear/{idx}/_gear_y"), -1.5) * FT_TO_M,
+                    get_f32(&format!("_gear/{idx}/_gear_z"), 0.0) * FT_TO_M,
+                ),
+                leg_len_m: get_f32(&format!("_gear/{idx}/_leg_len"), 2.0) * FT_TO_M,
+                tire_radius_m: get_f32(&format!("_gear/{idx}/_tire_radius"), 0.5) * FT_TO_M,
+                lat_angle_deg: get_f32(&format!("_gear/{idx}/_latE"), 0.0),
+                lon_angle_deg: get_f32(&format!("_gear/{idx}/_lonE"), 0.0),
+                spring_const: get_f32(&format!("_gear/{idx}/_scon"), 4000.0),
+                damping_const: get_f32(&format!("_gear/{idx}/_damp"), 450.0),
+                has_brakes: get_i32(&format!("_gear/{idx}/_gear_brakes"), 0) != 0,
+                steer_deg_low_speed: get_f32(&format!("_gear/{idx}/_steerdeg_lospeed"), 0.0),
+            });
+        }
+
+        // Extract attached OBJ8 objects (_obja/N/_v10_att_file_stl)
+        let mut obja_indices: BTreeMap<usize, ()> = BTreeMap::new();
+        for key in props.keys() {
+            if let Some(rest) = key.strip_prefix("_obja/") {
+                if let Some((idx_str, _)) = rest.split_once('/') {
+                    if let Ok(idx) = idx_str.parse::<usize>() {
+                        obja_indices.insert(idx, ());
+                    }
+                }
+            }
+        }
+
+        let mut attached_objs = Vec::new();
+        for idx in obja_indices.keys().copied() {
+            let filename = get_str(&format!("_obja/{idx}/_v10_att_file_stl"));
+            if filename.is_empty() {
+                continue;
+            }
+            attached_objs.push(AcfAttachedObj {
+                index: idx,
+                filename,
+                offset_m: Vec3::new(
+                    get_f32(&format!("_obja/{idx}/_v10_att_x_acf_prt_ref"), 0.0) * FT_TO_M,
+                    get_f32(&format!("_obja/{idx}/_v10_att_y_acf_prt_ref"), 0.0) * FT_TO_M,
+                    get_f32(&format!("_obja/{idx}/_v10_att_z_acf_prt_ref"), 0.0) * FT_TO_M,
+                ),
+                phi_deg: get_f32(&format!("_obja/{idx}/_v10_att_phi_ref"), 0.0),
+                the_deg: get_f32(&format!("_obja/{idx}/_v10_att_the_ref"), 0.0),
+                psi_deg: get_f32(&format!("_obja/{idx}/_v10_att_psi_ref"), 0.0),
+            });
+        }
+
+        Ok(Self {
+            version,
+            name,
+            description,
+            empty_mass_kg,
+            max_mass_kg,
+            fuel_max_kg,
+            cg_m,
+            pilot_eye_m,
+            num_engines,
+            engine_kind,
+            max_power_watts,
+            max_thrust_lbf,
+            max_reverse_ratio,
+            has_retract_gear,
+            is_helicopter,
+            design_prop_rpm,
+            wings,
+            gears,
+            attached_objs,
+            properties: props,
+        })
+    }
+}

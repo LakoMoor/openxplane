@@ -1,0 +1,6 @@
+[package]
+name = "xpl-config"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

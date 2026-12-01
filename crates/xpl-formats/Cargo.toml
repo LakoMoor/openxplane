@@ -1,0 +1,9 @@
+[package]
+name = "xpl-formats"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+thiserror.workspace = true
+sevenz-rust.workspace = true

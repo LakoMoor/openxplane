@@ -1,0 +1,29 @@
+[package]
+name = "xpl-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "openxplane"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+env_logger.workspace = true
+log.workspace = true
+glam.workspace = true
+pollster.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
+xpl-formats.workspace = true
+xpl-config.workspace = true
+xpl-net.workspace = true
+xpl-dataref.workspace = true
+xpl-world.workspace = true
+xpl-fdm.workspace = true
+xpl-audio.workspace = true
+xpl-xplm.workspace = true
+xpl-render.workspace = true

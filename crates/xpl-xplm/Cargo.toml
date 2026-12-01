@@ -1,0 +1,7 @@
+[package]
+name = "xpl-xplm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+xpl-dataref.workspace = true

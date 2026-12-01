@@ -1,0 +1,466 @@
+//! Minimal X-Plane Plugin SDK (XPLM) C-ABI compatibility layer.
+//!
+//! Exposes core `XPLMDataAccess` and `XPLMProcessing` C-ABI symbols backed by
+//! `xpl-dataref::DataRefStore`, allowing native plugins or Rust integrations to
+//! read/write DataRefs and register flight-loop callbacks.
+
+use std::collections::HashMap;
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use xpl_dataref::DataRefStore;
+
+pub type XPLMDataRef = *mut c_void;
+pub type XPLMCommandRef = *mut c_void;
+pub type XPLMFlightLoopF = extern "C" fn(
+    in_elapsed_since_last_call: f32,
+    in_elapsed_time_since_last_flight_loop: f32,
+    in_counter: c_int,
+    in_refcon: *mut c_void,
+) -> f32;
+
+struct FlightLoopEntry {
+    callback: XPLMFlightLoopF,
+    refcon: usize,
+    interval_sec: f32,
+    accum_sec: f32,
+}
+
+struct XplmRuntime {
+    store: DataRefStore,
+    dirty_overrides: HashMap<String, f32>,
+    handle_to_name: Vec<String>,
+    name_to_handle: HashMap<String, usize>,
+    cmd_handle_to_name: Vec<String>,
+    cmd_name_to_handle: HashMap<String, usize>,
+    pending_commands: Vec<String>,
+    flight_loops: Vec<FlightLoopEntry>,
+    loop_counter: i32,
+}
+
+impl XplmRuntime {
+    fn new() -> Self {
+        Self {
+            store: DataRefStore::new(),
+            dirty_overrides: HashMap::new(),
+            handle_to_name: Vec::new(),
+            name_to_handle: HashMap::new(),
+            cmd_handle_to_name: Vec::new(),
+            cmd_name_to_handle: HashMap::new(),
+            pending_commands: Vec::new(),
+            flight_loops: Vec::new(),
+            loop_counter: 0,
+        }
+    }
+}
+
+fn runtime() -> &'static Mutex<XplmRuntime> {
+    static RT: OnceLock<Mutex<XplmRuntime>> = OnceLock::new();
+    RT.get_or_init(|| Mutex::new(XplmRuntime::new()))
+}
+
+/// Sync simulator `DataRefStore` into the XPLM runtime, execute registered plugin
+/// flight-loop callbacks, and write any plugin modifications back into `store`.
+pub fn tick_xplm(dt: f32, store: &mut DataRefStore) {
+    let Ok(mut rt) = runtime().lock() else {
+        return;
+    };
+    for (k, v) in store.iter() {
+        rt.store.set(k, v);
+    }
+    let pending: Vec<(String, f32)> = rt.dirty_overrides.drain().collect();
+    for (k, v) in pending {
+        rt.store.set(&k, v);
+    }
+    rt.loop_counter += 1;
+    let counter = rt.loop_counter;
+
+    // Collect callbacks ready to fire (release lock before calling into C callback)
+    let mut ready = Vec::new();
+    for entry in &mut rt.flight_loops {
+        if entry.interval_sec == 0.0 {
+            continue;
+        }
+        entry.accum_sec += dt;
+        let should_run = entry.interval_sec < 0.0 || entry.accum_sec >= entry.interval_sec;
+        if should_run {
+            let elapsed = entry.accum_sec;
+            entry.accum_sec = 0.0;
+            ready.push((entry.callback, entry.refcon, elapsed));
+        }
+    }
+    drop(rt);
+
+    for (cb, refcon, elapsed) in ready {
+        let _next = cb(elapsed, dt, counter, refcon as *mut c_void);
+    }
+
+    if let Ok(mut rt) = runtime().lock() {
+        for (k, v) in rt.dirty_overrides.drain() {
+            store.set(&k, v);
+        }
+        for (k, v) in rt.store.iter() {
+            store.set(k, v);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetVersions(
+    out_xplane_version: *mut c_int,
+    out_xplm_version: *mut c_int,
+    out_host_id: *mut c_int,
+) {
+    unsafe {
+        if !out_xplane_version.is_null() {
+            *out_xplane_version = 10510; // X-Plane 10.51 compatible
+        }
+        if !out_xplm_version.is_null() {
+            *out_xplm_version = 210; // XPLM 2.10
+        }
+        if !out_host_id.is_null() {
+            *out_host_id = 1; // X-Plane
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn XPLMFindDataRef(in_name: *const c_char) -> XPLMDataRef {
+    if in_name.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(name) = CStr::from_ptr(in_name).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(mut rt) = runtime().lock() else {
+        return std::ptr::null_mut();
+    };
+    let id = if let Some(&existing) = rt.name_to_handle.get(name) {
+        existing
+    } else {
+        let next_id = rt.handle_to_name.len() + 1; // 1-based non-null handle
+        rt.handle_to_name.push(name.to_string());
+        rt.name_to_handle.insert(name.to_string(), next_id);
+        next_id
+    };
+    id as XPLMDataRef
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetDataf(in_data_ref: XPLMDataRef) -> f32 {
+    let id = in_data_ref as usize;
+    if id == 0 {
+        return 0.0;
+    }
+    let Ok(rt) = runtime().lock() else {
+        return 0.0;
+    };
+    rt.handle_to_name
+        .get(id - 1)
+        .map(|name| rt.store.get(name))
+        .unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMSetDataf(in_data_ref: XPLMDataRef, in_value: f32) {
+    let id = in_data_ref as usize;
+    if id == 0 {
+        return;
+    }
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(name) = rt.handle_to_name.get(id - 1).cloned() {
+            rt.store.set(&name, in_value);
+            rt.dirty_overrides.insert(name, in_value);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetDatai(in_data_ref: XPLMDataRef) -> c_int {
+    XPLMGetDataf(in_data_ref).round() as c_int
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMSetDatai(in_data_ref: XPLMDataRef, in_value: c_int) {
+    XPLMSetDataf(in_data_ref, in_value as f32);
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMRegisterFlightLoopCallback(
+    in_flight_loop: XPLMFlightLoopF,
+    in_interval: f32,
+    in_refcon: *mut c_void,
+) {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.flight_loops.push(FlightLoopEntry {
+            callback: in_flight_loop,
+            refcon: in_refcon as usize,
+            interval_sec: in_interval,
+            accum_sec: 0.0,
+        });
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMUnregisterFlightLoopCallback(
+    in_flight_loop: XPLMFlightLoopF,
+    in_refcon: *mut c_void,
+) {
+    if let Ok(mut rt) = runtime().lock() {
+        let target_fn = in_flight_loop as usize;
+        let target_rc = in_refcon as usize;
+        rt.flight_loops
+            .retain(|e| (e.callback as usize) != target_fn || e.refcon != target_rc);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn XPLMFindCommand(in_name: *const c_char) -> XPLMCommandRef {
+    if in_name.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(name) = CStr::from_ptr(in_name).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(mut rt) = runtime().lock() else {
+        return std::ptr::null_mut();
+    };
+    let id = if let Some(&existing) = rt.cmd_name_to_handle.get(name) {
+        existing
+    } else {
+        let next_id = rt.cmd_handle_to_name.len() + 1;
+        rt.cmd_handle_to_name.push(name.to_string());
+        rt.cmd_name_to_handle.insert(name.to_string(), next_id);
+        next_id
+    };
+    id as XPLMCommandRef
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMCommandOnce(in_command: XPLMCommandRef) {
+    let id = in_command as usize;
+    if id == 0 {
+        return;
+    }
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(name) = rt.cmd_handle_to_name.get(id - 1).cloned() {
+            rt.pending_commands.push(name);
+        }
+    }
+}
+
+/// Drain all X-Plane commands triggered by plugins via `XPLMCommandOnce`.
+pub fn take_pending_commands() -> Vec<String> {
+    if let Ok(mut rt) = runtime().lock() {
+        std::mem::take(&mut rt.pending_commands)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Official X-Plane 10 DataRef & Command registry parsed from `Resources/plugins/DataRefs.txt`
+/// and `Resources/plugins/Commands.txt`.
+#[derive(Debug, Default, Clone)]
+pub struct XplmCatalog {
+    pub datarefs: Vec<String>,
+    pub commands: Vec<String>,
+}
+
+impl XplmCatalog {
+    pub fn load_from_xplane(xplane_dir: &Path) -> Self {
+        let mut cat = Self::default();
+        let dr_path = xplane_dir.join("Resources/plugins/DataRefs.txt");
+        if let Ok(raw) = fs::read(&dr_path) {
+            for line in String::from_utf8_lossy(&raw).lines() {
+                let t = line.trim();
+                if t.starts_with("sim/") {
+                    if let Some(name) = t.split_whitespace().next() {
+                        cat.datarefs.push(name.to_string());
+                    }
+                }
+            }
+        }
+        let cmd_path = xplane_dir.join("Resources/plugins/Commands.txt");
+        if let Ok(raw) = fs::read(&cmd_path) {
+            for line in String::from_utf8_lossy(&raw).lines() {
+                let t = line.trim();
+                if t.starts_with("sim/") {
+                    if let Some(name) = t.split_whitespace().next() {
+                        cat.commands.push(name.to_string());
+                    }
+                }
+            }
+        }
+        cat
+    }
+}
+
+/// Discover native `.xpl` plugins installed in `Resources/plugins/`.
+pub fn discover_xpl_plugins(xplane_dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let root = xplane_dir.join("Resources/plugins");
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        if depth > 3 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                walk(&p, depth + 1, out);
+            } else if p
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("xpl"))
+            {
+                out.push(p);
+            }
+        }
+    }
+    walk(&root, 0, &mut found);
+    found.sort();
+    found
+}
+
+#[cfg(unix)]
+extern "C" {
+    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> c_int;
+}
+
+/// Dynamically loaded native X-Plane `.xpl` plugin handle (POSIX `dlopen`).
+pub struct LoadedXplPlugin {
+    pub path: PathBuf,
+    pub name: String,
+    pub signature: String,
+    pub description: String,
+    #[cfg(unix)]
+    handle: *mut c_void,
+}
+
+impl LoadedXplPlugin {
+    #[cfg(unix)]
+    pub unsafe fn load(path: &Path) -> Result<Self, String> {
+        let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+        // RTLD_LAZY (1)
+        let handle = dlopen(cpath.as_ptr(), 1);
+        if handle.is_null() {
+            return Err(format!("dlopen failed for {:?}", path));
+        }
+        let start_sym = CString::new("XPluginStart").unwrap();
+        let start_ptr = dlsym(handle, start_sym.as_ptr());
+        if start_ptr.is_null() {
+            dlclose(handle);
+            return Err("Missing XPluginStart symbol".to_string());
+        }
+        type StartFn = unsafe extern "C" fn(*mut c_char, *mut c_char, *mut c_char) -> c_int;
+        let start_fn: StartFn = std::mem::transmute(start_ptr);
+        let mut nbuf = [0u8; 256];
+        let mut sbuf = [0u8; 256];
+        let mut dbuf = [0u8; 256];
+        let ok = start_fn(
+            nbuf.as_mut_ptr() as *mut c_char,
+            sbuf.as_mut_ptr() as *mut c_char,
+            dbuf.as_mut_ptr() as *mut c_char,
+        );
+        if ok == 0 {
+            dlclose(handle);
+            return Err("XPluginStart returned 0".to_string());
+        }
+        let to_str = |b: &[u8]| {
+            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+            String::from_utf8_lossy(&b[..end]).to_string()
+        };
+        Ok(Self {
+            path: path.to_path_buf(),
+            name: to_str(&nbuf),
+            signature: to_str(&sbuf),
+            description: to_str(&dbuf),
+            handle,
+        })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for LoadedXplPlugin {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe {
+                dlclose(self.handle);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static LOOP_HITS: AtomicI32 = AtomicI32::new(0);
+
+    extern "C" fn sample_plugin_loop(_: f32, _: f32, _: c_int, _: *mut c_void) -> f32 {
+        LOOP_HITS.fetch_add(1, Ordering::SeqCst);
+        -1.0
+    }
+
+    #[test]
+    fn xplm_dataref_and_flight_loop_c_abi() {
+        let mut xp_ver = 0;
+        let mut xplm_ver = 0;
+        let mut host_id = 0;
+        XPLMGetVersions(&mut xp_ver, &mut xplm_ver, &mut host_id);
+        assert_eq!(xp_ver, 10510);
+        assert_eq!(xplm_ver, 210);
+
+        let cname = CString::new("sim/flightmodel/position/indicated_airspeed").unwrap();
+        let dr = unsafe { XPLMFindDataRef(cname.as_ptr()) };
+        assert!(!dr.is_null());
+
+        let mut store = DataRefStore::new();
+        store.set("sim/flightmodel/position/indicated_airspeed", 82.5);
+        XPLMRegisterFlightLoopCallback(sample_plugin_loop, -1.0, std::ptr::null_mut());
+        tick_xplm(1.0 / 60.0, &mut store);
+
+        assert!((XPLMGetDataf(dr) - 82.5).abs() < 1e-3);
+        assert!(LOOP_HITS.load(Ordering::SeqCst) >= 1);
+
+        XPLMSetDataf(dr, 95.0);
+        tick_xplm(1.0 / 60.0, &mut store);
+        assert!((store.get("sim/flightmodel/position/indicated_airspeed") - 95.0).abs() < 1e-3);
+
+        XPLMUnregisterFlightLoopCallback(sample_plugin_loop, std::ptr::null_mut());
+
+        let cmd_name = CString::new("sim/flight_controls/landing_gear_toggle").unwrap();
+        let cmd = unsafe { XPLMFindCommand(cmd_name.as_ptr()) };
+        assert!(!cmd.is_null());
+        XPLMCommandOnce(cmd);
+        let fired = take_pending_commands();
+        assert!(fired.iter().any(|c| c == "sim/flight_controls/landing_gear_toggle"));
+    }
+
+    #[test]
+    fn xplm_catalog_and_plugin_discovery() {
+        let xp = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10");
+        if !xp.is_dir() {
+            return;
+        }
+        let cat = XplmCatalog::load_from_xplane(xp);
+        assert!(
+            cat.datarefs.len() > 2000,
+            "expected > 2000 official X-Plane 10 DataRefs, got {}",
+            cat.datarefs.len()
+        );
+        assert!(
+            cat.commands.len() > 1000,
+            "expected > 1000 official X-Plane 10 Commands, got {}",
+            cat.commands.len()
+        );
+        let plugins = discover_xpl_plugins(xp);
+        assert!(!plugins.is_empty(), "expected at least one .xpl plugin in Resources/plugins");
+    }
+}

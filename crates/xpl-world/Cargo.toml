@@ -1,0 +1,8 @@
+[package]
+name = "xpl-world"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+xpl-formats.workspace = true
