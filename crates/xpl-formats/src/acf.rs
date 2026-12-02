@@ -120,6 +120,7 @@ pub struct AcfAircraft {
     pub max_reverse_ratio: f32,
     pub has_retract_gear: bool,
     pub is_helicopter: bool,
+    pub has_afterburner: bool,
     pub design_prop_rpm: f32,
     pub wings: Vec<AcfWing>,
     pub gears: Vec<AcfGear>,
@@ -203,6 +204,9 @@ impl AcfAircraft {
         let has_retract_gear = (0..10).any(|i| get_i32(&format!("_gear/{i}/_gear_can_retract"), 0) != 0);
         let prop0_type = get_i32("_prop/0/_prop_type", 0);
         let is_helicopter = prop0_type == 3 || prop0_type == 5;
+        let eng0_raw = get_str("_engn/0/_type");
+        let has_afterburner = eng0_raw.eq_ignore_ascii_case("JET_LOB")
+            || get_f32("acf/_ab_max", 0.0) > 100.0;
         let design_prop_rpm = get_f32("_prop/0/_des_rpm_prp", 2550.0).max(1000.0);
 
         // Extract wings (indices 8..56 are aerodynamic surfaces; 0..7 are propellers/rotors)
@@ -353,6 +357,7 @@ impl AcfAircraft {
             max_reverse_ratio,
             has_retract_gear,
             is_helicopter,
+            has_afterburner,
             design_prop_rpm,
             wings,
             gears,

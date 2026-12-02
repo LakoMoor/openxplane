@@ -1,5 +1,5 @@
 use clap::Parser;
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -794,6 +794,34 @@ impl OpenXPlaneApp {
                             ui.close_menu();
                         }
                     }
+                    if !self.runway_scene.gates.is_empty() {
+                        ui.separator();
+                        ui.menu_button(
+                            format!("Spawn at Gate ({})", self.runway_scene.gates.len()),
+                            |ui| {
+                                for gate in self.runway_scene.gates.iter().take(16) {
+                                    if ui.button(&gate.name).clicked() {
+                                        let gy = self
+                                            .runway_scene
+                                            .sample_ground_y_local(gate.position.x, gate.position.z);
+                                        self.fdm.reset_on_runway(
+                                            gate.position,
+                                            gate.heading_rad,
+                                            gy,
+                                        );
+                                        self.controls.throttle = 0.0;
+                                        self.controls.brakes = 1.0;
+                                        self.status_msg = format!(
+                                            "Spawned at {} ({:.0}°)",
+                                            gate.name,
+                                            gate.heading_rad.to_degrees()
+                                        );
+                                        ui.close_menu();
+                                    }
+                                }
+                            },
+                        );
+                    }
                 });
                 ui.menu_button("Environment", |ui| {
                     ui.checkbox(&mut self.show_systems_panel, "Weather / Autopilot / Nav");
@@ -1124,6 +1152,18 @@ impl OpenXPlaneApp {
                 ui.add(
                     egui::Slider::new(&mut self.fdm.weather.wind_from_deg, 0.0..=360.0)
                         .text("Wind From°"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.weather.precipitation, 0.0..=1.0)
+                        .text("Rain / Snow"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.weather.turbulence, 0.0..=1.0)
+                        .text("Turbulence"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.weather.visibility_m, 400.0..=35_000.0)
+                        .text("Visibility (m)"),
                 );
 
                 ui.separator();
@@ -1621,6 +1661,90 @@ impl OpenXPlaneApp {
             painter.line_segment(
                 [c - egui::vec2(0.0, 8.0), c + egui::vec2(0.0, 8.0)],
                 egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(240, 248, 255, 180)),
+            );
+        }
+
+        // Supersonic Fighter Military HUD Overlay (MACH, G-load, Afterburner, Pitch Ladder)
+        if self.fdm.has_afterburner && self.camera_mode == CameraMode::Cockpit {
+            let screen = self.egui_ctx.screen_rect();
+            let c = screen.center();
+            let painter = self.egui_ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("fighter_hud"),
+            ));
+            let green = egui::Color32::from_rgba_unmultiplied(64, 255, 110, 220);
+            let stroke = egui::Stroke::new(1.5, green);
+            let font = egui::FontId::monospace(14.0);
+            // Boresight & velocity vector marker
+            painter.circle_stroke(c, 8.0, stroke);
+            painter.line_segment([c - egui::vec2(18.0, 0.0), c - egui::vec2(8.0, 0.0)], stroke);
+            painter.line_segment([c + egui::vec2(8.0, 0.0), c + egui::vec2(18.0, 0.0)], stroke);
+            painter.line_segment([c - egui::vec2(0.0, 8.0), c - egui::vec2(0.0, 15.0)], stroke);
+            // Horizon / pitch bars
+            let pitch_px = self.fdm.state.pitch_deg * 4.5;
+            for deg in [-10, 0, 10, 20] {
+                let y = c.y + pitch_px - (deg as f32) * 4.5;
+                if (y - c.y).abs() < 130.0 {
+                    let half = if deg == 0 { 62.0 } else { 36.0 };
+                    painter.line_segment(
+                        [egui::pos2(c.x - half, y), egui::pos2(c.x - 16.0, y)],
+                        stroke,
+                    );
+                    painter.line_segment(
+                        [egui::pos2(c.x + 16.0, y), egui::pos2(c.x + half, y)],
+                        stroke,
+                    );
+                }
+            }
+            // Left tape: IAS, Mach, G-load, AB indicator
+            let ab_tag = if self.fdm.state.afterburner_active { "AB MAX" } else { "MIL" };
+            painter.text(
+                c + egui::vec2(-165.0, -30.0),
+                egui::Align2::LEFT_CENTER,
+                format!("IAS {:3.0}", self.fdm.state.ias_kts),
+                font.clone(),
+                green,
+            );
+            painter.text(
+                c + egui::vec2(-165.0, -8.0),
+                egui::Align2::LEFT_CENTER,
+                format!("M  {:.2}", self.fdm.state.mach),
+                font.clone(),
+                green,
+            );
+            painter.text(
+                c + egui::vec2(-165.0, 14.0),
+                egui::Align2::LEFT_CENTER,
+                format!("G  {:+.1}", self.fdm.state.g_load),
+                font.clone(),
+                green,
+            );
+            painter.text(
+                c + egui::vec2(-165.0, 36.0),
+                egui::Align2::LEFT_CENTER,
+                ab_tag,
+                font.clone(),
+                if self.fdm.state.afterburner_active {
+                    egui::Color32::from_rgb(255, 165, 45)
+                } else {
+                    green
+                },
+            );
+            // Right tape: ALT MSL & Heading
+            let alt_ft = self.fdm.state.altitude_msl_ft(self.runway_scene.elevation_m);
+            painter.text(
+                c + egui::vec2(105.0, -18.0),
+                egui::Align2::LEFT_CENTER,
+                format!("ALT {:5.0}", alt_ft),
+                font.clone(),
+                green,
+            );
+            painter.text(
+                c + egui::vec2(105.0, 6.0),
+                egui::Align2::LEFT_CENTER,
+                format!("HDG {:03.0}", self.fdm.state.heading_deg),
+                font,
+                green,
             );
         }
 
@@ -2123,6 +2247,23 @@ impl ApplicationHandler for OpenXPlaneApp {
                     &self.controls,
                     self.orbit_angle + self.fdm.state.prop_angle_deg * 0.002,
                 );
+                if self.fdm.state.afterburner_active {
+                    append_afterburner_plumes(
+                        &mut debug_lines,
+                        self.fdm.state.position_m,
+                        self.fdm.state.orientation,
+                        self.fdm.num_engines,
+                        self.orbit_angle + self.fdm.state.prop_angle_deg * 0.01,
+                    );
+                }
+                if self.fdm.weather.precipitation > 0.05 {
+                    append_precipitation_streaks(
+                        &mut debug_lines,
+                        cam_pos,
+                        self.fdm.weather.precipitation,
+                        self.fdm.state.prop_angle_deg * 0.02 + self.orbit_angle,
+                    );
+                }
                 // Render remote multiplayer peers & live AI Traffic aircraft in 3D space
                 if self.ai_traffic.enabled {
                     for ai in &self.ai_traffic.aircraft {
@@ -2152,6 +2293,7 @@ impl ApplicationHandler for OpenXPlaneApp {
                     (self.surface.as_ref(), self.renderer.as_mut())
                 {
                     renderer.shadows_enabled = self.shadows_enabled;
+                    renderer.visibility_m = self.fdm.weather.visibility_m;
                     match surface.get_current_texture() {
                         Ok(frame) => {
                             let view = frame
@@ -2357,8 +2499,69 @@ fn fallback_runway_scene() -> RunwayScene {
             end2_lon: -122.309,
         }],
         taxiways: Vec::new(),
+        gates: Vec::new(),
     };
     RunwayScene::from_airport(&ap)
+}
+
+fn append_afterburner_plumes(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    pos: Vec3,
+    rot: Quat,
+    num_engines: usize,
+    phase: f32,
+) {
+    let offsets: &[(f32, f32, f32)] = if num_engines >= 2 {
+        &[(-0.72, 0.22, 5.1), (0.72, 0.22, 5.1)]
+    } else {
+        &[(0.0, 0.15, 5.2)]
+    };
+    let flicker = 1.0 + 0.12 * (phase * 37.0).sin();
+    let core_len = 4.2 * flicker;
+    let outer_len = 7.2 * flicker;
+    let white_core = [0.95, 0.97, 1.0, 1.0];
+    let blue_shock = [0.28, 0.65, 1.0, 1.0];
+    let orange_flame = [1.0, 0.46, 0.10, 1.0];
+
+    for &(ox, oy, oz) in offsets {
+        let nozzle = pos + rot * Vec3::new(ox, oy, oz);
+        let tip_core = pos + rot * Vec3::new(ox, oy, oz + core_len);
+        let tip_outer = pos + rot * Vec3::new(ox, oy, oz + outer_len);
+        lines.push((nozzle, tip_core, white_core));
+        for k in 0..8 {
+            let a = (k as f32 / 8.0) * std::f32::consts::TAU;
+            let r_noz = 0.46;
+            let p_noz = pos + rot * Vec3::new(ox + a.cos() * r_noz, oy + a.sin() * r_noz, oz);
+            let p_mid = pos
+                + rot
+                * Vec3::new(
+                    ox + a.cos() * (r_noz * 0.65),
+                    oy + a.sin() * (r_noz * 0.65),
+                    oz + core_len * 0.6,
+                );
+            lines.push((p_noz, p_mid, blue_shock));
+            lines.push((p_mid, tip_outer, orange_flame));
+        }
+    }
+}
+
+fn append_precipitation_streaks(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    cam_pos: Vec3,
+    intensity: f32,
+    time_phase: f32,
+) {
+    let count = ((intensity.clamp(0.0, 1.0) * 140.0) as usize).min(140);
+    let col = [0.76, 0.84, 0.94, 0.72];
+    for i in 0..count {
+        let fi = i as f32;
+        let rx = ((fi * 17.31).sin() * 43.0) % 28.0;
+        let rz = ((fi * 31.73).cos() * 43.0) % 28.0;
+        let fall = (time_phase * 22.0 + fi * 3.7).rem_euclid(24.0);
+        let top = cam_pos + Vec3::new(rx, 12.0 - fall, rz);
+        let bot = top + Vec3::new(0.18, -1.65, 0.12);
+        lines.push((top, bot, col));
+    }
 }
 
 fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
@@ -2809,6 +3012,64 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 "Saved bell206_ksea_hover.png (Bell 206 AGL={:.1}m, RotorRPM={:.0})",
                 bell_fdm.state.altitude_agl_m(),
                 bell_fdm.state.prop_rpm
+            );
+        }
+    }
+
+    // 9. Supersonic Fighter Afterburner: FA-22A Raptor climbing on full afterburner over KSEA!
+    let f22_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/FA-22 Raptor/FA-22A.acf");
+    if f22_path.is_file() {
+        if let Ok(f22_acf) = AcfAircraft::from_file(&f22_path) {
+            let f22_dir = f22_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f22_acf, &f22_dir);
+            let mut f22_fdm = BladeElementFdm::from_acf(&f22_acf, &app.xplane_dir, &f22_dir);
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            f22_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+            f22_fdm.state.position_m = spawn_xz + Vec3::new(80.0, 260.0, 120.0);
+            f22_fdm.state.orientation = Quat::from_rotation_y(-heading_rad)
+                * Quat::from_rotation_x(0.22)
+                * Quat::from_rotation_z(-0.26);
+            let fwd_init = f22_fdm.state.orientation * Vec3::NEG_Z;
+            f22_fdm.state.velocity_world = fwd_init * 240.0;
+            f22_fdm.state.on_ground = false;
+            f22_fdm.gear_deploy_ratio = 0.0;
+            let mut f22_dr = DataRefStore::new();
+            let f22_ctrl = FlightControls {
+                throttle: 1.0,
+                gear_down: false,
+                brakes: 0.0,
+                ..Default::default()
+            };
+            for _ in 0..90 {
+                f22_fdm.step(1.0 / 60.0, &f22_ctrl, app.runway_scene.elevation_m, &mut f22_dr);
+            }
+            let pf = f22_fdm.state.position_m;
+            let rf = f22_fdm.state.orientation;
+            let mut f22_lines = Vec::new();
+            append_afterburner_plumes(&mut f22_lines, pf, rf, f22_fdm.num_engines, 1.2);
+            let fwd_f = (rf * Vec3::NEG_Z).normalize_or_zero();
+            let right_f = (rf * Vec3::X).normalize_or_zero();
+            let cam_f22 = pf - fwd_f * 23.0 + right_f * 13.5 + Vec3::Y * 5.2;
+            renderer.visibility_m = 22_000.0;
+            renderer
+                .render_to_png(
+                    cam_f22,
+                    pf + Vec3::Y * 0.4,
+                    pf,
+                    rf,
+                    &f22_dr,
+                    15.2,
+                    &f22_lines,
+                    &out_dir.join("fa22_supersonic_afterburner.png"),
+                )
+                .expect("save fa22_supersonic_afterburner.png");
+            log::info!(
+                "Saved fa22_supersonic_afterburner.png (FA-22A Mach {:.2}, AB={}, G={:.1})",
+                f22_fdm.state.mach,
+                f22_fdm.state.afterburner_active,
+                f22_fdm.state.g_load
             );
         }
     }

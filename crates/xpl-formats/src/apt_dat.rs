@@ -31,12 +31,21 @@ pub struct TaxiwayPoly {
 }
 
 #[derive(Debug, Clone)]
+pub struct AirportGate {
+    pub name: String,
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub heading_deg: f32,
+}
+
+#[derive(Debug, Clone)]
 pub struct Airport {
     pub icao: String,
     pub name: String,
     pub elevation_ft: f32,
     pub runways: Vec<Runway>,
     pub taxiways: Vec<TaxiwayPoly>,
+    pub gates: Vec<AirportGate>,
 }
 
 impl Airport {
@@ -122,11 +131,46 @@ pub fn find_airport(apt_dat_path: &Path, icao: &str) -> Result<Airport, AptDatEr
                         elevation_ft: elev_ft,
                         runways: Vec::new(),
                         taxiways: Vec::new(),
+                        gates: Vec::new(),
                     });
                 }
             }
         } else if let Some(ap) = current.as_mut() {
-            if trimmed.starts_with("100 ") {
+            if trimmed.starts_with("1300 ") {
+                // 1300 <lat> <lon> <hdg> <type> <equip> <name...>
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                if parts.len() >= 7 {
+                    if let (Ok(lat), Ok(lon), Ok(hdg)) = (
+                        parts[1].parse::<f64>(),
+                        parts[2].parse::<f64>(),
+                        parts[3].parse::<f32>(),
+                    ) {
+                        ap.gates.push(AirportGate {
+                            name: parts[6..].join(" "),
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            heading_deg: hdg,
+                        });
+                    }
+                }
+            } else if trimmed.starts_with("15 ") {
+                // Legacy 15 <lat> <lon> <hdg> <name...>
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                if parts.len() >= 5 {
+                    if let (Ok(lat), Ok(lon), Ok(hdg)) = (
+                        parts[1].parse::<f64>(),
+                        parts[2].parse::<f64>(),
+                        parts[3].parse::<f32>(),
+                    ) {
+                        ap.gates.push(AirportGate {
+                            name: parts[4..].join(" "),
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            heading_deg: hdg,
+                        });
+                    }
+                }
+            } else if trimmed.starts_with("100 ") {
                 if let Some(tw) = cur_taxiway.take() {
                     if tw.nodes.len() >= 3 {
                         ap.taxiways.push(tw);
@@ -232,11 +276,46 @@ pub fn search_airports(
                         elevation_ft: elev_ft,
                         runways: Vec::new(),
                         taxiways: Vec::new(),
+                        gates: Vec::new(),
                     });
                 }
             }
         } else if let Some(ap) = current.as_mut() {
-            if trimmed.starts_with("100 ") {
+            if trimmed.starts_with("1300 ") {
+                // 1300 <lat> <lon> <hdg> <type> <equip> <name...>
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                if parts.len() >= 7 {
+                    if let (Ok(lat), Ok(lon), Ok(hdg)) = (
+                        parts[1].parse::<f64>(),
+                        parts[2].parse::<f64>(),
+                        parts[3].parse::<f32>(),
+                    ) {
+                        ap.gates.push(AirportGate {
+                            name: parts[6..].join(" "),
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            heading_deg: hdg,
+                        });
+                    }
+                }
+            } else if trimmed.starts_with("15 ") {
+                // Legacy 15 <lat> <lon> <hdg> <name...>
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                if parts.len() >= 5 {
+                    if let (Ok(lat), Ok(lon), Ok(hdg)) = (
+                        parts[1].parse::<f64>(),
+                        parts[2].parse::<f64>(),
+                        parts[3].parse::<f32>(),
+                    ) {
+                        ap.gates.push(AirportGate {
+                            name: parts[4..].join(" "),
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            heading_deg: hdg,
+                        });
+                    }
+                }
+            } else if trimmed.starts_with("100 ") {
                 if let Some(rwy) = parse_runway_100(trimmed) {
                     ap.runways.push(rwy);
                 }

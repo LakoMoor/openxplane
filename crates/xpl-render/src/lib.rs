@@ -111,6 +111,7 @@ pub struct SceneRenderer {
     camera_bind_group: wgpu::BindGroup,
     shadow_camera_bg: wgpu::BindGroup,
     pub shadows_enabled: bool,
+    pub visibility_m: f32,
     frame_time_sec: f32,
     model_buffer: wgpu::Buffer,
     model_bind_group: wgpu::BindGroup,
@@ -461,6 +462,7 @@ impl SceneRenderer {
             camera_bind_group,
             shadow_camera_bg,
             shadows_enabled: true,
+            visibility_m: 20_000.0,
             frame_time_sec: 0.0,
             model_buffer,
             model_bind_group,
@@ -594,6 +596,38 @@ impl SceneRenderer {
                 self.white_texture_bg.clone(),
                 false,
             ));
+        }
+
+        // 4. 3D Terminal Jetways from apt.dat 1300 / 15 gate positions
+        if !scene.gates.is_empty() {
+            let mut gate_verts = Vec::new();
+            let mut gate_idxs = Vec::new();
+            for (g_idx, gate) in scene.gates.iter().take(48).enumerate() {
+                let hdg = gate.heading_rad;
+                let fwd = Vec3::new(hdg.sin(), 0.0, -hdg.cos());
+                let right = Vec3::new(hdg.cos(), 0.0, hdg.sin());
+                // Jetway boarding bridge angled to the left-front of the parked aircraft
+                let base = Vec3::new(gate.position.x, gate.position.y, gate.position.z)
+                    + fwd * 14.0
+                    - right * 7.5;
+                let bridge_len = 16.0;
+                let half_w = 1.6;
+                let ring = [
+                    base - right * half_w,
+                    base + right * half_w,
+                    base + fwd * bridge_len + right * half_w,
+                    base + fwd * bridge_len - right * half_w,
+                ];
+                append_extruded_facade(&mut gate_verts, &mut gate_idxs, &ring, 6.2, g_idx);
+            }
+            if !gate_verts.is_empty() {
+                self.world_meshes.push(self.upload_mesh(
+                    &gate_verts,
+                    &gate_idxs,
+                    self.white_texture_bg.clone(),
+                    false,
+                ));
+            }
         }
     }
 
@@ -1551,7 +1585,10 @@ impl SceneRenderer {
         let view = Mat4::look_at_rh(camera_pos, camera_target, Vec3::Y);
         let view_proj = proj * view;
 
-        let (sun_dir, sun_color, fog_color, clear_col) = compute_sky_lighting(time_of_day_hours);
+        let (sun_dir, sun_color, mut fog_color, clear_col) =
+            compute_sky_lighting(time_of_day_hours);
+        // Pack dynamic exponential fog density into fog_color.w (at 20km -> 0.000065)
+        fog_color[3] = 1.3 / self.visibility_m.clamp(400.0, 45_000.0);
         self.frame_time_sec += 1.0 / 60.0;
 
         // Compute directional sun orthographic matrix centered on aircraft (±220m shadow box)
@@ -2694,6 +2731,28 @@ pub fn append_runway_lighting_lines(
                 // Red terminating sidebars near threshold
                 add_light(lines, bar_center - right * 11.0, star_r * 1.1, red);
                 add_light(lines, bar_center + right * 11.0, star_r * 1.1, red);
+            }
+        }
+    }
+
+    // 5. Blue Taxiway Edge Lights at dusk / night (apt.dat 110 taxiway perimeters)
+    if is_dusk_or_night {
+        let blue = [0.18, 0.52, 1.0, 1.0];
+        let mut blue_count = 0usize;
+        'tw_outer: for tw in &scene.taxiways {
+            if tw.points.len() < 3 {
+                continue;
+            }
+            let mut last_pt = tw.points[0];
+            for &pt in &tw.points {
+                if (pt - last_pt).length() >= 38.0 {
+                    add_light(lines, pt + Vec3::Y * 0.55, star_r * 0.72, blue);
+                    last_pt = pt;
+                    blue_count += 1;
+                    if blue_count >= 260 {
+                        break 'tw_outer;
+                    }
+                }
             }
         }
     }

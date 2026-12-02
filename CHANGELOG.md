@@ -2,6 +2,14 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [0.3.0] - 2026-12-02
+
+### Added
+- **Supersonic Fighters (`FA-22A Raptor`)**: Afterburner propulsion (+48% thrust & ram recovery above 90% throttle), transonic wave drag bump (`Mach 0.92..1.10`), 5th-gen Fly-By-Wire (FBW) stability augmentation, twin 3D afterburner plumes, green Military Fighter HUD (`MACH`, `G`, `AB`, pitch ladder), and `fa22_raptor_supersonic_afterburner` unit test + `fa22_supersonic_afterburner.png` GPU capture.
+- **Weather & Atmosphere 2.0**: Live `precipitation`, `turbulence`, and `visibility_m` sliders in Weather panel, 3-axis turbulence gusts & rotational buffet in `BladeElementFdm`, dynamic exponential fog density (`fog_color.w`) in `shader.wgsl`, and 3D camera-relative rain/snow streaks.
+- **Full 3D Airport (`apt.dat 1300` Gates + Blue Taxiway Edge Lights)**: Parsed `1300` & legacy `15` airport gates in `xpl-formats`, extruded 3D terminal jetways in `xpl-render`, added `Location -> Spawn at Gate` selector in `xpl-app`, and rendered blue taxiway edge lights along `apt.dat 110` taxiway perimeters at dusk/night.
+- **CI Rust 1.100 Compatibility**: Added `-A clippy::chunks_exact_to_as_chunks` to `.github/workflows/ci.yml` so Linux CI stays green on newer Clippy releases.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

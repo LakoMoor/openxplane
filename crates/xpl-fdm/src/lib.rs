@@ -183,6 +183,12 @@ pub struct WeatherState {
     pub wind_from_deg: f32,
     /// Local time of day in hours (0.0..24.0)
     pub time_of_day_hours: f32,
+    /// Precipitation intensity (0.0 clear .. 1.0 heavy rain/snow)
+    pub precipitation: f32,
+    /// Atmospheric turbulence intensity (0.0 calm .. 1.0 severe gusts)
+    pub turbulence: f32,
+    /// Meteorological visibility in meters (400..45000)
+    pub visibility_m: f32,
 }
 
 impl Default for WeatherState {
@@ -191,6 +197,9 @@ impl Default for WeatherState {
             wind_speed_mps: 3.0,
             wind_from_deg: 210.0,
             time_of_day_hours: 10.5,
+            precipitation: 0.0,
+            turbulence: 0.0,
+            visibility_m: 20_000.0,
         }
     }
 }
@@ -336,6 +345,12 @@ pub struct FlightState {
     pub fuel_max_kg: f32,
     /// Instantaneous fuel flow (kg/s)
     pub fuel_flow_kg_s: f32,
+    /// Mach number (TAS / local speed of sound)
+    pub mach: f32,
+    /// Normal load factor in Gs (1.0 in level flight)
+    pub g_load: f32,
+    /// True when supersonic fighter afterburner is lit
+    pub afterburner_active: bool,
 }
 
 impl FlightState {
@@ -424,6 +439,7 @@ pub struct BladeElementFdm {
     pub max_thrust_lbf: f32,
     pub max_reverse_ratio: f32,
     pub has_retract_gear: bool,
+    pub has_afterburner: bool,
     pub is_helicopter: bool,
     pub gear_deploy_ratio: f32,
     pub n1_pct: f32,
@@ -440,6 +456,7 @@ pub struct BladeElementFdm {
     pub force_vectors: Vec<ForceVector>,
     pub state: FlightState,
     last_flaps_cmd: f32,
+    turb_phase: f32,
 }
 
 impl BladeElementFdm {
@@ -555,6 +572,9 @@ impl BladeElementFdm {
             fuel_kg,
             fuel_max_kg,
             fuel_flow_kg_s: 0.0,
+            mach: 0.0,
+            g_load: 1.0,
+            afterburner_active: false,
         };
 
         Self {
@@ -570,6 +590,7 @@ impl BladeElementFdm {
             max_thrust_lbf: acf.max_thrust_lbf,
             max_reverse_ratio: acf.max_reverse_ratio,
             has_retract_gear: acf.has_retract_gear,
+            has_afterburner: acf.has_afterburner,
             is_helicopter: acf.is_helicopter,
             gear_deploy_ratio: 1.0,
             n1_pct: 22.0,
@@ -586,6 +607,7 @@ impl BladeElementFdm {
             force_vectors: Vec::with_capacity(64),
             state,
             last_flaps_cmd: 0.0,
+            turb_phase: 0.0,
         }
     }
 
@@ -779,13 +801,35 @@ impl BladeElementFdm {
         let atm = IsaAtmosphere::at_altitude_m(self.state.position_m.y + airport_elev_m);
         let rho = atm.density_kg_m3;
         let q_inv = self.state.orientation.inverse();
-        let wind_world = self.weather.wind_velocity_world();
+        self.turb_phase += dt;
+        let turb = self.weather.turbulence.clamp(0.0, 1.0);
+        let turb_gust = if turb > 0.01 && !self.state.on_ground {
+            let t = self.turb_phase;
+            Vec3::new(
+                (t * 2.3).sin() * (t * 5.7).cos() * 6.5 * turb,
+                (t * 3.1).cos() * (t * 7.1).sin() * 4.5 * turb,
+                (t * 1.9).sin() * (t * 4.3).sin() * 5.5 * turb,
+            )
+        } else {
+            Vec3::ZERO
+        };
+        let wind_world = self.weather.wind_velocity_world() + turb_gust;
         // Air-relative velocity of the aircraft in body coordinates
         let v_body = q_inv * (self.state.velocity_world - wind_world);
         let omega = self.state.omega_body;
 
         let mut force_body = Vec3::ZERO;
-        let mut torque_body = Vec3::ZERO;
+        let mut torque_body = if turb > 0.01 && !self.state.on_ground {
+            let t = self.turb_phase;
+            let scale = (self.mass_kg / 1050.0).clamp(0.5, 120.0);
+            Vec3::new(
+                (t * 4.7).sin() * 260.0 * turb * scale,
+                (t * 3.9).cos() * 180.0 * turb * scale,
+                (t * 5.3).sin() * 320.0 * turb * scale,
+            )
+        } else {
+            Vec3::ZERO
+        };
         if record_vectors {
             self.force_vectors.clear();
         }
@@ -864,8 +908,16 @@ impl BladeElementFdm {
             }
         }
 
-        // 2. Fuselage parasitic drag (scales with aircraft size, landing gear & speedbrakes) + angular damping
+        // 2. Fuselage parasitic drag (scales with aircraft size, landing gear, speedbrakes & transonic wave drag) + angular damping
         let speed = v_body.length();
+        let mach_cur = speed / atm.speed_of_sound_mps.max(250.0);
+        let wave_cd = if mach_cur > 0.85 {
+            let delta = (mach_cur - 1.02) / 0.14;
+            let peak = if self.has_afterburner { 0.09 } else { 0.32 };
+            peak * (-delta * delta).exp() + if mach_cur > 1.05 { peak * 0.25 } else { 0.0 }
+        } else {
+            0.0
+        };
         let size_scale = (self.empty_plus_pilot_kg / 900.0).clamp(0.5, 45.0).powf(0.67);
         let gear_cd = if self.has_retract_gear {
             0.35 * self.gear_deploy_ratio
@@ -873,8 +925,9 @@ impl BladeElementFdm {
             0.0
         };
         let sb_cd = 1.8 * controls.speedbrakes.clamp(0.0, 1.0);
+        let base_cd = if self.has_afterburner { 0.08 } else { 0.65 };
         if speed > 0.1 {
-            let cd_area = (0.65 + gear_cd + sb_cd) * size_scale;
+            let cd_area = (base_cd + gear_cd + sb_cd + wave_cd) * size_scale;
             let f_parasitic = -v_body * (0.5 * rho * speed * cd_area);
             force_body += f_parasitic;
         }
@@ -883,6 +936,23 @@ impl BladeElementFdm {
             * Vec3::new(1400.0, 1600.0, 1200.0)
             * damp_scale
             * (0.25 + (speed / 50.0).min(2.0));
+        // 5th-gen Fly-By-Wire (FBW) Stability Augmentation for relaxed-stability supersonic fighters
+        if self.has_afterburner && !self.state.on_ground && speed > 40.0 {
+            let v_fwd = (-v_body.z).max(10.0);
+            let aoa_rad = (-v_body.y).atan2(v_fwd);
+            let beta_rad = (v_body.x / speed).clamp(-1.0, 1.0).asin();
+            let target_aoa = (pitch_cmd * 12.0).to_radians();
+            // Critically damped FBW law scaled to principal moments of inertia (cancels relaxed static instability)
+            torque_body.x *= 0.15;
+            let kp_p = self.inertia_body.x * 48.0;
+            let kd_p = self.inertia_body.x * 14.0;
+            let kp_y = self.inertia_body.y * 32.0;
+            let kd_y = self.inertia_body.y * 12.0;
+            let kd_r = self.inertia_body.z * 10.0;
+            torque_body.x += (target_aoa - aoa_rad) * kp_p - omega.x * kd_p;
+            torque_body.y -= beta_rad * kp_y + omega.y * kd_y;
+            torque_body.z -= (controls.roll * 1.4 + omega.z) * kd_r;
+        }
 
         // 3. Multi-engine Jet / Turboprop / Piston / Helicopter Rotor propulsion & Fuel burn
         let has_fuel = self.systems.engine_running
@@ -936,12 +1006,26 @@ impl BladeElementFdm {
                     };
                     let total_max_n = per_eng_n * (self.num_engines as f32);
                     let alt_scale = (rho / 1.225).powf(0.75);
-                    let mut t_n = total_max_n * n1_frac.powf(1.6) * alt_scale;
+                    let ram_boost = if self.has_afterburner {
+                        1.0 + 0.42 * mach_cur.min(2.0)
+                    } else {
+                        1.0
+                    };
+                    let mut t_n = total_max_n * n1_frac.powf(1.6) * alt_scale * ram_boost;
+                    let ab_on = self.has_afterburner
+                        && has_fuel
+                        && controls.throttle > 0.90
+                        && !controls.reverse_thrust;
+                    self.state.afterburner_active = ab_on;
+                    if ab_on {
+                        t_n *= 1.48;
+                    }
                     if controls.reverse_thrust && self.state.on_ground && self.max_reverse_ratio > 0.01 {
                         t_n = -t_n * self.max_reverse_ratio;
                     }
                     let idle_burn = if has_fuel { 0.04 * (self.num_engines as f32) } else { 0.0 };
-                    let burn = idle_burn + t_n.abs() * 1.6e-5;
+                    let ab_burn_mult = if ab_on { 2.4 } else { 1.0 };
+                    let burn = idle_burn + t_n.abs() * 1.6e-5 * ab_burn_mult;
                     (t_n, burn)
                 }
                 EngineKind::Turboprop | EngineKind::Piston | EngineKind::Electric => {
@@ -1039,6 +1123,8 @@ impl BladeElementFdm {
 
         // 6. Semi-implicit Euler integration
         let accel_world = force_world / self.mass_kg;
+        let felt_body = q_inv * ((force_world - gravity_world) / self.mass_kg);
+        self.state.g_load = (felt_body.y / GRAVITY).clamp(-4.0, 12.0);
         self.state.velocity_world += accel_world * dt;
         self.state.position_m += self.state.velocity_world * dt;
 
@@ -1076,6 +1162,7 @@ impl BladeElementFdm {
         let v_body = self.state.orientation.inverse() * self.state.velocity_world;
         let tas = v_body.length();
         self.state.tas_mps = tas;
+        self.state.mach = tas / atm.speed_of_sound_mps.max(250.0);
         // Indicated airspeed scales with sqrt(rho / rho_0); freezes when Pitot is blocked
         if !self.failures.pitot_blocked {
             self.state.ias_kts = tas * (atm.density_kg_m3 / 1.225).sqrt() * 1.9438445;
@@ -1211,6 +1298,12 @@ impl BladeElementFdm {
         dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", self.n1_pct);
 
         dr.set("sim/flightmodel/position/indicated_airspeed", self.state.ias_kts);
+        dr.set("sim/flightmodel/misc/machno", self.state.mach);
+        dr.set("sim/flightmodel/forces/g_nrml", self.state.g_load);
+        dr.set(
+            "sim/flightmodel2/engines/afterburner_ratio[0]",
+            if self.state.afterburner_active { 1.0 } else { 0.0 },
+        );
         dr.set("sim/flightmodel/position/theta", self.state.pitch_deg);
         dr.set("sim/flightmodel/position/phi", self.state.roll_deg);
         dr.set("sim/flightmodel/position/psi", self.state.heading_deg);
@@ -1496,6 +1589,56 @@ mod tests {
         let p0 = ai.aircraft[0].position_m;
         ai.step(1.0);
         assert!((ai.aircraft[0].position_m - p0).length() > 40.0);
+    }
+
+    #[test]
+    fn fa22_raptor_supersonic_afterburner() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Fighters/FA-22 Raptor/FA-22A.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse FA-22A Raptor");
+        assert!(acf.has_afterburner, "FA-22A must be detected as afterburner fighter");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+        // Start airborne at 3000m MSL, 260 m/s, full afterburner
+        fdm.state.position_m = Vec3::new(0.0, 3000.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -260.0);
+        fdm.state.on_ground = false;
+        fdm.gear_deploy_ratio = 0.0;
+        fdm.n1_pct = 98.0;
+
+        let mut controls = FlightControls {
+            throttle: 1.0,
+            brakes: 0.0,
+            gear_down: false,
+            pitch_trim: 0.0,
+            ..Default::default()
+        };
+        let mut max_mach = 0.0_f32;
+        for _ in 0..(20 * 60) {
+            controls.pitch = (-fdm.state.pitch_deg * 0.04).clamp(-0.4, 0.4);
+            fdm.step(1.0 / 60.0, &controls, 130.0, &mut dr);
+            max_mach = max_mach.max(fdm.state.mach);
+        }
+        assert!(fdm.state.afterburner_active, "FA-22A afterburner must be active at full throttle");
+        assert!(
+            max_mach > 1.05,
+            "FA-22A should accelerate past Mach 1.05 on afterburner (got M {max_mach:.2}, end M={:.2}, pitch={:.1}, aoa={:.1}, alt={:.0}m, thrust_lbf={}, engs={}, wings={})",
+            fdm.state.mach,
+            fdm.state.pitch_deg,
+            fdm.state.aoa_deg,
+            fdm.state.position_m.y,
+            fdm.max_thrust_lbf,
+            fdm.num_engines,
+            fdm.elements.len()
+        );
     }
 }
 

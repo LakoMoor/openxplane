@@ -11,7 +11,9 @@ pub mod scenery_defs;
 
 pub use acf::{AcfAircraft, AcfAttachedObj, AcfError, AcfGear, AcfWing, EngineKind};
 pub use afl::{AflError, Airfoil, AirfoilSample};
-pub use apt_dat::{find_airport, search_airports, Airport, AptDatError, Runway, TaxiwayPoly};
+pub use apt_dat::{
+    find_airport, search_airports, Airport, AirportGate, AptDatError, Runway, TaxiwayPoly,
+};
 pub use awy_dat::{find_airways_for_fix, AirwaySegment, AwyDatError};
 pub use dsf::{
     dsf_relative_path, find_overlay_dsfs, find_terrain_dsf, DemRaster, DsfError,

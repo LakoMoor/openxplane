@@ -132,10 +132,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         + camera.sun_color.rgb * vec3<f32>(spec)
         + emissive;
 
-    // Exponential atmospheric haze toward horizon sky color
+    // Exponential atmospheric haze toward horizon sky color (w = dynamic fog density from visibility_m)
     let dist = length(in.world_pos - camera.camera_pos.xyz);
-    let fog = 1.0 - exp(-dist * 0.000065);
-    let final_rgb = mix(lit, camera.fog_color.rgb, clamp(fog, 0.0, 0.88));
+    let fog_density = max(camera.fog_color.w, 0.00003);
+    let fog = 1.0 - exp(-dist * fog_density);
+    let final_rgb = mix(lit, camera.fog_color.rgb, clamp(fog, 0.0, 0.92));
 
     return vec4<f32>(final_rgb, base.a);
 }

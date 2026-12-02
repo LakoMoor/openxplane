@@ -95,6 +95,7 @@ pub struct RunwayScene {
     pub projection: LocalProjection,
     pub runways: Vec<LocalRunway>,
     pub taxiways: Vec<LocalTaxiway>,
+    pub gates: Vec<LocalGate>,
     /// Loaded 1°×1° DSF terrain tiles keyed by `(lat.floor() as i32, lon.floor() as i32)`.
     pub dsf_tiles: HashMap<(i32, i32), DsfTile>,
     /// Coordinates already probed on disk so missing ocean/uninstalled tiles are not re-read.
@@ -118,6 +119,13 @@ pub struct LocalRunway {
 pub struct LocalTaxiway {
     pub surface_code: i32,
     pub points: Vec<Vec3>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalGate {
+    pub name: String,
+    pub position: Vec3,
+    pub heading_rad: f32,
 }
 
 impl RunwayScene {
@@ -153,6 +161,16 @@ impl RunwayScene {
             })
             .collect();
 
+        let gates = airport
+            .gates
+            .iter()
+            .map(|g| LocalGate {
+                name: g.name.clone(),
+                position: proj.latlon_to_local(g.lat_deg, g.lon_deg, elev_m),
+                heading_rad: g.heading_deg.to_radians(),
+            })
+            .collect();
+
         let mut dsf_tiles = HashMap::new();
         let mut attempted_tiles = HashSet::new();
         if let Some(tile) = dsf_terrain {
@@ -168,6 +186,7 @@ impl RunwayScene {
             projection: proj,
             runways,
             taxiways,
+            gates,
             dsf_tiles,
             attempted_tiles,
         }
@@ -367,6 +386,7 @@ mod tests {
                 end2_lon: -122.307,
             }],
             taxiways: Vec::new(),
+            gates: Vec::new(),
         };
 
         let mut scene = RunwayScene::from_airport(&airport);
