@@ -59,6 +59,7 @@ impl Vertex {
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct CameraUniform {
     view_proj: [[f32; 4]; 4],
+    light_view_proj: [[f32; 4]; 4],
     sun_dir: [f32; 4],
     camera_pos: [f32; 4],
     sun_color: [f32; 4],
@@ -101,11 +102,16 @@ pub struct SceneRenderer {
     pub queue: wgpu::Queue,
     pub config: wgpu::SurfaceConfiguration,
     depth_view: wgpu::TextureView,
+    shadow_view: wgpu::TextureView,
+    shadow_pipeline: wgpu::RenderPipeline,
     opaque_pipeline: wgpu::RenderPipeline,
     alpha_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
+    shadow_camera_bg: wgpu::BindGroup,
+    pub shadows_enabled: bool,
+    frame_time_sec: f32,
     model_buffer: wgpu::Buffer,
     model_bind_group: wgpu::BindGroup,
     texture_bind_group_layout: wgpu::BindGroupLayout,
@@ -166,16 +172,34 @@ impl SceneRenderer {
 
         let camera_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("camera_bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Depth,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
         });
 
         let model_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -254,10 +278,86 @@ impl SceneRenderer {
             config.format,
         );
 
+        let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow_map_2048"),
+            size: wgpu::Extent3d {
+                width: 2048,
+                height: 2048,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow_cmp_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+
+        let shadow_camera_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shadow_camera_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
+        let shadow_pl_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shadow_pipeline_layout"),
+            bind_group_layouts: &[&shadow_camera_bgl, &model_bgl],
+            push_constant_ranges: &[],
+        });
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow_pipeline"),
+            layout: Some(&shadow_pl_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: "vs_shadow",
+                buffers: &[Vertex::layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera_uniform"),
             contents: bytemuck::bytes_of(&CameraUniform {
                 view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+                light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
                 sun_dir: [0.45, 0.78, 0.42, 0.0],
                 camera_pos: [0.0, 2.0, 10.0, 1.0],
                 sun_color: [0.98, 0.95, 0.88, 1.0],
@@ -266,13 +366,32 @@ impl SceneRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
-        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("camera_bg"),
-            layout: &camera_bgl,
+        let shadow_camera_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow_camera_bg"),
+            layout: &shadow_camera_bgl,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: camera_buffer.as_entire_binding(),
             }],
+        });
+
+        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera_bg"),
+            layout: &camera_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
         });
 
         let model_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -333,11 +452,16 @@ impl SceneRenderer {
             queue,
             config,
             depth_view,
+            shadow_view,
+            shadow_pipeline,
             opaque_pipeline,
             alpha_pipeline,
             line_pipeline,
             camera_buffer,
             camera_bind_group,
+            shadow_camera_bg,
+            shadows_enabled: true,
+            frame_time_sec: 0.0,
             model_buffer,
             model_bind_group,
             texture_bind_group_layout,
@@ -1273,12 +1397,14 @@ impl SceneRenderer {
         }
 
         // Load live dynamic 3D cockpit instrument panel texture
+        let is_glass = acf.engine_kind == xpl_formats::EngineKind::Jet && acf.num_engines >= 2;
         let dynamic_panel = DynamicCockpitPanel::load(
             &self.device,
             &self.queue,
             &self.texture_bind_group_layout,
             &self.sampler,
             aircraft_dir,
+            is_glass,
         );
 
         log::info!(
@@ -1426,11 +1552,25 @@ impl SceneRenderer {
         let view_proj = proj * view;
 
         let (sun_dir, sun_color, fog_color, clear_col) = compute_sky_lighting(time_of_day_hours);
+        self.frame_time_sec += 1.0 / 60.0;
+
+        // Compute directional sun orthographic matrix centered on aircraft (±220m shadow box)
+        let light_target = Vec3::new(aircraft_pos.x, aircraft_pos.y.min(200.0), aircraft_pos.z);
+        let light_pos = light_target + sun_dir * 380.0;
+        let light_view = Mat4::look_at_rh(light_pos, light_target, Vec3::Y);
+        let light_proj = Mat4::orthographic_rh(-220.0, 220.0, -220.0, 220.0, 10.0, 900.0);
+        let light_view_proj = light_proj * light_view;
 
         let cam_u = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
-            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, 0.0],
-            camera_pos: [camera_pos.x, camera_pos.y, camera_pos.z, 1.0],
+            light_view_proj: light_view_proj.to_cols_array_2d(),
+            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, self.frame_time_sec],
+            camera_pos: [
+                camera_pos.x,
+                camera_pos.y,
+                camera_pos.z,
+                if self.shadows_enabled { 1.0 } else { 0.0 },
+            ],
             sun_color,
             fog_color,
         };
@@ -1553,6 +1693,37 @@ impl SceneRenderer {
             egui_primitives,
             screen_descriptor,
         );
+
+        // Pass 0: 2048x2048 Directional Sun Shadow Map (Aircraft + Opaque Scenery)
+        if self.shadows_enabled {
+            let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow_pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+            spass.set_pipeline(&self.shadow_pipeline);
+            spass.set_bind_group(0, &self.shadow_camera_bg, &[]);
+            for item in draw_items.iter().filter(|d| !d.transparent) {
+                let mesh = match item.mesh_source {
+                    MeshSource::World(_) => continue, // ground/runways receive shadows
+                    MeshSource::Scenery(i) => &self.scenery_meshes[i],
+                    MeshSource::Aircraft(i) => &self.aircraft.as_ref().unwrap().parts[i].mesh,
+                };
+                spass.set_bind_group(1, &self.model_bind_group, &[item.slot]);
+                spass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                spass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                spass.draw_indexed(item.offset..item.offset + item.count, 0, 0..1);
+            }
+        }
 
         {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

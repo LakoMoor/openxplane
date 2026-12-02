@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-24%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-25%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -39,6 +39,11 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 | :---: | :---: |
 | ![3D Cockpit Switches GIF](docs/assets/screenshots/cockpit_switches.gif) | ![KSEA Takeoff Climb GIF](docs/assets/screenshots/takeoff_climb.gif) |
 | *Raycasted `ATTR_manip_*` yokes, throttle, mixture, flaps & switches* | *Real-time takeoff roll, rotation & climb over `+47-123.dsf`* |
+
+| Boeing 747-400 3D Glass Cockpit (PFD / ND / EICAS) | Real-Time 2048×2048 PCF Sun Shadows on KSEA |
+| :---: | :---: |
+| ![B747 3D Glass Cockpit](docs/assets/screenshots/b747_cockpit_glass.png) | ![KSEA Runway PCF Shadows](docs/assets/screenshots/ksea_runway.png) |
+| *Full 747-400 flight deck with live PFD, ND & 4-engine N1% EICAS* | *2048×2048 directional PCF shadows on `rway_pave.dds` asphalt* |
 
 | In-Flight 3D Cockpit with Garmin GNS 430 | Cessna 172SP over Textured Seattle / KSEA |
 | :---: | :---: |

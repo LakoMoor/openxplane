@@ -11,6 +11,7 @@ use xpl_dataref::DataRefStore;
 pub struct DynamicCockpitPanel {
     width: u32,
     height: u32,
+    is_glass: bool,
     base_rgba: Vec<u8>,
     frame_rgba: Vec<u8>,
     texture: wgpu::Texture,
@@ -24,6 +25,7 @@ impl DynamicCockpitPanel {
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         aircraft_dir: &Path,
+        is_glass: bool,
     ) -> Option<Self> {
         let panel_path = [
             aircraft_dir.join("cockpit_3d/-PANELS-/Panel.png"),
@@ -102,6 +104,7 @@ impl DynamicCockpitPanel {
         Some(Self {
             width,
             height,
+            is_glass,
             base_rgba,
             frame_rgba,
             texture,
@@ -109,7 +112,7 @@ impl DynamicCockpitPanel {
         })
     }
 
-    /// Redraw live instruments onto the panel buffer and upload to the GPU.
+    /// Redraw live instruments (analog Six-Pack + GNS 430 or Airliner PFD/ND/EICAS) and upload.
     pub fn update(&mut self, queue: &wgpu::Queue, dr: &DataRefStore) {
         self.frame_rgba.copy_from_slice(&self.base_rgba);
 
@@ -121,6 +124,78 @@ impl DynamicCockpitPanel {
         let roll = dr.get("sim/flightmodel/position/phi");
         let hdg = dr.get("sim/flightmodel/position/psi");
         let rpm = dr.get("sim/flightmodel/engine/POINT_tacrad[0]") * 60.0 / std::f32::consts::TAU;
+        let n1 = dr.get("sim/cockpit2/engine/indicators/N1_percent[0]").max(22.0);
+        let flaps_g = dr.get("sim/cockpit2/controls/flap_ratio");
+
+        if self.is_glass {
+            let mfd_w = (w as f32 * 0.28) as i32;
+            let mfd_h = (h as f32 * 0.34) as i32;
+            let top_y = (h as f32 * 0.14) as i32;
+
+            // 1. PFD (Primary Flight Display: Artificial Horizon + Cyan IAS / Green ALT Tapes)
+            let pfd_x = (w as f32 * 0.06) as i32;
+            self.fill_rect(pfd_x, top_y, mfd_w, mfd_h, [10, 14, 22, 255]);
+            self.draw_attitude_gauge(
+                pfd_x + mfd_w / 2,
+                top_y + mfd_h / 2,
+                (mfd_w.min(mfd_h) as f32 * 0.34) as i32,
+                pitch,
+                roll,
+            );
+            self.fill_rect(pfd_x + 8, top_y + 18, 28, mfd_h - 36, [24, 34, 48, 255]);
+            let ias_bar = ((ias / 340.0).clamp(0.0, 1.0) * (mfd_h - 44) as f32) as i32;
+            self.fill_rect(pfd_x + 12, top_y + mfd_h - 22 - ias_bar, 20, ias_bar, [56, 189, 248, 255]);
+            self.fill_rect(pfd_x + mfd_w - 36, top_y + 18, 28, mfd_h - 36, [24, 34, 48, 255]);
+            self.fill_rect(pfd_x + mfd_w - 32, top_y + mfd_h / 2 - 10, 20, 20, [74, 222, 128, 255]);
+
+            // 2. ND (Navigation Display: Compass Rose + Magenta FMS Course)
+            let nd_x = (w as f32 * 0.37) as i32;
+            self.fill_rect(nd_x, top_y, mfd_w, mfd_h, [6, 10, 16, 255]);
+            self.draw_gauge_dial(
+                nd_x + mfd_w / 2,
+                top_y + mfd_h / 2,
+                (mfd_w.min(mfd_h) as f32 * 0.40) as i32,
+                hdg / 360.0,
+                [232, 80, 245, 255],
+            );
+
+            // 3. EICAS (4-Engine N1% Bars + Flaps Bar)
+            let ei_x = (w as f32 * 0.68) as i32;
+            self.fill_rect(ei_x, top_y, mfd_w, mfd_h, [10, 14, 20, 255]);
+            let bar_w = (mfd_w - 40) / 4;
+            for eng in 0..4 {
+                let bx = ei_x + 12 + eng * (bar_w + 6);
+                let bh_max = mfd_h - 60;
+                self.fill_rect(bx, top_y + 24, bar_w, bh_max, [24, 32, 42, 255]);
+                let fill_h = ((n1 / 105.0).clamp(0.0, 1.0) * bh_max as f32) as i32;
+                let col = if n1 > 96.0 { [250, 204, 21, 255] } else { [74, 222, 128, 255] };
+                self.fill_rect(bx + 2, top_y + 24 + bh_max - fill_h, bar_w - 4, fill_h, col);
+            }
+            self.fill_rect(ei_x + 12, top_y + mfd_h - 24, mfd_w - 24, 12, [30, 38, 48, 255]);
+            let fl_w = ((mfd_w - 24) as f32 * flaps_g.clamp(0.0, 1.0)) as i32;
+            self.fill_rect(ei_x + 12, top_y + mfd_h - 24, fl_w, 12, [56, 189, 248, 255]);
+
+            queue.write_texture(
+                wgpu::ImageCopyTexture {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &self.frame_rgba,
+                wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * self.width),
+                    rows_per_image: Some(self.height),
+                },
+                wgpu::Extent3d {
+                    width: self.width,
+                    height: self.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            return;
+        }
         let throttle = dr.get("sim/cockpit2/engine/actuators/throttle_ratio[0]");
         let flaps = dr.get("sim/cockpit2/controls/flap_ratio");
 

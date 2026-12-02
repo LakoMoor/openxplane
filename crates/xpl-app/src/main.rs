@@ -13,7 +13,7 @@ use winit::window::{Window, WindowId};
 use xpl_audio::AudioEngine;
 use xpl_config::{discover_liveries, load_scenery_packs, SceneryPackEntry, UserProfile};
 use xpl_dataref::DataRefStore;
-use xpl_fdm::{BladeElementFdm, FlightControls, ForceKind, FuelSelector};
+use xpl_fdm::{AiTrafficSystem, BladeElementFdm, FlightControls, FmsRoute, ForceKind, FuelSelector};
 use xpl_formats::{
     discover_aircraft, find_airport, find_nearby_fixes, find_nearby_navaids, find_terrain_dsf,
     AcfAircraft, DiscoveredAircraft, NavFix, Navaid, Obj8Manipulator, SceneryLibrary,
@@ -107,6 +107,12 @@ struct OpenXPlaneApp {
     show_radio_atc: bool,
     show_aircraft_systems: bool,
     show_plugins_dialog: bool,
+    show_rendering_options: bool,
+    shadows_enabled: bool,
+    mouse_yoke_enabled: bool,
+    fms_route: FmsRoute,
+    fms_waypoint_input: String,
+    ai_traffic: AiTrafficSystem,
     com1_mhz: f32,
     nav1_mhz: f32,
     transponder: u16,
@@ -290,6 +296,17 @@ impl OpenXPlaneApp {
             show_radio_atc: false,
             show_aircraft_systems: false,
             show_plugins_dialog: false,
+            show_rendering_options: false,
+            shadows_enabled: true,
+            mouse_yoke_enabled: false,
+            fms_route: {
+                let mut r = FmsRoute::default();
+                r.add_waypoint("SEA", 47.435, -122.310, 3000.0);
+                r.add_waypoint("PAE", 47.920, -122.278, 5000.0);
+                r
+            },
+            fms_waypoint_input: "PAE".to_string(),
+            ai_traffic: AiTrafficSystem::around_airport(),
             com1_mhz: 119.90,
             nav1_mhz: 110.30,
             transponder: 1200,
@@ -784,6 +801,10 @@ impl OpenXPlaneApp {
                 });
                 ui.menu_button("Plugins", |ui| {
                     ui.checkbox(&mut self.show_plugins_dialog, "Plugin Admin & XPLM Catalog");
+                });
+                ui.menu_button("Settings", |ui| {
+                    ui.checkbox(&mut self.show_rendering_options, "Rendering Options...");
+                    ui.checkbox(&mut self.mouse_yoke_enabled, "Mouse-Yoke Crosshair Box");
                 });
                 ui.menu_button("View", |ui| {
                     if ui.selectable_label(self.camera_mode == CameraMode::Cockpit, "3D Cockpit (C)").clicked() {
@@ -1321,6 +1342,57 @@ impl OpenXPlaneApp {
                         ));
                     }
 
+                    // Magenta FMS Flight Plan route
+                    let fms_pts: Vec<egui::Pos2> = self
+                        .fms_route
+                        .waypoints
+                        .iter()
+                        .map(|wp| {
+                            let loc = self.runway_scene.projection.latlon_to_local(
+                                wp.lat_deg,
+                                wp.lon_deg,
+                                self.runway_scene.elevation_m,
+                            );
+                            to_screen(loc.x, loc.z)
+                        })
+                        .collect();
+                    if fms_pts.len() >= 2 {
+                        painter.add(egui::Shape::line(
+                            fms_pts.clone(),
+                            egui::Stroke::new(2.0, egui::Color32::from_rgb(232, 80, 245)),
+                        ));
+                    }
+                    for (idx, p) in fms_pts.iter().enumerate() {
+                        if rect.contains(*p) {
+                            painter.circle_filled(*p, 3.5, egui::Color32::from_rgb(232, 80, 245));
+                            painter.text(
+                                *p + egui::vec2(6.0, -6.0),
+                                egui::Align2::LEFT_TOP,
+                                &self.fms_route.waypoints[idx].ident,
+                                egui::FontId::monospace(10.0),
+                                egui::Color32::from_rgb(245, 160, 255),
+                            );
+                        }
+                    }
+
+                    // Live AI Traffic blips
+                    if self.ai_traffic.enabled {
+                        for ai in &self.ai_traffic.aircraft {
+                            let p = to_screen(ai.position_m.x, ai.position_m.z);
+                            if rect.contains(p) {
+                                let col = egui::Color32::from_rgb(251, 191, 36);
+                                painter.circle_filled(p, 3.5, col);
+                                painter.text(
+                                    p + egui::vec2(6.0, -5.0),
+                                    egui::Align2::LEFT_TOP,
+                                    &ai.callsign,
+                                    egui::FontId::monospace(9.5),
+                                    col,
+                                );
+                            }
+                        }
+                    }
+
                     // Aircraft icon + heading line
                     let hdg_rad = self.fdm.state.heading_deg.to_radians();
                     let hdg_vec = egui::vec2(hdg_rad.sin(), -hdg_rad.cos());
@@ -1500,6 +1572,58 @@ impl OpenXPlaneApp {
             self.show_plugins_dialog = open;
         }
 
+        // X-Plane 10 Rendering Options Dialog
+        if self.show_rendering_options {
+            let mut open = self.show_rendering_options;
+            egui::Window::new("Rendering Options")
+                .open(&mut open)
+                .default_pos([340.0, 280.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.checkbox(&mut self.shadows_enabled, "2048x2048 Directional Sun Shadows (PCF)");
+                    ui.checkbox(&mut self.ai_traffic.enabled, "Live 3D AI Traffic (6 Aircraft)");
+                    ui.checkbox(&mut self.mouse_yoke_enabled, "X-Plane Mouse-Yoke Crosshair Box");
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("FMS Direct-To:");
+                        ui.text_edit_singleline(&mut self.fms_waypoint_input);
+                        if ui.button("Add Fix").clicked() {
+                            let needle = self.fms_waypoint_input.trim().to_ascii_uppercase();
+                            if let Some(fx) = self.nearby_fixes.iter().find(|f| f.ident.eq_ignore_ascii_case(&needle)) {
+                                self.fms_route.add_waypoint(&fx.ident, fx.lat_deg, fx.lon_deg, 3500.0);
+                            } else if let Some(nv) = self.nearby_navaids.iter().find(|n| n.ident.eq_ignore_ascii_case(&needle)) {
+                                self.fms_route.add_waypoint(&nv.ident, nv.lat_deg, nv.lon_deg, 3500.0);
+                            }
+                        }
+                    });
+                });
+            self.show_rendering_options = open;
+        }
+
+        // Classic X-Plane 10 Mouse-Yoke white crosshair box in center of viewport
+        if self.mouse_yoke_enabled {
+            let screen = self.egui_ctx.screen_rect();
+            let c = screen.center();
+            let box_rect = egui::Rect::from_center_size(c, egui::vec2(170.0, 170.0));
+            let painter = self.egui_ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("mouse_yoke_box"),
+            ));
+            painter.rect_stroke(
+                box_rect,
+                0.0,
+                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(240, 248, 255, 160)),
+            );
+            painter.line_segment(
+                [c - egui::vec2(8.0, 0.0), c + egui::vec2(8.0, 0.0)],
+                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(240, 248, 255, 180)),
+            );
+            painter.line_segment(
+                [c - egui::vec2(0.0, 8.0), c + egui::vec2(0.0, 8.0)],
+                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(240, 248, 255, 180)),
+            );
+        }
+
         // X-Plane 10 Flight Replay Bar (P)
         if self.replay_active {
             egui::TopBottomPanel::bottom("replay_bar").show(&self.egui_ctx, |ui| {
@@ -1658,6 +1782,7 @@ impl ApplicationHandler for OpenXPlaneApp {
                 if let (Some(surface), Some(renderer)) =
                     (self.surface.as_ref(), self.renderer.as_mut())
                 {
+                    renderer.shadows_enabled = self.shadows_enabled;
                     renderer.resize(new_size.width, new_size.height);
                     surface.configure(&renderer.device, &renderer.config);
                 }
@@ -1876,7 +2001,15 @@ impl ApplicationHandler for OpenXPlaneApp {
                     }
                 } else {
                     self.update_controls(dt);
+                    self.ai_traffic.step(dt);
                     let cur_pos = self.fdm.state.position_m;
+                    let (cur_lat, cur_lon) = self
+                        .runway_scene
+                        .projection
+                        .local_to_latlon(cur_pos.x, cur_pos.z);
+                    if let Some((fms_brg, _)) = self.fms_route.update_guidance(cur_lat, cur_lon) {
+                        self.fdm.autopilot.nav_bearing_deg = fms_brg;
+                    }
                     self.fdm.state.ground_elev_m =
                         self.runway_scene.sample_ground_y_local(cur_pos.x, cur_pos.z);
                     if let Some(rwy) = self.runway_scene.runways.first() {
@@ -1990,7 +2123,20 @@ impl ApplicationHandler for OpenXPlaneApp {
                     &self.controls,
                     self.orbit_angle + self.fdm.state.prop_angle_deg * 0.002,
                 );
-                // Render remote multiplayer peers as glowing cyan aircraft silhouettes
+                // Render remote multiplayer peers & live AI Traffic aircraft in 3D space
+                if self.ai_traffic.enabled {
+                    for ai in &self.ai_traffic.aircraft {
+                        let p = ai.position_m;
+                        let r = ai.orientation;
+                        let span = if ai.is_heavy { 24.0 } else { 6.0 };
+                        let len = if ai.is_heavy { 26.0 } else { 4.5 };
+                        let col = [0.98, 0.92, 0.72, 1.0];
+                        debug_lines.push((p + r * Vec3::new(-span, 0.0, 0.0), p + r * Vec3::new(span, 0.0, 0.0), col));
+                        debug_lines.push((p + r * Vec3::new(0.0, 0.0, -len), p + r * Vec3::new(0.0, 0.0, len), col));
+                        debug_lines.push((p + r * Vec3::new(-span, 0.0, 0.0), p + r * Vec3::new(-span, 2.0, 0.0), [1.0, 0.15, 0.15, 1.0]));
+                        debug_lines.push((p + r * Vec3::new(span, 0.0, 0.0), p + r * Vec3::new(span, 2.0, 0.0), [0.15, 1.0, 0.35, 1.0]));
+                    }
+                }
                 if let Some(mp) = self.mp_client.as_ref() {
                     for peer in mp.peers.values() {
                         let p = peer.position_m;
@@ -2005,6 +2151,7 @@ impl ApplicationHandler for OpenXPlaneApp {
                 if let (Some(surface), Some(renderer)) =
                     (self.surface.as_ref(), self.renderer.as_mut())
                 {
+                    renderer.shadows_enabled = self.shadows_enabled;
                     match surface.get_current_texture() {
                         Ok(frame) => {
                             let view = frame
@@ -2593,6 +2740,24 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 )
                 .expect("save b747_night_lit.png");
             log::info!("Saved b747_night_lit.png (B747-400 with *_LIT emissive cabin windows)");
+
+            // 7b. Boeing 747-400 3D Glass Cockpit (PFD + ND + 4-Engine EICAS)
+            let b747_eye = b747_acf.pilot_eye_m - b747_acf.cg_m;
+            let cam_747_cp = pb + rb * (b747_eye + Vec3::new(0.22, -0.04, 0.20));
+            let fwd_747_cp = rb * Vec3::new(0.05, -0.20, -1.0).normalize();
+            renderer
+                .render_to_png(
+                    cam_747_cp,
+                    cam_747_cp + fwd_747_cp * 30.0,
+                    pb,
+                    rb,
+                    &b747_dr,
+                    14.5,
+                    &[],
+                    &out_dir.join("b747_cockpit_glass.png"),
+                )
+                .expect("save b747_cockpit_glass.png");
+            log::info!("Saved b747_cockpit_glass.png (B747-400 3D glass cockpit PFD/ND/EICAS)");
         }
     }
 

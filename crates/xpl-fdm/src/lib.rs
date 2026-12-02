@@ -1,3 +1,6 @@
+pub mod fms;
+pub use fms::{AiAircraft, AiTrafficSystem, FmsRoute, FmsWaypoint};
+
 use glam::{Quat, Vec3};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -1474,6 +1477,25 @@ mod tests {
         assert!(fdm.systems.engine_running);
         assert!(fdm.systems.bus_volts >= 24.0);
         assert!(fdm.systems.hydraulic_psi >= 2500.0);
+    }
+
+    #[test]
+    fn fms_route_sequencing_and_ai_traffic() {
+        let mut route = FmsRoute::default();
+        route.add_waypoint("SEA", 47.435, -122.310, 3000.0);
+        route.add_waypoint("PAE", 47.920, -122.278, 5000.0);
+        assert_eq!(route.active().unwrap().ident, "SEA");
+
+        // Close to SEA (< 0.8 NM) -> automatically sequences to PAE
+        let (brg, dist) = route.update_guidance(47.436, -122.310).unwrap();
+        assert_eq!(route.active().unwrap().ident, "PAE");
+        assert!(dist > 20.0 && (brg < 20.0 || brg > 340.0));
+
+        let mut ai = AiTrafficSystem::around_airport();
+        assert_eq!(ai.aircraft.len(), 6);
+        let p0 = ai.aircraft[0].position_m;
+        ai.step(1.0);
+        assert!((ai.aircraft[0].position_m - p0).length() > 40.0);
     }
 }
 
