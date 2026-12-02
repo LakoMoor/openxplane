@@ -16,7 +16,7 @@ pub struct IsaAtmosphere {
 
 impl IsaAtmosphere {
     pub fn at_altitude_m(altitude_m: f32) -> Self {
-        let h = altitude_m.clamp(-500.0, 20_000.0);
+        let h = altitude_m.clamp(-500.0, 120_000.0);
         let t0 = 288.15_f32;
         let p0 = 101_325.0_f32;
         let g = 9.80665_f32;
@@ -27,11 +27,17 @@ impl IsaAtmosphere {
             let t = t0 - lapse * h;
             let p = p0 * (t / t0).powf(g / (r * lapse));
             (t, p)
-        } else {
+        } else if h <= 47_000.0 {
             let t11 = 216.65_f32;
             let p11 = 22_632.06_f32;
             let p = p11 * (-(g * (h - 11_000.0)) / (r * t11)).exp();
             (t11, p)
+        } else {
+            // Mesosphere & lower thermosphere up to 120 km Karman line
+            let t47 = 200.0_f32;
+            let p47 = 110.9_f32;
+            let p = p47 * (-(h - 47_000.0) / 7200.0).exp();
+            (t47, p)
         };
 
         let density = press / (r * temp);

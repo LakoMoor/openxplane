@@ -1,15 +1,18 @@
+use rodio::buffer::SamplesBuffer;
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-/// Real-time aircraft audio engine loading X-Plane 10 `sounds/engine/*.wav` loops
-/// and modulating pitch & gain from live RPM and throttle.
+/// Real-time aircraft audio engine loading X-Plane 10 `sounds/engine/*.wav` loops,
+/// modulating pitch & gain from live RPM/throttle, and synthesizing cockpit alerts.
 pub struct AudioEngine {
     _stream: Option<OutputStream>,
     handle: Option<OutputStreamHandle>,
     engine_sink: Option<Sink>,
     prop_sink: Option<Sink>,
+    last_alert_time: Instant,
     pub muted: bool,
     pub loaded_engine_wav: Option<String>,
     pub loaded_prop_wav: Option<String>,
@@ -17,12 +20,14 @@ pub struct AudioEngine {
 
 impl AudioEngine {
     pub fn new() -> Self {
+        let past = Instant::now() - Duration::from_secs(5);
         match OutputStream::try_default() {
             Ok((stream, handle)) => Self {
                 _stream: Some(stream),
                 handle: Some(handle),
                 engine_sink: None,
                 prop_sink: None,
+                last_alert_time: past,
                 muted: false,
                 loaded_engine_wav: None,
                 loaded_prop_wav: None,
@@ -34,6 +39,7 @@ impl AudioEngine {
                     handle: None,
                     engine_sink: None,
                     prop_sink: None,
+                    last_alert_time: past,
                     muted: true,
                     loaded_engine_wav: None,
                     loaded_prop_wav: None,
@@ -94,6 +100,64 @@ impl AudioEngine {
         }
         self.loaded_engine_wav = None;
         self.loaded_prop_wav = None;
+    }
+
+    /// Synthesize a classic Cessna/GA stall warning horn beep (rate-limited).
+    pub fn play_stall_warning(&mut self) {
+        self.play_tone(1180.0, 0.16, 0.18, Duration::from_millis(380));
+    }
+
+    /// Synthesize a GPWS approach/sink-rate alert tone (rate-limited).
+    pub fn play_gpws_beep(&mut self) {
+        self.play_tone(880.0, 0.22, 0.22, Duration::from_millis(900));
+    }
+
+    /// Synthesize a brief tire-chirp screech on runway touchdown.
+    pub fn play_touchdown_chirp(&mut self) {
+        if self.muted {
+            return;
+        }
+        let Some(handle) = self.handle.as_ref() else {
+            return;
+        };
+        let sr = 22_050u32;
+        let len = (sr as f32 * 0.14) as usize;
+        let mut samples = Vec::with_capacity(len);
+        for i in 0..len {
+            let t = i as f32 / sr as f32;
+            let env = (1.0 - t / 0.14).max(0.0);
+            let freq = 2400.0 - t * 6500.0;
+            let s = (t * freq * std::f32::consts::TAU).sin() * 0.65
+                + ((i as f32 * 13.7).sin() * 0.35);
+            samples.push(s * env * 0.18);
+        }
+        if let Ok(sink) = Sink::try_new(handle) {
+            sink.append(SamplesBuffer::new(1, sr, samples));
+            sink.detach();
+        }
+    }
+
+    fn play_tone(&mut self, freq_hz: f32, dur_sec: f32, gain: f32, cooldown: Duration) {
+        if self.muted || self.last_alert_time.elapsed() < cooldown {
+            return;
+        }
+        let Some(handle) = self.handle.as_ref() else {
+            return;
+        };
+        self.last_alert_time = Instant::now();
+        let sr = 22_050u32;
+        let len = (sr as f32 * dur_sec) as usize;
+        let mut samples = Vec::with_capacity(len);
+        for i in 0..len {
+            let t = i as f32 / sr as f32;
+            let env = (t / 0.01).min(1.0) * ((dur_sec - t) / 0.015).clamp(0.0, 1.0);
+            let s = (t * freq_hz * std::f32::consts::TAU).sin();
+            samples.push(s * env * gain);
+        }
+        if let Ok(sink) = Sink::try_new(handle) {
+            sink.append(SamplesBuffer::new(1, sr, samples));
+            sink.detach();
+        }
     }
 }
 

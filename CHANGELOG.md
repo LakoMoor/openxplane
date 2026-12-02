@@ -2,6 +2,14 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [0.5.0] - 2026-12-02
+
+### Added
+- **Karman Line Atmosphere (0..120 km), Rocket Propulsion & Space Sky (`xpl-world`, `xpl-fdm`, `shader.wgsl`)**: Extended `IsaAtmosphere` to 120 km near-vacuum, added vacuum-capable `EngineKind::Rocket` thrust + Orbital RCS attitude thrusters (`space_shuttle_orbital_rocket_and_rcs` test), and high-altitude orbital sky transition with glowing blue Earth limb & daytime stars (`space_shuttle_orbit.png`).
+- **Procedural Cockpit Audio Alerts (`xpl-audio`)**: Synthesized zero-dependency PCM `SamplesBuffer` cockpit alerts — stall warning horn (`play_stall_warning`), GPWS approach tone (`play_gpws_beep`), and runway touchdown tire chirp (`play_touchdown_chirp`).
+- **X-Plane `.fdr` Flight Data Recorder Export & Pilot Logbook (`xpl-config`, `xpl-app`)**: Export live `ReplayRecorder` telemetry to standard X-Plane `.fdr` format (`File -> Export Flight Data Recorder (.fdr)`), persistent `PilotLogbook` (`total_flight_sec`, `total_landings`, `max_mach`, `max_altitude_ft`) in `openxplane.toml`, and `logbook_and_fdr_export_roundtrip` test.
+- **Glider & Orbital GPU Showcases**: Added `space_shuttle_orbit.png` (Space Shuttle Endeavour at 55 km) and `ask21_glider_soaring.png` (Schleicher ASK 21 soaring over KSEA).
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

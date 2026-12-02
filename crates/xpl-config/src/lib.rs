@@ -4,6 +4,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Default)]
+pub struct PilotLogbook {
+    pub total_flight_sec: f32,
+    pub total_landings: u32,
+    pub max_mach: f32,
+    pub max_altitude_ft: f32,
+    pub aircraft_flown: u32,
+}
+
 #[derive(Debug, Clone)]
 pub struct UserProfile {
     pub profile_name: String,
@@ -19,6 +28,7 @@ pub struct UserProfile {
     pub mp_enabled: bool,
     pub mp_bind_addr: String,
     pub mp_peer_addr: String,
+    pub logbook: PilotLogbook,
 }
 
 impl Default for UserProfile {
@@ -37,6 +47,7 @@ impl Default for UserProfile {
             mp_enabled: false,
             mp_bind_addr: "0.0.0.0:49050".to_string(),
             mp_peer_addr: "127.0.0.1:49051".to_string(),
+            logbook: PilotLogbook::default(),
         }
     }
 }
@@ -83,6 +94,31 @@ impl UserProfile {
                 "mp_enabled" => p.mp_enabled = val == "true",
                 "mp_bind_addr" => p.mp_bind_addr = val.to_string(),
                 "mp_peer_addr" => p.mp_peer_addr = val.to_string(),
+                "total_flight_sec" => {
+                    if let Ok(f) = val.parse::<f32>() {
+                        p.logbook.total_flight_sec = f.max(0.0);
+                    }
+                }
+                "total_landings" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        p.logbook.total_landings = n;
+                    }
+                }
+                "max_mach" => {
+                    if let Ok(f) = val.parse::<f32>() {
+                        p.logbook.max_mach = f.max(0.0);
+                    }
+                }
+                "max_altitude_ft" => {
+                    if let Ok(f) = val.parse::<f32>() {
+                        p.logbook.max_altitude_ft = f.max(0.0);
+                    }
+                }
+                "aircraft_flown" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        p.logbook.aircraft_flown = n;
+                    }
+                }
                 _ => {}
             }
         }
@@ -105,7 +141,14 @@ impl UserProfile {
              audio_muted = {}\n\
              mp_enabled = {}\n\
              mp_bind_addr = \"{}\"\n\
-             mp_peer_addr = \"{}\"\n",
+             mp_peer_addr = \"{}\"\n\
+             \n\
+             [logbook]\n\
+             total_flight_sec = {:.1}\n\
+             total_landings = {}\n\
+             max_mach = {:.2}\n\
+             max_altitude_ft = {:.0}\n\
+             aircraft_flown = {}\n",
             self.profile_name,
             self.callsign,
             self.xplane_dir.display(),
@@ -119,6 +162,11 @@ impl UserProfile {
             self.mp_enabled,
             self.mp_bind_addr,
             self.mp_peer_addr,
+            self.logbook.total_flight_sec,
+            self.logbook.total_landings,
+            self.logbook.max_mach,
+            self.logbook.max_altitude_ft,
+            self.logbook.aircraft_flown,
         );
         fs::write(path, content)
     }
@@ -174,9 +222,84 @@ pub fn discover_liveries(aircraft_dir: &Path) -> Vec<String> {
     liveries
 }
 
+/// Single telemetry row for X-Plane `.fdr` (Flight Data Recorder) export.
+#[derive(Debug, Clone, Copy)]
+pub struct FdrSample {
+    pub time_sec: f32,
+    pub alt_ft_msl: f32,
+    pub ias_kts: f32,
+    pub pitch_deg: f32,
+    pub roll_deg: f32,
+    pub heading_deg: f32,
+    pub vsi_fpm: f32,
+}
+
+/// Export recorded flight frames to an X-Plane-compatible `.fdr` Flight Data Recorder file.
+pub fn export_fdr_file(
+    path: &Path,
+    aircraft_path: &str,
+    samples: &[FdrSample],
+) -> std::io::Result<()> {
+    let mut out = String::with_capacity(samples.len() * 72 + 256);
+    out.push_str("A\n2\n");
+    out.push_str(&format!("ACFT,{aircraft_path}\n"));
+    out.push_str("COMM,OpenXPlane Flight Data Recorder Export\n");
+    for s in samples {
+        out.push_str(&format!(
+            "DATA,{:.2},{:.1},{:.1},{:.2},{:.2},{:.1},{:.0}\n",
+            s.time_sec, s.alt_ft_msl, s.ias_kts, s.pitch_deg, s.roll_deg, s.heading_deg, s.vsi_fpm
+        ));
+    }
+    fs::write(path, out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logbook_and_fdr_export_roundtrip() {
+        let tmp_prof = std::env::temp_dir().join("openxplane_logbook_test.toml");
+        let mut p = UserProfile::default();
+        p.logbook.total_flight_sec = 420.5;
+        p.logbook.total_landings = 7;
+        p.logbook.max_mach = 1.42;
+        p.logbook.max_altitude_ft = 172_000.0;
+        p.logbook.aircraft_flown = 5;
+        p.save(&tmp_prof).expect("save logbook");
+        let loaded = UserProfile::load_or_default(&tmp_prof);
+        assert_eq!(loaded.logbook.total_landings, 7);
+        assert!((loaded.logbook.max_mach - 1.42).abs() < 0.01);
+        assert_eq!(loaded.logbook.aircraft_flown, 5);
+        let _ = fs::remove_file(&tmp_prof);
+
+        let tmp_fdr = std::env::temp_dir().join("openxplane_test.fdr");
+        let samples = vec![
+            FdrSample {
+                time_sec: 0.0,
+                alt_ft_msl: 433.0,
+                ias_kts: 0.0,
+                pitch_deg: 0.0,
+                roll_deg: 0.0,
+                heading_deg: 160.0,
+                vsi_fpm: 0.0,
+            },
+            FdrSample {
+                time_sec: 1.0,
+                alt_ft_msl: 450.0,
+                ias_kts: 65.0,
+                pitch_deg: 8.5,
+                roll_deg: 1.2,
+                heading_deg: 160.0,
+                vsi_fpm: 650.0,
+            },
+        ];
+        export_fdr_file(&tmp_fdr, "Cessna_172SP.acf", &samples).expect("export fdr");
+        let text = fs::read_to_string(&tmp_fdr).expect("read fdr");
+        assert!(text.starts_with("A\n2\nACFT,Cessna_172SP.acf\n"));
+        assert!(text.contains("DATA,1.00,450.0,65.0,8.50,1.20,160.0,650"));
+        let _ = fs::remove_file(&tmp_fdr);
+    }
 
     #[test]
     fn profile_roundtrip_and_real_scenery_packs() {

@@ -174,21 +174,31 @@ fn hash31(p: vec3<f32>) -> f32 {
 
 @fragment
 fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
-    let world_far = camera.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
-    let ray_dir = normalize(world_far.xyz / max(abs(world_far.w), 0.0001) - camera.camera_pos.xyz);
+    let world_mid = camera.inv_view_proj * vec4<f32>(in.ndc, 0.5, 1.0);
+    let ray_dir = normalize(world_mid.xyz / world_mid.w - camera.camera_pos.xyz);
     let sun_dir = normalize(camera.sun_dir.xyz);
     let daylight = clamp(camera.sun_color.w, 0.0, 1.0);
 
     let h = clamp(ray_dir.y, 0.0, 1.0);
+    // High-altitude orbital space transition (12 km -> 52 km Karman limb)
+    let space_blend = smoothstep(12000.0, 50000.0, camera.camera_pos.y);
+
     // Rayleigh zenith-to-horizon gradient
     let day_zenith = vec3<f32>(0.14, 0.39, 0.80);
     let night_zenith = vec3<f32>(0.015, 0.025, 0.065);
-    let zenith = mix(night_zenith, day_zenith, daylight);
-    let horizon = camera.fog_color.rgb;
-    var sky = mix(horizon, zenith, pow(h, 0.55));
+    let space_black = vec3<f32>(0.003, 0.005, 0.014);
+    let zenith = mix(mix(night_zenith, day_zenith, daylight), space_black, space_blend);
+    let horizon = mix(camera.fog_color.rgb, vec3<f32>(0.06, 0.28, 0.72), space_blend * 0.85);
+    var sky = mix(horizon, zenith, pow(h, mix(0.55, 0.24, space_blend)));
+
+    // Glowing electric-blue Earth atmospheric limb when in near-orbit
+    if space_blend > 0.05 {
+        let limb_band = exp(-abs(ray_dir.y + 0.02) * 18.0);
+        sky = sky + vec3<f32>(0.18, 0.56, 1.0) * limb_band * space_blend * 1.15;
+    }
 
     // Warm sunset / sunrise horizon band
-    let twilight = clamp(1.0 - abs(sun_dir.y - 0.08) * 5.0, 0.0, 1.0);
+    let twilight = clamp(1.0 - abs(sun_dir.y - 0.08) * 5.0, 0.0, 1.0) * (1.0 - space_blend);
     let sun_align = max(dot(ray_dir, sun_dir), 0.0);
     let horizon_band = exp(-h * 7.5);
     sky = sky + vec3<f32>(0.85, 0.38, 0.12) * twilight * horizon_band * (0.35 + 0.65 * pow(sun_align, 2.0));
@@ -200,15 +210,18 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
         sky = sky + camera.sun_color.rgb * (halo + disc) * clamp(daylight + 0.25, 0.0, 1.0);
     }
 
-    // Procedural twinkling night starfield
-    let night_vis = clamp((0.45 - daylight) * 2.6, 0.0, 1.0) * smoothstep(0.03, 0.22, ray_dir.y);
-    if night_vis > 0.01 {
+    // Procedural twinkling night & orbital starfield
+    let star_vis = max(
+        clamp((0.45 - daylight) * 2.6, 0.0, 1.0) * smoothstep(0.03, 0.22, ray_dir.y),
+        space_blend * smoothstep(-0.02, 0.14, ray_dir.y),
+    );
+    if star_vis > 0.01 {
         let cell = floor(ray_dir * 240.0);
         let rnd = hash31(cell);
         if rnd > 0.9945 {
             let twinkle = 0.72 + 0.28 * sin(camera.sun_dir.w * 2.5 + rnd * 900.0);
             let mag = (rnd - 0.9945) / 0.0055;
-            sky = sky + vec3<f32>(0.88, 0.92, 1.0) * mag * twinkle * night_vis * 1.45;
+            sky = sky + vec3<f32>(0.88, 0.92, 1.0) * mag * twinkle * star_vis * 1.45;
         }
     }
 

@@ -1047,13 +1047,26 @@ impl BladeElementFdm {
                         self.mass_kg * GRAVITY * 0.30 / (self.num_engines.max(1) as f32)
                     };
                     let total_max_n = per_eng_n * (self.num_engines as f32);
-                    let alt_scale = (rho / 1.225).powf(0.75);
-                    let ram_boost = if self.has_afterburner {
+                    let is_rocket = self.engine_kind == EngineKind::Rocket;
+                    // Rocket engines carry their own oxidizer (full vacuum thrust at Karman line!)
+                    let alt_scale = if is_rocket {
+                        1.0
+                    } else {
+                        (rho / 1.225).powf(0.75)
+                    };
+                    let ram_boost = if self.has_afterburner && !is_rocket {
                         1.0 + 0.42 * mach_cur.min(2.0)
                     } else {
                         1.0
                     };
                     let mut t_n = total_max_n * n1_frac.powf(1.6) * alt_scale * ram_boost;
+                    // Orbital Reaction Control System (RCS) attitude thrusters in upper atmosphere / vacuum
+                    if is_rocket && rho < 0.08 && !self.state.on_ground {
+                        let m_rcs = self.mass_kg * 2.2;
+                        torque_body.x += controls.pitch * m_rcs - omega.x * self.inertia_body.x * 3.5;
+                        torque_body.z -= controls.roll * m_rcs + omega.z * self.inertia_body.z * 3.5;
+                        torque_body.y -= controls.yaw * m_rcs + omega.y * self.inertia_body.y * 3.0;
+                    }
                     let ab_on = self.has_afterburner
                         && has_fuel
                         && controls.throttle > 0.90
@@ -1852,6 +1865,48 @@ mod tests {
             fdm.state.position_m.y > start_alt && max_vario > 0.5,
             "ASK21 glider should gain altitude in a 4.2 m/s thermal (start={start_alt:.1}m, end={:.1}m, max_vario={max_vario:.2} m/s)",
             fdm.state.position_m.y
+        );
+    }
+
+    #[test]
+    fn space_shuttle_orbital_rocket_and_rcs() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Space Ships/Space Shuttle/Orbiter.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Space Shuttle Orbiter");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        // Verify near-vacuum Karman atmosphere at 80 km
+        let atm_80k = IsaAtmosphere::at_altitude_m(80_000.0);
+        assert!(atm_80k.density_kg_m3 < 0.001, "80 km should be near-vacuum");
+
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+        fdm.engine_kind = EngineKind::Rocket;
+        fdm.state.position_m = Vec3::new(0.0, 60_000.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -900.0);
+        fdm.state.on_ground = false;
+        fdm.n1_pct = 98.0;
+
+        let ctrl = FlightControls {
+            throttle: 1.0,
+            pitch: 0.25,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        let v0 = fdm.state.velocity_world.length();
+        for _ in 0..(4 * 60) {
+            fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
+        }
+        assert!(
+            fdm.state.velocity_world.length() > v0 + 10.0,
+            "Space Shuttle rocket should accelerate in near-vacuum (v0={v0:.1}, v1={:.1})",
+            fdm.state.velocity_world.length()
         );
     }
 }

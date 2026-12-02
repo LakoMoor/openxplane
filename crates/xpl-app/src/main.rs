@@ -11,7 +11,10 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 use xpl_audio::AudioEngine;
-use xpl_config::{discover_liveries, load_scenery_packs, SceneryPackEntry, UserProfile};
+use xpl_config::{
+    discover_liveries, export_fdr_file, load_scenery_packs, FdrSample, SceneryPackEntry,
+    UserProfile,
+};
 use xpl_dataref::DataRefStore;
 use xpl_fdm::{AiTrafficSystem, BladeElementFdm, FlightControls, FmsRoute, ForceKind, FuelSelector};
 use xpl_formats::{
@@ -108,6 +111,8 @@ struct OpenXPlaneApp {
     show_aircraft_systems: bool,
     show_plugins_dialog: bool,
     show_rendering_options: bool,
+    show_logbook: bool,
+    was_on_ground: bool,
     shadows_enabled: bool,
     mouse_yoke_enabled: bool,
     fms_route: FmsRoute,
@@ -300,6 +305,8 @@ impl OpenXPlaneApp {
             show_aircraft_systems: false,
             show_plugins_dialog: false,
             show_rendering_options: false,
+            show_logbook: false,
+            was_on_ground: true,
             shadows_enabled: true,
             mouse_yoke_enabled: false,
             fms_route: {
@@ -753,6 +760,41 @@ impl OpenXPlaneApp {
                         self.replay_index = self.fdm.replay.len().saturating_sub(1);
                         ui.close_menu();
                     }
+                    if ui.button("Export Flight Data Recorder (.fdr)").clicked() {
+                        let fdr_path = self.profile_path.with_extension("fdr");
+                        let samples: Vec<FdrSample> = self
+                            .fdm
+                            .replay
+                            .frames
+                            .iter()
+                            .enumerate()
+                            .map(|(idx, f)| FdrSample {
+                                time_sec: idx as f32 / 60.0,
+                                alt_ft_msl: (f.position_m.y + self.runway_scene.elevation_m)
+                                    / 0.3048,
+                                ias_kts: f.ias_kts,
+                                pitch_deg: f.pitch_deg,
+                                roll_deg: f.roll_deg,
+                                heading_deg: f.heading_deg,
+                                vsi_fpm: f.vsi_fpm,
+                            })
+                            .collect();
+                        match export_fdr_file(&fdr_path, &self.profile.last_aircraft, &samples) {
+                            Ok(()) => {
+                                self.status_msg = format!(
+                                    "Exported {} frames to {}",
+                                    samples.len(),
+                                    fdr_path.display()
+                                );
+                            }
+                            Err(e) => {
+                                self.status_msg = format!("FDR export failed: {e}");
+                            }
+                        }
+                        ui.close_menu();
+                    }
+                    ui.checkbox(&mut self.show_logbook, "Pilot Logbook...");
+                    ui.separator();
                     if ui.button("Quit (Esc)").clicked() {
                         quit_req = true;
                         ui.close_menu();
@@ -1713,6 +1755,36 @@ impl OpenXPlaneApp {
             self.show_rendering_options = open;
         }
 
+        // Pilot Logbook Dialog
+        if self.show_logbook {
+            let mut open = self.show_logbook;
+            egui::Window::new("Pilot Logbook")
+                .open(&mut open)
+                .default_pos([440.0, 120.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.strong(format!("Pilot: {} ({})", self.profile.profile_name, self.profile.callsign));
+                    ui.separator();
+                    ui.monospace(format!(
+                        "Total Flight Time : {:.2} hrs ({:.0} s)",
+                        self.profile.logbook.total_flight_sec / 3600.0,
+                        self.profile.logbook.total_flight_sec
+                    ));
+                    ui.monospace(format!("Total Landings    : {}", self.profile.logbook.total_landings));
+                    ui.monospace(format!("Max Mach Reached  : M {:.2}", self.profile.logbook.max_mach));
+                    ui.monospace(format!(
+                        "Max Altitude MSL  : {:.0} ft",
+                        self.profile.logbook.max_altitude_ft
+                    ));
+                    ui.separator();
+                    if ui.button("Save Logbook to openxplane.toml").clicked() {
+                        let _ = self.profile.save(&self.profile_path);
+                        self.status_msg = "Pilot Logbook saved to openxplane.toml".to_string();
+                    }
+                });
+            self.show_logbook = open;
+        }
+
         // Classic X-Plane 10 Mouse-Yoke white crosshair box in center of viewport
         if self.mouse_yoke_enabled {
             let screen = self.egui_ctx.screen_rect();
@@ -2365,10 +2437,33 @@ impl ApplicationHandler for OpenXPlaneApp {
                 if let (Some(surface), Some(renderer)) =
                     (self.surface.as_ref(), self.renderer.as_mut())
                 {
-                    // Live GPWS altitude & sink-rate callouts on approach
+                    // Live GPWS altitude & sink-rate callouts + Procedural Audio Alerts + Logbook tracking
                     let agl_ft = self.fdm.state.altitude_agl_m() / 0.3048;
+                    let alt_msl_ft = self.fdm.state.altitude_msl_ft(self.runway_scene.elevation_m);
+                    if !self.fdm.state.on_ground {
+                        self.profile.logbook.total_flight_sec += 1.0 / 60.0;
+                        self.profile.logbook.max_mach =
+                            self.profile.logbook.max_mach.max(self.fdm.state.mach);
+                        self.profile.logbook.max_altitude_ft =
+                            self.profile.logbook.max_altitude_ft.max(alt_msl_ft);
+                        if self.fdm.state.aoa_deg > 14.5 && self.fdm.state.ias_kts > 25.0 {
+                            if let Some(audio) = self.audio.as_mut() {
+                                audio.play_stall_warning();
+                            }
+                        }
+                    } else if !self.was_on_ground {
+                        self.profile.logbook.total_landings += 1;
+                        if let Some(audio) = self.audio.as_mut() {
+                            audio.play_touchdown_chirp();
+                        }
+                    }
+                    self.was_on_ground = self.fdm.state.on_ground;
+
                     if !self.fdm.state.on_ground && self.fdm.state.vsi_fpm < -1800.0 && agl_ft < 500.0 {
                         self.gpws_callout = "PULL UP! SINK RATE".to_string();
+                        if let Some(audio) = self.audio.as_mut() {
+                            audio.play_gpws_beep();
+                        }
                     } else if !self.fdm.state.on_ground {
                         for &(thresh, label) in &[
                             (500.0, "FIVE HUNDRED"),
@@ -2379,6 +2474,9 @@ impl ApplicationHandler for OpenXPlaneApp {
                             if self.last_gpws_alt_ft >= thresh && agl_ft < thresh {
                                 self.gpws_callout = label.to_string();
                                 self.atc_log.push(format!("GPWS Callout: {label}"));
+                                if let Some(audio) = self.audio.as_mut() {
+                                    audio.play_gpws_beep();
+                                }
                             }
                         }
                     } else {
@@ -3218,6 +3316,74 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 h_fdm.state.altitude_agl_m(),
                 h_fdm.n1_pct
             );
+        }
+    }
+
+    // 11. Orbital Spaceflight: Space Shuttle Orbiter at 55 km above Earth's glowing blue limb & stars!
+    let shuttle_path = app
+        .xplane_dir
+        .join("Aircraft/Space Ships/Space Shuttle/Orbiter.acf");
+    if shuttle_path.is_file() {
+        if let Ok(sh_acf) = AcfAircraft::from_file(&shuttle_path) {
+            let sh_dir = shuttle_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&sh_acf, &sh_dir);
+            let mut sh_dr = DataRefStore::new();
+            for i in 0..4 {
+                sh_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 0.0);
+            }
+            let ps = Vec3::new(0.0, 55_000.0, 0.0);
+            let rs = Quat::from_rotation_y(0.55)
+                * Quat::from_rotation_x(0.18)
+                * Quat::from_rotation_z(-0.22);
+            let fwd_s = (rs * Vec3::NEG_Z).normalize_or_zero();
+            let right_s = (rs * Vec3::X).normalize_or_zero();
+            // Position camera slightly below Shuttle looking up into starry space with glowing blue Earth limb below
+            let cam_space = ps + fwd_s * 30.0 + right_s * 28.0 - Vec3::Y * 7.5;
+            renderer.visibility_m = 45_000.0;
+            renderer
+                .render_to_png(
+                    cam_space,
+                    ps + Vec3::Y * 3.0,
+                    ps,
+                    rs,
+                    &sh_dr,
+                    14.0,
+                    &[],
+                    &out_dir.join("space_shuttle_orbit.png"),
+                )
+                .expect("save space_shuttle_orbit.png");
+            log::info!("Saved space_shuttle_orbit.png (Space Shuttle Orbiter at 55 km Karman limb)");
+        }
+    }
+
+    // 12. Glider & Thermals: ASK21 Sailplane soaring above KSEA & Puget Sound!
+    let ask_path = app.xplane_dir.join("Aircraft/Gliders/ASK21/ASK21.acf");
+    if ask_path.is_file() {
+        if let Ok(ask_acf) = AcfAircraft::from_file(&ask_path) {
+            let ask_dir = ask_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&ask_acf, &ask_dir);
+            let ask_dr = DataRefStore::new();
+            let pg = Vec3::new(120.0, 320.0, -200.0);
+            let rg = Quat::from_rotation_y(-0.65)
+                * Quat::from_rotation_x(0.04)
+                * Quat::from_rotation_z(0.24);
+            let fwd_g = (rg * Vec3::NEG_Z).normalize_or_zero();
+            let right_g = (rg * Vec3::X).normalize_or_zero();
+            let cam_glider = pg + fwd_g * 12.0 + right_g * 14.5 + Vec3::Y * 3.8;
+            renderer.visibility_m = 25_000.0;
+            renderer
+                .render_to_png(
+                    cam_glider,
+                    pg + Vec3::Y * 0.4,
+                    pg,
+                    rg,
+                    &ask_dr,
+                    15.5,
+                    &[],
+                    &out_dir.join("ask21_glider_soaring.png"),
+                )
+                .expect("save ask21_glider_soaring.png");
+            log::info!("Saved ask21_glider_soaring.png (ASK21 glider thermal soaring over KSEA)");
         }
     }
 }
