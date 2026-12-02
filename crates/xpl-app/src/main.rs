@@ -2295,17 +2295,19 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
     for f in 0..24 {
         let t = f as f32 / 23.0;
         let phase = t * std::f32::consts::TAU;
-        let mut demo_ctrl = FlightControls::default();
-        demo_ctrl.roll = phase.sin() * 0.75;
-        demo_ctrl.pitch = (phase * 0.5).sin() * 0.55;
-        demo_ctrl.throttle = (t * 1.2).min(1.0);
-        demo_ctrl.mixture = 1.0 - (t * 0.35);
-        demo_ctrl.flaps = t;
-        demo_ctrl.pitch_trim = -0.3 + t * 0.6;
-        demo_ctrl.fuel_pump = (f / 4) % 2 == 0;
-        demo_ctrl.landing_light = f >= 8;
-        demo_ctrl.strobe_light = f >= 12;
-        demo_ctrl.pitot_heat = f >= 16;
+        let demo_ctrl = FlightControls {
+            roll: phase.sin() * 0.75,
+            pitch: (phase * 0.5).sin() * 0.55,
+            throttle: (t * 1.2).min(1.0),
+            mixture: 1.0 - (t * 0.35),
+            flaps: t,
+            pitch_trim: -0.3 + t * 0.6,
+            fuel_pump: (f / 4) % 2 == 0,
+            landing_light: f >= 8,
+            strobe_light: f >= 12,
+            pitot_heat: f >= 16,
+            ..Default::default()
+        };
         app.fdm
             .step(1.0 / 30.0, &demo_ctrl, app.runway_scene.elevation_m, &mut app.datarefs);
         let p_c = app.fdm.state.position_m;
@@ -2479,11 +2481,13 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
         let approach_pos = rwy.end1 - dir * 520.0 + Vec3::Y * 43.0;
         let approach_rot = glam::Quat::from_rotation_y(-rwy.heading_rad)
             * glam::Quat::from_rotation_x(-2.5_f32.to_radians());
-        let mut night_ctrl = FlightControls::default();
-        night_ctrl.landing_light = true;
-        night_ctrl.nav_light = true;
-        night_ctrl.beacon_light = true;
-        night_ctrl.strobe_light = true;
+        let night_ctrl = FlightControls {
+            landing_light: true,
+            nav_light: true,
+            beacon_light: true,
+            strobe_light: true,
+            ..Default::default()
+        };
         let mut night_lines = Vec::new();
         append_runway_lighting_lines(&mut night_lines, &app.runway_scene, approach_pos, 20.5);
         append_aircraft_light_lines(&mut night_lines, approach_pos, approach_rot, &night_ctrl, 0.1);

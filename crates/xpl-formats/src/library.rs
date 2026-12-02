@@ -80,7 +80,7 @@ impl SceneryLibrary {
             if self.entries.contains_key(&key) {
                 continue;
             }
-            let normalized_rel = rpath.replace('\\', "/").replace(':', "/");
+            let normalized_rel = rpath.replace(['\\', ':'], "/");
             let physical = pack_dir.join(&normalized_rel);
             if physical.is_file() {
                 self.entries.insert(key, physical);
@@ -100,7 +100,7 @@ impl SceneryLibrary {
     /// Checks relative to `pack_dir` first (for local custom scenery objects),
     /// then falls back to the global `library.txt` table.
     pub fn resolve(&self, virtual_path: &str, pack_dir: Option<&Path>) -> Option<PathBuf> {
-        let clean = virtual_path.replace('\\', "/").replace(':', "/");
+        let clean = virtual_path.replace(['\\', ':'], "/");
         if let Some(dir) = pack_dir {
             let local = dir.join(&clean);
             if local.is_file() {
@@ -114,7 +114,6 @@ impl SceneryLibrary {
 
 fn normalize_vpath(p: &str) -> String {
     p.trim()
-        .replace('\\', "/")
-        .replace(':', "/")
+        .replace(['\\', ':'], "/")
         .to_ascii_lowercase()
 }

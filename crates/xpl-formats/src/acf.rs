@@ -6,7 +6,7 @@ use thiserror::Error;
 
 pub const FT_TO_M: f32 = 0.3048;
 pub const LB_TO_KG: f32 = 0.45359237;
-pub const HP_TO_WATTS: f32 = 745.69987;
+pub const HP_TO_WATTS: f32 = 745.699_9;
 
 #[derive(Debug, Error)]
 pub enum AcfError {

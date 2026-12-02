@@ -153,8 +153,10 @@ impl Obj8Model {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
         let mut commands = Vec::new();
-        let mut pending_rot: Option<(Vec3, String, Option<f32>, Vec<(f32, f32)>)> = None;
-        let mut pending_trans: Option<(String, Option<f32>, Vec<(f32, Vec3)>)> = None;
+        type PendingRot = (Vec3, String, Option<f32>, Vec<(f32, f32)>);
+        type PendingTrans = (String, Option<f32>, Vec<(f32, Vec3)>);
+        let mut pending_rot: Option<PendingRot> = None;
+        let mut pending_trans: Option<PendingTrans> = None;
 
         for raw_line in content.lines() {
             let line = raw_line.trim();
@@ -533,7 +535,7 @@ impl Obj8Model {
                     };
                     let delta = p1.lerp(*p2, t);
                     if let Some(top) = mat_stack.last_mut() {
-                        *top = *top * Mat4::from_translation(delta);
+                        *top *= Mat4::from_translation(delta);
                     }
                 }
                 Obj8Command::AnimRotate {
@@ -555,8 +557,7 @@ impl Obj8Model {
                             _ => *r1_deg,
                         };
                         if let Some(top) = mat_stack.last_mut() {
-                            *top = *top
-                                * Mat4::from_axis_angle(*axis / axis_len, angle_deg.to_radians());
+                            *top *= Mat4::from_axis_angle(*axis / axis_len, angle_deg.to_radians());
                         }
                     }
                 }
@@ -576,8 +577,7 @@ impl Obj8Model {
                         }
                         let angle_deg = interp_scalar_keys(keys, val);
                         if let Some(top) = mat_stack.last_mut() {
-                            *top = *top
-                                * Mat4::from_axis_angle(*axis / axis_len, angle_deg.to_radians());
+                            *top *= Mat4::from_axis_angle(*axis / axis_len, angle_deg.to_radians());
                         }
                     }
                 }
@@ -595,7 +595,7 @@ impl Obj8Model {
                         }
                         let delta = interp_vec3_keys(keys, val);
                         if let Some(top) = mat_stack.last_mut() {
-                            *top = *top * Mat4::from_translation(delta);
+                            *top *= Mat4::from_translation(delta);
                         }
                     }
                 }

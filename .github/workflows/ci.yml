@@ -17,12 +17,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - name: Install Linux audio/window deps
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libwayland-dev libxkbcommon-dev
-      - name: Check workspace
-        run: cargo check --workspace
+      - name: Clippy lints (zero warnings)
+        run: cargo clippy --workspace -- -D warnings
       - name: Run unit tests
         run: cargo test --workspace
 

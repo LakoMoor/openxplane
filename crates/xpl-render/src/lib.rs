@@ -1061,7 +1061,7 @@ impl SceneRenderer {
 
         let mut verts: Vec<Vertex> = Vec::new();
         let mut idxs: Vec<u32> = Vec::new();
-        let mut seed: u64 = 0xC10D_5EED_42;
+        let mut seed: u64 = 0x00C1_0D5E_ED42;
         let mut next_f = || -> f32 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             ((seed >> 33) as f32) / (u32::MAX as f32)
