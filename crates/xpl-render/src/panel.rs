@@ -275,6 +275,25 @@ impl DynamicCockpitPanel {
                 }
             }
         }
+        // Crisp 12-hour white calibration tick marks & green operating arc
+        for tick in 0..12 {
+            let a = (tick as f32 / 12.0) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let r_in = (r - 12) as f32;
+            let r_out = (r - 6) as f32;
+            let tc = if (2..=7).contains(&tick) {
+                [74, 222, 128, 255]
+            } else {
+                [220, 228, 236, 255]
+            };
+            self.draw_line(
+                cx + (a.cos() * r_in) as i32,
+                cy + (a.sin() * r_in) as i32,
+                cx + (a.cos() * r_out) as i32,
+                cy + (a.sin() * r_out) as i32,
+                1,
+                tc,
+            );
+        }
         // Tick marks
         for t in 0..12 {
             let ang = (-225.0 + (t as f32 / 11.0) * 270.0).to_radians();

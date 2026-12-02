@@ -106,25 +106,31 @@ pub fn tick_xplm(dt: f32, store: &mut DataRefStore) {
     }
 }
 
+/// Return X-Plane 10.51 / XPLM 2.10 version numbers.
+///
+/// # Safety
+/// Non-null output pointers must be valid, aligned, and writable.
 #[no_mangle]
-pub extern "C" fn XPLMGetVersions(
+pub unsafe extern "C" fn XPLMGetVersions(
     out_xplane_version: *mut c_int,
     out_xplm_version: *mut c_int,
     out_host_id: *mut c_int,
 ) {
-    unsafe {
-        if !out_xplane_version.is_null() {
-            *out_xplane_version = 10510; // X-Plane 10.51 compatible
-        }
-        if !out_xplm_version.is_null() {
-            *out_xplm_version = 210; // XPLM 2.10
-        }
-        if !out_host_id.is_null() {
-            *out_host_id = 1; // X-Plane
-        }
+    if !out_xplane_version.is_null() {
+        *out_xplane_version = 10510; // X-Plane 10.51 compatible
+    }
+    if !out_xplm_version.is_null() {
+        *out_xplm_version = 210; // XPLM 2.10
+    }
+    if !out_host_id.is_null() {
+        *out_host_id = 1; // X-Plane
     }
 }
 
+/// Find or register a DataRef handle by NUL-terminated C string name.
+///
+/// # Safety
+/// `in_name` must be null or point to a valid NUL-terminated UTF-8 C string.
 #[no_mangle]
 pub unsafe extern "C" fn XPLMFindDataRef(in_name: *const c_char) -> XPLMDataRef {
     if in_name.is_null() {
@@ -215,6 +221,10 @@ pub extern "C" fn XPLMUnregisterFlightLoopCallback(
     }
 }
 
+/// Find or register an X-Plane command handle by NUL-terminated C string name.
+///
+/// # Safety
+/// `in_name` must be null or point to a valid NUL-terminated UTF-8 C string.
 #[no_mangle]
 pub unsafe extern "C" fn XPLMFindCommand(in_name: *const c_char) -> XPLMCommandRef {
     if in_name.is_null() {
@@ -343,6 +353,10 @@ pub struct LoadedXplPlugin {
 }
 
 impl LoadedXplPlugin {
+    /// Dynamically open a native `.xpl` plugin and invoke `XPluginStart`.
+    ///
+    /// # Safety
+    /// Executes foreign C code inside the target shared library.
     #[cfg(unix)]
     pub unsafe fn load(path: &Path) -> Result<Self, String> {
         let cpath = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
@@ -413,7 +427,7 @@ mod tests {
         let mut xp_ver = 0;
         let mut xplm_ver = 0;
         let mut host_id = 0;
-        XPLMGetVersions(&mut xp_ver, &mut xplm_ver, &mut host_id);
+        unsafe { XPLMGetVersions(&mut xp_ver, &mut xplm_ver, &mut host_id) };
         assert_eq!(xp_ver, 10510);
         assert_eq!(xplm_ver, 210);
 

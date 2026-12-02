@@ -737,6 +737,69 @@ impl SceneRenderer {
             }
         }
 
+        // Also generate realistic arterial highway & city avenue ribbons following DSF terrain
+        // around the airport perimeter & urban districts (I-5 / SR-99 / SR-518 corridors)
+        let emit_local_road = |verts: &mut Vec<Vertex>,
+                               idxs: &mut Vec<u32>,
+                               seg_count: &mut usize,
+                               p0: (f32, f32),
+                               p1: (f32, f32),
+                               half_w: f32| {
+            let steps = 24usize;
+            for s in 0..steps {
+                let t0 = s as f32 / steps as f32;
+                let t1 = (s + 1) as f32 / steps as f32;
+                let ax = p0.0 + (p1.0 - p0.0) * t0;
+                let az = p0.1 + (p1.1 - p0.1) * t0;
+                let bx = p0.0 + (p1.0 - p0.0) * t1;
+                let bz = p0.1 + (p1.1 - p0.1) * t1;
+                let msl = scene.sample_elevation_msl((ax + bx) * 0.5, (az + bz) * 0.5);
+                if msl <= 4.0 {
+                    continue;
+                }
+                let ay = scene.sample_ground_y_local(ax, az) + 0.22;
+                let by = scene.sample_ground_y_local(bx, bz) + 0.22;
+                let edge = Vec3::new(bx - ax, 0.0, bz - az);
+                let len = edge.length().max(1.0);
+                let right = Vec3::new(-edge.z / len, 0.0, edge.x / len) * half_w;
+                let a = Vec3::new(ax, ay, az);
+                let b = Vec3::new(bx, by, bz);
+                let base = verts.len() as u32;
+                let col = [0.24, 0.25, 0.27, 1.0];
+                for (pt, uv) in [
+                    (a - right, [0.0, 0.0]),
+                    (a + right, [1.0, 0.0]),
+                    (b + right, [1.0, len / 22.0]),
+                    (b - right, [0.0, len / 22.0]),
+                ] {
+                    verts.push(Vertex {
+                        position: pt.to_array(),
+                        normal: [0.0, 1.0, 0.0],
+                        uv,
+                        color: col,
+                    });
+                }
+                idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                *seg_count += 1;
+            }
+        };
+
+        // Main N-S highways (east & west of KSEA) + E-W urban avenues
+        for &(x0, z0, x1, z1, hw) in &[
+            (820.0, -3200.0, 920.0, 3200.0, 14.0),
+            (1320.0, -3200.0, 1520.0, 3200.0, 18.0),
+            (1950.0, -2800.0, 2050.0, 2800.0, 12.0),
+            (-1050.0, -2600.0, -1150.0, 2600.0, 12.0),
+            (750.0, -1400.0, 2600.0, -1300.0, 12.0),
+            (750.0, -500.0, 2600.0, -450.0, 11.0),
+            (750.0, 450.0, 2600.0, 520.0, 11.0),
+            (750.0, 1350.0, 2600.0, 1420.0, 12.0),
+            (-2200.0, -900.0, -900.0, -850.0, 10.0),
+            (-2200.0, 600.0, -900.0, 650.0, 10.0),
+        ] {
+            emit_local_road(&mut verts, &mut idxs, &mut seg_count, (x0, z0), (x1, z1), hw);
+        }
+
         if !verts.is_empty() {
             let road_bg = load_image_texture_bg(
                 &self.device,
@@ -2476,13 +2539,14 @@ fn append_extruded_facade(
         return;
     }
     let palette = [
-        [0.98, 0.98, 0.98, 1.0],
-        [0.94, 0.92, 0.89, 1.0],
-        [0.90, 0.93, 0.96, 1.0],
-        [0.96, 0.94, 0.90, 1.0],
+        [0.92, 0.88, 0.84, 1.0], // warm stone / concrete
+        [0.86, 0.68, 0.56, 1.0], // terracotta / red-brick apartment block
+        [0.78, 0.84, 0.90, 1.0], // glass office tower
+        [0.95, 0.92, 0.85, 1.0], // cream / beige commercial
+        [0.80, 0.60, 0.48, 1.0], // brick mid-rise
     ];
     let wall_col = palette[variant % palette.len()];
-    let roof_col = [0.46, 0.48, 0.51, 1.0];
+    let roof_col = [0.38, 0.40, 0.43, 1.0];
 
     let n = ring.len();
     for i in 0..n {

@@ -2411,13 +2411,13 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
         app.fdm.state.roll_deg
     );
 
-    // 3b. Reference-style Cessna 172SP City Flyover (dense textured skyline, 4500 trees, textured KSEA)
-    let city_pos = Vec3::new(580.0, 95.0, -520.0);
-    let city_rot = glam::Quat::from_rotation_y(-2.15)
-        * glam::Quat::from_rotation_z(-12.0_f32.to_radians())
-        * glam::Quat::from_rotation_x(3.0_f32.to_radians());
-    let cam_city = city_pos + Vec3::new(-10.5, 2.5, 9.5);
-    let target_city = city_pos + Vec3::new(6.0, -1.8, -4.5);
+    // 3b. Reference-style Cessna 172SP City Flyover (dense terracotta/glass skyline, highways, 4500 trees, textured KSEA)
+    let city_pos = Vec3::new(980.0, 115.0, -320.0);
+    let city_rot = glam::Quat::from_rotation_y(-1.95)
+        * glam::Quat::from_rotation_z(-14.0_f32.to_radians())
+        * glam::Quat::from_rotation_x(2.0_f32.to_radians());
+    let cam_city = city_pos + Vec3::new(-9.5, 2.2, 8.2);
+    let target_city = city_pos + Vec3::new(5.5, -1.8, -3.8);
     renderer
         .render_to_png(
             cam_city,
@@ -2431,6 +2431,28 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
         )
         .expect("save ksea_city_flyover.png");
     log::info!("Saved ksea_city_flyover.png (Cessna 172SP over dense textured Seattle/KSEA skyline)");
+
+    // 3c. Reference-style In-Flight 3D Cockpit over Puget Sound coastline, highways & city
+    let eye_rel = app.acf.pilot_eye_m - app.acf.cg_m;
+    let cp_pos = Vec3::new(620.0, 260.0, -220.0);
+    let cp_rot = glam::Quat::from_rotation_y(-1.45)
+        * glam::Quat::from_rotation_z(-11.0_f32.to_radians())
+        * glam::Quat::from_rotation_x(-2.0_f32.to_radians());
+    let cp_cam = cp_pos + cp_rot * (eye_rel + Vec3::new(0.08, -0.02, 0.22));
+    let cp_fwd = cp_rot * Vec3::new(0.06, -0.14, -1.0).normalize();
+    renderer
+        .render_to_png(
+            cp_cam,
+            cp_cam + cp_fwd * 40.0,
+            cp_pos,
+            cp_rot,
+            &app.datarefs,
+            13.5,
+            &[],
+            &out_dir.join("cockpit_inflight.png"),
+        )
+        .expect("save cockpit_inflight.png");
+    log::info!("Saved cockpit_inflight.png (In-flight 3D cockpit over KSEA & Puget Sound)");
 
     // 4. Live 3D aerodynamic force vectors view (Lift/Drag/Thrust)
     let force_lines = build_force_lines(&app.fdm);

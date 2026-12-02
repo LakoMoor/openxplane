@@ -40,10 +40,10 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 | ![3D Cockpit Switches GIF](docs/assets/screenshots/cockpit_switches.gif) | ![KSEA Takeoff Climb GIF](docs/assets/screenshots/takeoff_climb.gif) |
 | *Raycasted `ATTR_manip_*` yokes, throttle, mixture, flaps & switches* | *Real-time takeoff roll, rotation & climb over `+47-123.dsf`* |
 
-| 3D Cockpit with Garmin GNS 430 & Live Panel | Cessna 172SP over Textured Seattle / KSEA |
+| In-Flight 3D Cockpit with Garmin GNS 430 | Cessna 172SP over Textured Seattle / KSEA |
 | :---: | :---: |
-| ![3D Cockpit View](docs/assets/screenshots/cockpit_view.png) | ![KSEA City Flyover](docs/assets/screenshots/ksea_city_flyover.png) |
-| *Dynamic `Panel.png`, Six-Pack, GNS 430 GPS & textured KSEA outside* | *`apt_tmp_wet.dds` terrain, 742+ autogen buildings & 4,500 `.for` trees* |
+| ![In-Flight 3D Cockpit](docs/assets/screenshots/cockpit_inflight.png) | ![KSEA City Flyover](docs/assets/screenshots/ksea_city_flyover.png) |
+| *Calibrated Six-Pack, GNS 430 GPS, highways, trees & clouds outside* | *`apt_tmp_wet.dds` terrain, highways, 742+ buildings & 4,500 `.for` trees* |
 
 | Boeing 747-400 Takeoff (4× Turbofan + Retract Gear) | Bell 206 JetRanger Helicopter Hover |
 | :---: | :---: |
