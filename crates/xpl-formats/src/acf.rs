@@ -121,6 +121,9 @@ pub struct AcfAircraft {
     pub has_retract_gear: bool,
     pub is_helicopter: bool,
     pub has_afterburner: bool,
+    pub has_vtol: bool,
+    pub is_seaplane: bool,
+    pub is_glider: bool,
     pub design_prop_rpm: f32,
     pub wings: Vec<AcfWing>,
     pub gears: Vec<AcfGear>,
@@ -195,7 +198,8 @@ impl AcfAircraft {
             get_f32("acf/_pe_xyz/2", 3.5) * FT_TO_M,
         );
 
-        let num_engines = get_i32("acf/_num_engn", 1).max(1) as usize;
+        let raw_num_engines = get_i32("acf/_num_engn", 1).max(0) as usize;
+        let num_engines = raw_num_engines.max(1);
         let engine_kind = EngineKind::from_acf_type(&get_str("_engn/0/_type"));
         let max_power_hp = get_f32("acf/_power_max_limit", 180.0).max(50.0);
         let max_power_watts = max_power_hp * HP_TO_WATTS;
@@ -207,6 +211,9 @@ impl AcfAircraft {
         let eng0_raw = get_str("_engn/0/_type");
         let has_afterburner = eng0_raw.eq_ignore_ascii_case("JET_LOB")
             || get_f32("acf/_ab_max", 0.0) > 100.0;
+        let has_vtol = get_i32("acf/_vect_EQ", 0) != 0;
+        let is_seaplane = get_i32("acf/_start_on_water", 0) != 0;
+        let is_glider = raw_num_engines == 0 && !is_helicopter;
         let design_prop_rpm = get_f32("_prop/0/_des_rpm_prp", 2550.0).max(1000.0);
 
         // Extract wings (indices 8..56 are aerodynamic surfaces; 0..7 are propellers/rotors)
@@ -358,6 +365,9 @@ impl AcfAircraft {
             has_retract_gear,
             is_helicopter,
             has_afterburner,
+            has_vtol,
+            is_seaplane,
+            is_glider,
             design_prop_rpm,
             wings,
             gears,

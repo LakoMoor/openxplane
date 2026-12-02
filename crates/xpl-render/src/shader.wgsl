@@ -1,10 +1,11 @@
 struct CameraUniform {
     view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
     light_view_proj: mat4x4<f32>,
     sun_dir: vec4<f32>,      // xyz = sun dir, w = time_sec
     camera_pos: vec4<f32>,   // xyz = cam pos, w = shadows_enabled (0 or 1)
     sun_color: vec4<f32>,    // rgb = sun col, w = daylight (0..1)
-    fog_color: vec4<f32>,
+    fog_color: vec4<f32>,    // rgb = fog col, w = fog density
 };
 
 struct ModelUniform {
@@ -144,4 +145,72 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_unlit(in: VertexOutput) -> @location(0) vec4<f32> {
     return in.color;
+}
+
+struct SkyOutput {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs_sky(@builtin(vertex_index) vid: u32) -> SkyOutput {
+    var pts = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    var out: SkyOutput;
+    let p = pts[vid];
+    out.pos = vec4<f32>(p, 0.9999, 1.0);
+    out.ndc = p;
+    return out;
+}
+
+fn hash31(p: vec3<f32>) -> f32 {
+    let q = fract(p * 0.1031);
+    let d = dot(q, q.yzx + vec3<f32>(33.33));
+    return fract((q.x + q.y) * d);
+}
+
+@fragment
+fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
+    let world_far = camera.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+    let ray_dir = normalize(world_far.xyz / max(abs(world_far.w), 0.0001) - camera.camera_pos.xyz);
+    let sun_dir = normalize(camera.sun_dir.xyz);
+    let daylight = clamp(camera.sun_color.w, 0.0, 1.0);
+
+    let h = clamp(ray_dir.y, 0.0, 1.0);
+    // Rayleigh zenith-to-horizon gradient
+    let day_zenith = vec3<f32>(0.14, 0.39, 0.80);
+    let night_zenith = vec3<f32>(0.015, 0.025, 0.065);
+    let zenith = mix(night_zenith, day_zenith, daylight);
+    let horizon = camera.fog_color.rgb;
+    var sky = mix(horizon, zenith, pow(h, 0.55));
+
+    // Warm sunset / sunrise horizon band
+    let twilight = clamp(1.0 - abs(sun_dir.y - 0.08) * 5.0, 0.0, 1.0);
+    let sun_align = max(dot(ray_dir, sun_dir), 0.0);
+    let horizon_band = exp(-h * 7.5);
+    sky = sky + vec3<f32>(0.85, 0.38, 0.12) * twilight * horizon_band * (0.35 + 0.65 * pow(sun_align, 2.0));
+
+    // Glowing Sun disc + Mie scattering halo
+    if sun_dir.y > -0.08 {
+        let halo = pow(sun_align, 18.0) * 0.42 + pow(sun_align, 180.0) * 0.9;
+        let disc = smoothstep(0.99945, 0.99985, sun_align) * 2.4;
+        sky = sky + camera.sun_color.rgb * (halo + disc) * clamp(daylight + 0.25, 0.0, 1.0);
+    }
+
+    // Procedural twinkling night starfield
+    let night_vis = clamp((0.45 - daylight) * 2.6, 0.0, 1.0) * smoothstep(0.03, 0.22, ray_dir.y);
+    if night_vis > 0.01 {
+        let cell = floor(ray_dir * 240.0);
+        let rnd = hash31(cell);
+        if rnd > 0.9945 {
+            let twinkle = 0.72 + 0.28 * sin(camera.sun_dir.w * 2.5 + rnd * 900.0);
+            let mag = (rnd - 0.9945) / 0.0055;
+            sky = sky + vec3<f32>(0.88, 0.92, 1.0) * mag * twinkle * night_vis * 1.45;
+        }
+    }
+
+    return vec4<f32>(sky, 1.0);
 }

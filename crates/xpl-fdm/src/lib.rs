@@ -31,6 +31,8 @@ pub struct FlightControls {
     pub speedbrakes: f32,
     /// Reverse thrust toggle (active on ground for jets/turboprops)
     pub reverse_thrust: bool,
+    /// VTOL thrust vectoring nozzle angle (0.0 forward .. 1.0 vertical hover 90°)
+    pub vector_ratio: f32,
     /// 0.0 to 1.0
     pub brakes: f32,
     /// Pitch trim (-0.5 to +0.5)
@@ -62,6 +64,7 @@ impl Default for FlightControls {
             gear_down: true,
             speedbrakes: 0.0,
             reverse_thrust: false,
+            vector_ratio: 0.0,
             brakes: 0.5,
             pitch_trim: 0.05,
             canopy_open: 0.0,
@@ -189,6 +192,8 @@ pub struct WeatherState {
     pub turbulence: f32,
     /// Meteorological visibility in meters (400..45000)
     pub visibility_m: f32,
+    /// Peak convective thermal updraft strength in m/s (for glider soaring)
+    pub thermal_lift_mps: f32,
 }
 
 impl Default for WeatherState {
@@ -200,6 +205,7 @@ impl Default for WeatherState {
             precipitation: 0.0,
             turbulence: 0.0,
             visibility_m: 20_000.0,
+            thermal_lift_mps: 0.0,
         }
     }
 }
@@ -351,6 +357,10 @@ pub struct FlightState {
     pub g_load: f32,
     /// True when supersonic fighter afterburner is lit
     pub afterburner_active: bool,
+    /// Variometer vertical speed in m/s (for gliders & climb rate)
+    pub vario_mps: f32,
+    /// True when seaplane hull is floating/hydroplaning on water
+    pub on_water: bool,
 }
 
 impl FlightState {
@@ -440,6 +450,9 @@ pub struct BladeElementFdm {
     pub max_reverse_ratio: f32,
     pub has_retract_gear: bool,
     pub has_afterburner: bool,
+    pub has_vtol: bool,
+    pub is_seaplane: bool,
+    pub is_glider: bool,
     pub is_helicopter: bool,
     pub gear_deploy_ratio: f32,
     pub n1_pct: f32,
@@ -575,6 +588,8 @@ impl BladeElementFdm {
             mach: 0.0,
             g_load: 1.0,
             afterburner_active: false,
+            vario_mps: 0.0,
+            on_water: false,
         };
 
         Self {
@@ -591,6 +606,9 @@ impl BladeElementFdm {
             max_reverse_ratio: acf.max_reverse_ratio,
             has_retract_gear: acf.has_retract_gear,
             has_afterburner: acf.has_afterburner,
+            has_vtol: acf.has_vtol,
+            is_seaplane: acf.is_seaplane,
+            is_glider: acf.is_glider,
             is_helicopter: acf.is_helicopter,
             gear_deploy_ratio: 1.0,
             n1_pct: 22.0,
@@ -622,7 +640,20 @@ impl BladeElementFdm {
         self.state.omega_body = Vec3::ZERO;
         self.state.prop_rpm = 750.0;
         self.state.on_ground = true;
+        self.state.on_water = false;
         self.state.ground_elev_m = ground_elev_m;
+        self.update_telemetry(0.0);
+    }
+
+    /// Launch a glider via ground winch to 300m AGL at 34 m/s (~66 KIAS) in smooth soaring trim.
+    pub fn winch_launch(&mut self) {
+        self.state.position_m.y = self.state.ground_elev_m + 300.0;
+        let fwd = self.state.orientation * Vec3::NEG_Z;
+        let flat_fwd = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+        self.state.velocity_world = flat_fwd * 34.0 + Vec3::Y * 2.5;
+        self.state.omega_body = Vec3::ZERO;
+        self.state.on_ground = false;
+        self.state.on_water = false;
         self.update_telemetry(0.0);
     }
 
@@ -813,7 +844,14 @@ impl BladeElementFdm {
         } else {
             Vec3::ZERO
         };
-        let wind_world = self.weather.wind_velocity_world() + turb_gust;
+        let thermal_up = if self.weather.thermal_lift_mps > 0.05 && !self.state.on_ground {
+            let p = self.state.position_m;
+            let cell = ((p.x * 0.0018).cos() * (p.z * 0.0018).cos() + 1.0) * 0.5;
+            self.weather.thermal_lift_mps * (0.45 + 0.55 * cell)
+        } else {
+            0.0
+        };
+        let wind_world = self.weather.wind_velocity_world() + turb_gust + Vec3::Y * thermal_up;
         // Air-relative velocity of the aircraft in body coordinates
         let v_body = q_inv * (self.state.velocity_world - wind_world);
         let omega = self.state.omega_body;
@@ -925,7 +963,7 @@ impl BladeElementFdm {
             0.0
         };
         let sb_cd = 1.8 * controls.speedbrakes.clamp(0.0, 1.0);
-        let base_cd = if self.has_afterburner { 0.08 } else { 0.65 };
+        let base_cd = if self.has_afterburner || self.is_glider { 0.08 } else { 0.65 };
         if speed > 0.1 {
             let cd_area = (base_cd + gear_cd + sb_cd + wave_cd) * size_scale;
             let f_parasitic = -v_body * (0.5 * rho * speed * cd_area);
@@ -966,7 +1004,11 @@ impl BladeElementFdm {
         } else {
             0.0
         };
-        let (thrust_n, burn_rate) = if self.is_helicopter {
+        let (thrust_n, burn_rate) = if self.is_glider {
+            self.state.prop_rpm = 0.0;
+            self.state.afterburner_active = false;
+            (0.0, 0.0)
+        } else if self.is_helicopter {
             // Helicopter Main Rotor (Collective = throttle, Cyclic = pitch/roll, Tail Rotor = yaw)
             let target_rpm = if has_fuel { 395.0 } else { 0.0 };
             self.state.prop_rpm += (target_rpm - self.state.prop_rpm) * (2.5 * dt).min(1.0);
@@ -1050,7 +1092,31 @@ impl BladeElementFdm {
                 }
             }
         };
-        force_body.z -= thrust_n;
+        let vtol_angle = if self.has_vtol {
+            controls.vector_ratio.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+        if self.has_vtol && vtol_angle > 0.05 {
+            // Vector jet exhaust from horizontal (-Z) to vertical (+Y) for VTOL hover & STOVL
+            let hover_boost = if self.has_vtol {
+                let min_hover_n = self.mass_kg * GRAVITY * 1.32;
+                let n1_frac = ((self.n1_pct - 20.0) / 80.0).clamp(0.0, 1.0);
+                thrust_n.max(min_hover_n * n1_frac.powf(1.4))
+            } else {
+                thrust_n
+            };
+            force_body.z -= hover_boost * vtol_angle.cos();
+            force_body.y += hover_boost * vtol_angle.sin();
+            // Reaction Control System (RCS) puff-jets for hover attitude authority
+            let rcs_blend = (vtol_angle / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0);
+            let m_rcs = self.mass_kg * 3.2 * rcs_blend;
+            torque_body.x += controls.pitch * m_rcs - omega.x * self.inertia_body.x * 6.0 * rcs_blend;
+            torque_body.z -= controls.roll * m_rcs + omega.z * self.inertia_body.z * 6.0 * rcs_blend;
+            torque_body.y -= controls.yaw * m_rcs + omega.y * self.inertia_body.y * 5.0 * rcs_blend;
+        } else {
+            force_body.z -= thrust_n;
+        }
 
         self.state.fuel_flow_kg_s = burn_rate;
         self.state.fuel_kg = (self.state.fuel_kg - burn_rate * dt).max(0.0);
@@ -1069,57 +1135,84 @@ impl BladeElementFdm {
         let gravity_world = Vec3::new(0.0, -GRAVITY * self.mass_kg, 0.0);
         let mut force_world = self.state.orientation * force_body + gravity_world;
 
-        // 5. Landing gear ground contact
+        // 5. Landing gear ground contact OR Seaplane water buoyancy & hydroplaning
         let mut on_ground = false;
+        let mut on_water = false;
         let ground_y = self.state.ground_elev_m;
-        for gear in &mut self.gears {
-            let wheel_offset_world = self.state.orientation * gear.wheel_rel_cg;
-            let wheel_pos_world = self.state.position_m + wheel_offset_world;
-            gear.steer_deg = if gear.max_steer_deg > 1.0 {
-                controls.yaw * gear.max_steer_deg
-            } else {
-                0.0
-            };
-            if wheel_pos_world.y < ground_y {
-                on_ground = true;
-                let pen = (ground_y - wheel_pos_world.y).min(0.6);
-                gear.compression_m = pen;
-                let vel_wheel_world = self.state.velocity_world
-                    + (self.state.orientation * omega.cross(gear.wheel_rel_cg));
+        if self.is_seaplane && ground_y <= 0.15 {
+            // Hull keel sits ~gear_rest_height_m below CG; float on Puget Sound water surface
+            let hull_y = self.state.position_m.y - self.gear_rest_height_m;
+            if hull_y < ground_y + 0.35 {
+                on_water = true;
+                let draft = (ground_y + 0.35 - hull_y).clamp(0.0, 2.0);
+                let f_buoy = self.mass_kg * GRAVITY * (2.6 * draft);
+                let f_damp_y = -self.state.velocity_world.y * self.mass_kg * 2.8;
+                // Hydrodynamic step-taxi drag drops as speed builds onto the step
+                let horiz_v = Vec3::new(self.state.velocity_world.x, 0.0, self.state.velocity_world.z);
+                let water_speed = horiz_v.length();
+                let step_drag_coeff = if water_speed > 20.0 { 0.025 } else { 0.06 };
+                let f_water_drag = -horiz_v * (self.mass_kg * step_drag_coeff);
+                force_world += Vec3::new(f_water_drag.x, (f_buoy + f_damp_y).max(0.0), f_water_drag.z);
+                // Hydrostatic roll/pitch righting moment keeps seaplane level on water
+                let up_w = self.state.orientation * Vec3::Y;
+                let right_w = self.state.orientation * Vec3::X;
+                let fwd_w = self.state.orientation * Vec3::NEG_Z;
+                torque_body.z += right_w.y * self.inertia_body.z * 8.0 - omega.z * self.inertia_body.z * 4.5;
+                torque_body.x -= (fwd_w.y - 0.04) * self.inertia_body.x * 5.0 + omega.x * self.inertia_body.x * 3.5;
+                let _ = up_w;
+            }
+        }
+        if !on_water {
+            for gear in &mut self.gears {
+                let wheel_offset_world = self.state.orientation * gear.wheel_rel_cg;
+                let wheel_pos_world = self.state.position_m + wheel_offset_world;
+                gear.steer_deg = if gear.max_steer_deg > 1.0 {
+                    controls.yaw * gear.max_steer_deg
+                } else {
+                    0.0
+                };
+                if wheel_pos_world.y < ground_y {
+                    on_ground = true;
+                    let pen = (ground_y - wheel_pos_world.y).min(0.6);
+                    gear.compression_m = pen;
+                    let vel_wheel_world = self.state.velocity_world
+                        + (self.state.orientation * omega.cross(gear.wheel_rel_cg));
 
-                let fn_up = (gear.spring_k * pen - gear.damper_c * vel_wheel_world.y).max(0.0);
-                let mut f_gear_world = Vec3::new(0.0, fn_up, 0.0);
+                    let fn_up = (gear.spring_k * pen - gear.damper_c * vel_wheel_world.y).max(0.0);
+                    let mut f_gear_world = Vec3::new(0.0, fn_up, 0.0);
 
-                // Wheel horizontal velocity in body frame
-                let v_wheel_body = q_inv * vel_wheel_world;
-                let steer_rad = gear.steer_deg.to_radians();
-                let fwd_dir = Vec3::new(steer_rad.sin(), 0.0, -steer_rad.cos());
-                let right_dir = Vec3::new(steer_rad.cos(), 0.0, steer_rad.sin());
+                    // Wheel horizontal velocity in body frame
+                    let v_wheel_body = q_inv * vel_wheel_world;
+                    let steer_rad = gear.steer_deg.to_radians();
+                    let fwd_dir = Vec3::new(steer_rad.sin(), 0.0, -steer_rad.cos());
+                    let right_dir = Vec3::new(steer_rad.cos(), 0.0, steer_rad.sin());
 
-                let v_lat = v_wheel_body.dot(right_dir);
-                let v_lon = v_wheel_body.dot(fwd_dir);
+                    let v_lat = v_wheel_body.dot(right_dir);
+                    let v_lon = v_wheel_body.dot(fwd_dir);
 
-                let wheel_omega = v_lon / gear.tire_radius_m.max(0.12);
-                gear.wheel_angle_deg =
-                    (gear.wheel_angle_deg + wheel_omega.to_degrees() * dt).rem_euclid(360.0);
+                    let wheel_omega = v_lon / gear.tire_radius_m.max(0.12);
+                    gear.wheel_angle_deg =
+                        (gear.wheel_angle_deg + wheel_omega.to_degrees() * dt).rem_euclid(360.0);
 
-                let mu_lat = 0.85;
-                let f_lat = (-v_lat * 2.5 * fn_up).clamp(-mu_lat * fn_up, mu_lat * fn_up);
+                    let mu_lat = 0.85;
+                    let f_lat = (-v_lat * 2.5 * fn_up).clamp(-mu_lat * fn_up, mu_lat * fn_up);
 
-                let mu_roll = 0.025 + if gear.has_brakes { controls.brakes * 0.55 } else { 0.0 };
-                let f_lon = (-v_lon * 3.0 * fn_up).clamp(-mu_roll * fn_up, mu_roll * fn_up);
+                    let mu_roll = 0.025 + if gear.has_brakes { controls.brakes * 0.55 } else { 0.0 };
+                    let f_lon = (-v_lon * 3.0 * fn_up).clamp(-mu_roll * fn_up, mu_roll * fn_up);
 
-                let f_horiz_body = right_dir * f_lat + fwd_dir * f_lon;
-                f_gear_world += self.state.orientation * f_horiz_body;
+                    let f_horiz_body = right_dir * f_lat + fwd_dir * f_lon;
+                    f_gear_world += self.state.orientation * f_horiz_body;
 
-                force_world += f_gear_world;
-                let f_gear_body = q_inv * f_gear_world;
-                torque_body += gear.wheel_rel_cg.cross(f_gear_body);
-            } else {
-                gear.compression_m = 0.0;
+                    force_world += f_gear_world;
+                    let f_gear_body = q_inv * f_gear_world;
+                    torque_body += gear.wheel_rel_cg.cross(f_gear_body);
+                } else {
+                    gear.compression_m = 0.0;
+                }
             }
         }
         self.state.on_ground = on_ground;
+        self.state.on_water = on_water;
 
         // 6. Semi-implicit Euler integration
         let accel_world = force_world / self.mass_kg;
@@ -1180,6 +1273,7 @@ impl BladeElementFdm {
             0.0
         };
         self.state.vsi_fpm = self.state.velocity_world.y * 196.8504;
+        self.state.vario_mps = self.state.velocity_world.y;
 
         let fwd_world = self.state.orientation * Vec3::NEG_Z;
         let right_world = self.state.orientation * Vec3::X;
@@ -1298,6 +1392,7 @@ impl BladeElementFdm {
         dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", self.n1_pct);
 
         dr.set("sim/flightmodel/position/indicated_airspeed", self.state.ias_kts);
+        dr.set("sim/flightmodel2/controls/thrust_vector_ratio", controls.vector_ratio);
         dr.set("sim/flightmodel/misc/machno", self.state.mach);
         dr.set("sim/flightmodel/forces/g_nrml", self.state.g_load);
         dr.set(
@@ -1638,6 +1733,125 @@ mod tests {
             fdm.max_thrust_lbf,
             fdm.num_engines,
             fdm.elements.len()
+        );
+    }
+
+    #[test]
+    fn harrier_vtol_vertical_liftoff() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/VTOL/Marines Sea Harrier/AV8B.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse AV-8B Harrier");
+        assert!(acf.has_vtol, "AV-8B Harrier must be detected as VTOL");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+
+        let vtol_ctrl = FlightControls {
+            throttle: 1.0,
+            vector_ratio: 1.0, // 90° vertical hover nozzles
+            brakes: 0.0,
+            ..Default::default()
+        };
+        let mut max_agl = 0.0_f32;
+        for _ in 0..(8 * 60) {
+            fdm.step(1.0 / 60.0, &vtol_ctrl, 130.0, &mut dr);
+            max_agl = max_agl.max(fdm.state.altitude_agl_m());
+        }
+        assert!(
+            max_agl > 15.0,
+            "AV-8B Harrier should lift off vertically above 15m AGL (got {max_agl:.1}m)"
+        );
+    }
+
+    #[test]
+    fn cl415_seaplane_water_takeoff() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/Seaplanes/Bombardier Canadair CL-415/CL415v8.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Bombardier CL-415");
+        assert!(acf.is_seaplane, "CL-415 must be detected as seaplane");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        // Float on Puget Sound water (elevation 0.0m)
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+        let idle = FlightControls::default();
+        for _ in 0..90 {
+            fdm.step(1.0 / 60.0, &idle, 0.0, &mut dr);
+        }
+        assert!(fdm.state.on_water, "CL-415 should float on water surface");
+
+        // Full power water takeoff run
+        let mut ctrl = FlightControls {
+            throttle: 1.0,
+            flaps: 0.35,
+            brakes: 0.0,
+            pitch_trim: 0.06,
+            ..Default::default()
+        };
+        let mut max_agl = 0.0_f32;
+        for _ in 0..(28 * 60) {
+            if fdm.state.ias_kts > 62.0 {
+                ctrl.pitch = 0.35;
+            }
+            fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
+            max_agl = max_agl.max(fdm.state.altitude_agl_m());
+        }
+        assert!(
+            max_agl > 8.0,
+            "CL-415 should lift off from water above 8m AGL (got {max_agl:.1}m, ias={:.1})",
+            fdm.state.ias_kts
+        );
+    }
+
+    #[test]
+    fn ask21_glider_thermal_soaring() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Gliders/ASK21/ASK21.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse ASK21 glider");
+        assert!(acf.is_glider, "ASK21 must be detected as glider");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+        fdm.winch_launch();
+        fdm.weather.thermal_lift_mps = 4.2;
+
+        let start_alt = fdm.state.position_m.y;
+        let ctrl = FlightControls {
+            throttle: 0.0,
+            brakes: 0.0,
+            pitch_trim: 0.02,
+            ..Default::default()
+        };
+        let mut max_vario = f32::NEG_INFINITY;
+        for _ in 0..(12 * 60) {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+            max_vario = max_vario.max(fdm.state.vario_mps);
+        }
+        assert!(
+            fdm.state.position_m.y > start_alt && max_vario > 0.5,
+            "ASK21 glider should gain altitude in a 4.2 m/s thermal (start={start_alt:.1}m, end={:.1}m, max_vario={max_vario:.2} m/s)",
+            fdm.state.position_m.y
         );
     }
 }

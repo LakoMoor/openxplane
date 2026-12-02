@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-26%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-29%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -45,10 +45,15 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 | ![B747 3D Glass Cockpit](docs/assets/screenshots/b747_cockpit_glass.png) | ![FA-22A Raptor Supersonic Afterburner](docs/assets/screenshots/fa22_supersonic_afterburner.png) |
 | *Full 747-400 flight deck with live PFD, ND & 4-engine N1% EICAS* | *Mach 1+ afterburner, 5th-gen FBW stability, twin plumes & Fighter HUD* |
 
-| Real-Time 2048×2048 PCF Sun Shadows on KSEA | Night Final Approach, Blue Taxiway Lights & PAPI |
+| Real-Time 2048×2048 PCF Sun Shadows on KSEA | Night Approach, Starfield, Blue Taxiway Lights & PAPI |
 | :---: | :---: |
 | ![KSEA Runway PCF Shadows](docs/assets/screenshots/ksea_runway.png) | ![KSEA Night Approach](docs/assets/screenshots/ksea_night_approach.png) |
-| *2048×2048 directional PCF shadows on `rway_pave.dds` asphalt* | *Approach bars, green thresholds, blue taxiway edge lights & 3° PAPI* |
+| *2048×2048 directional PCF shadows on `rway_pave.dds` asphalt* | *Procedural Rayleigh twilight, starry night sky, blue taxiway lights & PAPI* |
+
+| VTOL Vertical Liftoff: Marines AV-8B Harrier II | Boeing 747-400 Takeoff (4× Turbofan + Retract Gear) |
+| :---: | :---: |
+| ![AV-8B Harrier VTOL Hover](docs/assets/screenshots/av8b_harrier_vtol.png) | ![Boeing 747-400 Takeoff](docs/assets/screenshots/b747_ksea_takeoff.png) |
+| *90° vectored jet thrust, hover RCS puff-jets & Rayleigh sky dome* | *18 OBJ8 parts, `.dds` textures, 100% N1 climb & retracting gear* |
 
 | In-Flight 3D Cockpit with Garmin GNS 430 | Cessna 172SP over Textured Seattle / KSEA |
 | :---: | :---: |

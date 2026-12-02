@@ -59,6 +59,7 @@ impl Vertex {
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct CameraUniform {
     view_proj: [[f32; 4]; 4],
+    inv_view_proj: [[f32; 4]; 4],
     light_view_proj: [[f32; 4]; 4],
     sun_dir: [f32; 4],
     camera_pos: [f32; 4],
@@ -104,6 +105,7 @@ pub struct SceneRenderer {
     depth_view: wgpu::TextureView,
     shadow_view: wgpu::TextureView,
     shadow_pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
     opaque_pipeline: wgpu::RenderPipeline,
     alpha_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
@@ -354,15 +356,57 @@ impl SceneRenderer {
             cache: None,
         });
 
+        let sky_pl_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sky_pipeline_layout"),
+            bind_group_layouts: &[&camera_bgl],
+            push_constant_ranges: &[],
+        });
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky_pipeline"),
+            layout: Some(&sky_pl_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: "vs_sky",
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: "fs_sky",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera_uniform"),
             contents: bytemuck::bytes_of(&CameraUniform {
                 view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+                inv_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
                 light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
                 sun_dir: [0.45, 0.78, 0.42, 0.0],
                 camera_pos: [0.0, 2.0, 10.0, 1.0],
                 sun_color: [0.98, 0.95, 0.88, 1.0],
-                fog_color: [0.62, 0.77, 0.92, 1.0],
+                fog_color: [0.62, 0.77, 0.92, 0.000065],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -455,6 +499,7 @@ impl SceneRenderer {
             depth_view,
             shadow_view,
             shadow_pipeline,
+            sky_pipeline,
             opaque_pipeline,
             alpha_pipeline,
             line_pipeline,
@@ -1600,6 +1645,7 @@ impl SceneRenderer {
 
         let cam_u = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
+            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             light_view_proj: light_view_proj.to_cols_array_2d(),
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, self.frame_time_sec],
             camera_pos: [
@@ -1784,6 +1830,11 @@ impl SceneRenderer {
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
+
+            // Pass 0.5: Procedural Rayleigh Sky Dome, Sun Disc & Night Starfield
+            rpass.set_pipeline(&self.sky_pipeline);
+            rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+            rpass.draw(0..3, 0..1);
 
             // Pass 1: Opaque geometry
             rpass.set_pipeline(&self.opaque_pipeline);

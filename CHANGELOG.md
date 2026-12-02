@@ -2,6 +2,14 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [0.4.0] - 2026-12-02
+
+### Added
+- **Procedural Rayleigh Sky Dome, Sun Disc & Night Starfield (`shader.wgsl` + `xpl-render`)**: Fullscreen `sky_pipeline` (`vs_sky` / `fs_sky`) rendering Rayleigh zenith-to-horizon gradients, warm twilight horizon bands, glowing Mie Sun disc, and twinkling procedural stars at night.
+- **VTOL Thrust Vectoring (`AV-8B Harrier II`) & Seaplane Water Buoyancy (`CL-415`)**: Parsed `acf/_vect_EQ` and `acf/_start_on_water`, added 0°–90° vectored jet thrust + hover RCS attitude jets (`harrier_vtol_vertical_liftoff` test + `av8b_harrier_vtol.png`), and Archimedes water buoyancy + hydrodynamic step-taxi takeoff (`cl415_seaplane_water_takeoff` test).
+- **Gliders, 3D Thermals & Winch Launch (`ASK21`)**: Parsed engine-less gliders (`acf/_num_engn == 0`), added 3D convective thermal updrafts, live variometer (`vario_mps`), `winch_launch()`, and `ask21_glider_thermal_soaring` test.
+- **Live VOR/DME/ILS Radio Navigation & GPWS Callouts (`xpl-app`)**: Live `NAV1` station lock against `earth_nav.dat` with OBS radial CDI deviation, DME distance (NM), TO/FROM flag, cockpit HSI DataRefs, and GPWS approach callouts (`FIVE HUNDRED`, `MINIMUMS`, `ONE HUNDRED`, `FIFTY — RETARD`, `PULL UP!`).
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

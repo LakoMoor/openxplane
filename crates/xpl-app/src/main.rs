@@ -115,6 +115,9 @@ struct OpenXPlaneApp {
     ai_traffic: AiTrafficSystem,
     com1_mhz: f32,
     nav1_mhz: f32,
+    nav1_obs_deg: f32,
+    last_gpws_alt_ft: f32,
+    gpws_callout: String,
     transponder: u16,
     atc_log: Vec<String>,
     xplm_catalog: XplmCatalog,
@@ -308,7 +311,10 @@ impl OpenXPlaneApp {
             fms_waypoint_input: "PAE".to_string(),
             ai_traffic: AiTrafficSystem::around_airport(),
             com1_mhz: 119.90,
-            nav1_mhz: 110.30,
+            nav1_mhz: 116.80,
+            nav1_obs_deg: 160.0,
+            last_gpws_alt_ft: 9999.0,
+            gpws_callout: String::new(),
             transponder: 1200,
             atc_log: vec!["KSEA Tower (119.90): Ready for IFR/VFR clearance.".to_string()],
             xplm_catalog,
@@ -1165,6 +1171,28 @@ impl OpenXPlaneApp {
                     egui::Slider::new(&mut self.fdm.weather.visibility_m, 400.0..=35_000.0)
                         .text("Visibility (m)"),
                 );
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.weather.thermal_lift_mps, 0.0..=6.0)
+                        .text("Thermals (m/s)"),
+                );
+                if self.fdm.has_vtol {
+                    ui.separator();
+                    ui.strong("VTOL Thrust Vectoring");
+                    ui.add(
+                        egui::Slider::new(&mut self.controls.vector_ratio, 0.0..=1.0)
+                            .text("Nozzle Tilt (0..90°)"),
+                    );
+                }
+                if self.fdm.is_glider {
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Winch Launch (300m)").clicked() {
+                            self.fdm.winch_launch();
+                            self.status_msg = "Glider winch launch to 300m AGL!".to_string();
+                        }
+                        ui.monospace(format!("Vario: {:+.1} m/s", self.fdm.state.vario_mps));
+                    });
+                }
 
                 ui.separator();
                 ui.strong(format!("Nearby Navaids ({})", self.nearby_navaids.len()));
@@ -1518,7 +1546,52 @@ impl OpenXPlaneApp {
                     ui.horizontal(|ui| {
                         ui.label("XPDR Squawk:");
                         ui.add(egui::DragValue::new(&mut self.transponder).range(0..=7777));
+                        ui.label("OBS:");
+                        ui.add(egui::DragValue::new(&mut self.nav1_obs_deg).speed(1.0).range(0.0..=360.0).suffix("°"));
                     });
+                    // Live VOR / DME / ILS NAV1 receiver locked against earth_nav.dat
+                    if let Some(nav) = self
+                        .nearby_navaids
+                        .iter()
+                        .find(|n| (n.freq_mhz - self.nav1_mhz).abs() < 0.03)
+                    {
+                        let mut diff = nav.bearing_deg - self.nav1_obs_deg;
+                        while diff > 180.0 {
+                            diff -= 360.0;
+                        }
+                        while diff < -180.0 {
+                            diff += 360.0;
+                        }
+                        let to_from = if diff.abs() <= 90.0 { "TO" } else { "FROM" };
+                        let cdi_deg = if diff.abs() <= 90.0 {
+                            diff
+                        } else if diff > 0.0 {
+                            180.0 - diff
+                        } else {
+                            -180.0 - diff
+                        };
+                        let cdi_dots = (cdi_deg / 4.0).clamp(-2.5, 2.5);
+                        self.datarefs.set("sim/cockpit/radios/nav1_hdef_dot", cdi_dots);
+                        self.datarefs
+                            .set("sim/cockpit/radios/nav1_dme_dist_m", nav.distance_nm);
+                        ui.monospace(format!(
+                            "NAV1 LOCK: {} ({}) | DME {:.1} nm | BRG {:03.0}° | CDI {:+.1} ({})",
+                            nav.ident,
+                            nav.kind.label(),
+                            nav.distance_nm,
+                            nav.bearing_deg,
+                            cdi_dots,
+                            to_from
+                        ));
+                    } else {
+                        ui.small("NAV1: No station in range on tuned frequency (try 116.80 SEA VOR)");
+                    }
+                    if !self.gpws_callout.is_empty() {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(255, 196, 48),
+                            format!("GPWS: {}", self.gpws_callout),
+                        );
+                    }
                     ui.separator();
                     ui.strong("Coupled ILS Approach (LOC + 3° GS + Autoland)");
                     ui.checkbox(&mut self.fdm.autopilot.ils_coupled, "Engage ILS APP Mode");
@@ -2292,6 +2365,27 @@ impl ApplicationHandler for OpenXPlaneApp {
                 if let (Some(surface), Some(renderer)) =
                     (self.surface.as_ref(), self.renderer.as_mut())
                 {
+                    // Live GPWS altitude & sink-rate callouts on approach
+                    let agl_ft = self.fdm.state.altitude_agl_m() / 0.3048;
+                    if !self.fdm.state.on_ground && self.fdm.state.vsi_fpm < -1800.0 && agl_ft < 500.0 {
+                        self.gpws_callout = "PULL UP! SINK RATE".to_string();
+                    } else if !self.fdm.state.on_ground {
+                        for &(thresh, label) in &[
+                            (500.0, "FIVE HUNDRED"),
+                            (200.0, "MINIMUMS"),
+                            (100.0, "ONE HUNDRED"),
+                            (50.0, "FIFTY — RETARD"),
+                        ] {
+                            if self.last_gpws_alt_ft >= thresh && agl_ft < thresh {
+                                self.gpws_callout = label.to_string();
+                                self.atc_log.push(format!("GPWS Callout: {label}"));
+                            }
+                        }
+                    } else {
+                        self.gpws_callout.clear();
+                    }
+                    self.last_gpws_alt_ft = agl_ft;
+
                     renderer.shadows_enabled = self.shadows_enabled;
                     renderer.visibility_m = self.fdm.weather.visibility_m;
                     match surface.get_current_texture() {
@@ -3070,6 +3164,59 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 f22_fdm.state.mach,
                 f22_fdm.state.afterburner_active,
                 f22_fdm.state.g_load
+            );
+        }
+    }
+
+    // 10. VTOL Vertical Liftoff: AV-8B Sea Harrier hovering over KSEA with Procedural Sky Dome!
+    let harrier_path = app
+        .xplane_dir
+        .join("Aircraft/VTOL/Marines Sea Harrier/AV8B.acf");
+    if harrier_path.is_file() {
+        if let Ok(h_acf) = AcfAircraft::from_file(&harrier_path) {
+            let h_dir = harrier_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&h_acf, &h_dir);
+            let mut h_fdm = BladeElementFdm::from_acf(&h_acf, &app.xplane_dir, &h_dir);
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            h_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+            let mut h_dr = DataRefStore::new();
+            let h_ctrl = FlightControls {
+                throttle: 1.0,
+                vector_ratio: 1.0,
+                brakes: 0.0,
+                ..Default::default()
+            };
+            for _ in 0..(6 * 60) {
+                let p = h_fdm.state.position_m;
+                h_fdm.state.ground_elev_m = app.runway_scene.sample_ground_y_local(p.x, p.z);
+                h_fdm.step(1.0 / 60.0, &h_ctrl, app.runway_scene.elevation_m, &mut h_dr);
+                if h_fdm.state.altitude_agl_m() > 22.0 {
+                    break;
+                }
+            }
+            let ph = h_fdm.state.position_m;
+            let rh = h_fdm.state.orientation;
+            let fwdh = (rh * Vec3::NEG_Z).normalize_or_zero();
+            let flat_f = Vec3::new(fwdh.x, 0.0, fwdh.z).normalize_or_zero();
+            let flat_r = Vec3::new(-flat_f.z, 0.0, flat_f.x);
+            let cam_vtol = ph + flat_f * 13.0 - flat_r * 13.5 + Vec3::Y * 4.2;
+            renderer.visibility_m = 25_000.0;
+            renderer
+                .render_to_png(
+                    cam_vtol,
+                    ph + Vec3::Y * 0.4,
+                    ph,
+                    rh,
+                    &h_dr,
+                    16.8,
+                    &[],
+                    &out_dir.join("av8b_harrier_vtol.png"),
+                )
+                .expect("save av8b_harrier_vtol.png");
+            log::info!(
+                "Saved av8b_harrier_vtol.png (AV-8B Harrier VTOL AGL={:.1}m, N1={:.0}%)",
+                h_fdm.state.altitude_agl_m(),
+                h_fdm.n1_pct
             );
         }
     }
