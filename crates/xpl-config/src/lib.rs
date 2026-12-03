@@ -253,9 +253,139 @@ pub fn export_fdr_file(
     fs::write(path, out)
 }
 
+/// Complete 6-DOF flight situation snapshot (`.sit`) for Save/Load Situation.
+#[derive(Debug, Clone)]
+pub struct FlightSituation {
+    pub airport_icao: String,
+    pub pos_xyz: [f32; 3],
+    pub quat_xyzw: [f32; 4],
+    pub vel_xyz: [f32; 3],
+    pub fuel_kg: f32,
+    pub time_of_day_hours: f32,
+    pub wind_speed_mps: f32,
+    pub wind_from_deg: f32,
+    pub gear_down: bool,
+    pub flaps: f32,
+}
+
+impl FlightSituation {
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let content = format!(
+            "# OpenXPlane Flight Situation Snapshot (.sit)\n\
+             airport_icao = \"{}\"\n\
+             pos_x = {:.3}\n\
+             pos_y = {:.3}\n\
+             pos_z = {:.3}\n\
+             quat_x = {:.6}\n\
+             quat_y = {:.6}\n\
+             quat_z = {:.6}\n\
+             quat_w = {:.6}\n\
+             vel_x = {:.3}\n\
+             vel_y = {:.3}\n\
+             vel_z = {:.3}\n\
+             fuel_kg = {:.2}\n\
+             time_of_day_hours = {:.2}\n\
+             wind_speed_mps = {:.2}\n\
+             wind_from_deg = {:.1}\n\
+             gear_down = {}\n\
+             flaps = {:.3}\n",
+            self.airport_icao,
+            self.pos_xyz[0],
+            self.pos_xyz[1],
+            self.pos_xyz[2],
+            self.quat_xyzw[0],
+            self.quat_xyzw[1],
+            self.quat_xyzw[2],
+            self.quat_xyzw[3],
+            self.vel_xyz[0],
+            self.vel_xyz[1],
+            self.vel_xyz[2],
+            self.fuel_kg,
+            self.time_of_day_hours,
+            self.wind_speed_mps,
+            self.wind_from_deg,
+            self.gear_down,
+            self.flaps,
+        );
+        fs::write(path, content)
+    }
+
+    pub fn load(path: &Path) -> std::io::Result<Self> {
+        let text = fs::read_to_string(path)?;
+        let mut s = Self {
+            airport_icao: "KSEA".to_string(),
+            pos_xyz: [0.0; 3],
+            quat_xyzw: [0.0, 0.0, 0.0, 1.0],
+            vel_xyz: [0.0; 3],
+            fuel_kg: 100.0,
+            time_of_day_hours: 10.5,
+            wind_speed_mps: 3.0,
+            wind_from_deg: 210.0,
+            gear_down: true,
+            flaps: 0.0,
+        };
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v_raw)) = line.split_once('=') else {
+                continue;
+            };
+            let val = v_raw.trim().trim_matches('"');
+            match k.trim() {
+                "airport_icao" => s.airport_icao = val.to_string(),
+                "pos_x" => if let Ok(f) = val.parse() { s.pos_xyz[0] = f; },
+                "pos_y" => if let Ok(f) = val.parse() { s.pos_xyz[1] = f; },
+                "pos_z" => if let Ok(f) = val.parse() { s.pos_xyz[2] = f; },
+                "quat_x" => if let Ok(f) = val.parse() { s.quat_xyzw[0] = f; },
+                "quat_y" => if let Ok(f) = val.parse() { s.quat_xyzw[1] = f; },
+                "quat_z" => if let Ok(f) = val.parse() { s.quat_xyzw[2] = f; },
+                "quat_w" => if let Ok(f) = val.parse() { s.quat_xyzw[3] = f; },
+                "vel_x" => if let Ok(f) = val.parse() { s.vel_xyz[0] = f; },
+                "vel_y" => if let Ok(f) = val.parse() { s.vel_xyz[1] = f; },
+                "vel_z" => if let Ok(f) = val.parse() { s.vel_xyz[2] = f; },
+                "fuel_kg" => if let Ok(f) = val.parse() { s.fuel_kg = f; },
+                "time_of_day_hours" => if let Ok(f) = val.parse() { s.time_of_day_hours = f; },
+                "wind_speed_mps" => if let Ok(f) = val.parse() { s.wind_speed_mps = f; },
+                "wind_from_deg" => if let Ok(f) = val.parse() { s.wind_from_deg = f; },
+                "gear_down" => s.gear_down = val == "true",
+                "flaps" => if let Ok(f) = val.parse() { s.flaps = f; },
+                _ => {}
+            }
+        }
+        Ok(s)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn situation_snapshot_save_load_roundtrip() {
+        let tmp = std::env::temp_dir().join("openxplane_test_v1.sit");
+        let sit = FlightSituation {
+            airport_icao: "KSEA".to_string(),
+            pos_xyz: [120.5, 450.0, -1800.0],
+            quat_xyzw: [0.02, 0.15, -0.05, 0.987],
+            vel_xyz: [12.0, -4.5, -68.0],
+            fuel_kg: 1240.5,
+            time_of_day_hours: 19.25,
+            wind_speed_mps: 8.5,
+            wind_from_deg: 240.0,
+            gear_down: true,
+            flaps: 0.65,
+        };
+        sit.save(&tmp).expect("save .sit");
+        let loaded = FlightSituation::load(&tmp).expect("load .sit");
+        assert_eq!(loaded.airport_icao, "KSEA");
+        assert!((loaded.pos_xyz[1] - 450.0).abs() < 1e-2);
+        assert!((loaded.vel_xyz[2] + 68.0).abs() < 1e-2);
+        assert!((loaded.flaps - 0.65).abs() < 1e-2);
+        assert!(loaded.gear_down);
+        let _ = fs::remove_file(&tmp);
+    }
 
     #[test]
     fn logbook_and_fdr_export_roundtrip() {

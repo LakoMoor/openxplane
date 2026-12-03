@@ -12,8 +12,8 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 use xpl_audio::AudioEngine;
 use xpl_config::{
-    discover_liveries, export_fdr_file, load_scenery_packs, FdrSample, SceneryPackEntry,
-    UserProfile,
+    discover_liveries, export_fdr_file, load_scenery_packs, FdrSample, FlightSituation,
+    SceneryPackEntry, UserProfile,
 };
 use xpl_dataref::DataRefStore;
 use xpl_fdm::{AiTrafficSystem, BladeElementFdm, FlightControls, FmsRoute, ForceKind, FuelSelector};
@@ -804,6 +804,48 @@ impl OpenXPlaneApp {
                         }
                         ui.close_menu();
                     }
+                    if ui.button("Save Situation (.sit)").clicked() {
+                        let sit_path = self.profile_path.with_extension("sit");
+                        let sit = FlightSituation {
+                            airport_icao: self.runway_scene.airport_icao.clone(),
+                            pos_xyz: self.fdm.state.position_m.to_array(),
+                            quat_xyzw: self.fdm.state.orientation.to_array(),
+                            vel_xyz: self.fdm.state.velocity_world.to_array(),
+                            fuel_kg: self.fdm.state.fuel_kg,
+                            time_of_day_hours: self.fdm.weather.time_of_day_hours,
+                            wind_speed_mps: self.fdm.weather.wind_speed_mps,
+                            wind_from_deg: self.fdm.weather.wind_from_deg,
+                            gear_down: self.controls.gear_down,
+                            flaps: self.controls.flaps,
+                        };
+                        match sit.save(&sit_path) {
+                            Ok(()) => {
+                                self.status_msg = format!("Saved Situation to {}", sit_path.display());
+                            }
+                            Err(e) => self.status_msg = format!("Save .sit failed: {e}"),
+                        }
+                        ui.close_menu();
+                    }
+                    if ui.button("Load Situation (.sit)").clicked() {
+                        let sit_path = self.profile_path.with_extension("sit");
+                        match FlightSituation::load(&sit_path) {
+                            Ok(sit) => {
+                                self.fdm.state.position_m = Vec3::from_array(sit.pos_xyz);
+                                self.fdm.state.orientation =
+                                    Quat::from_array(sit.quat_xyzw).normalize();
+                                self.fdm.state.velocity_world = Vec3::from_array(sit.vel_xyz);
+                                self.fdm.state.fuel_kg = sit.fuel_kg;
+                                self.fdm.weather.time_of_day_hours = sit.time_of_day_hours;
+                                self.fdm.weather.wind_speed_mps = sit.wind_speed_mps;
+                                self.fdm.weather.wind_from_deg = sit.wind_from_deg;
+                                self.controls.gear_down = sit.gear_down;
+                                self.controls.flaps = sit.flaps;
+                                self.status_msg = format!("Loaded Situation ({})", sit.airport_icao);
+                            }
+                            Err(e) => self.status_msg = format!("Load .sit failed: {e}"),
+                        }
+                        ui.close_menu();
+                    }
                     ui.checkbox(&mut self.show_logbook, "Pilot Logbook...");
                     ui.separator();
                     if ui.button("Quit (Esc)").clicked() {
@@ -843,6 +885,12 @@ impl OpenXPlaneApp {
                         ui.close_menu();
                     }
                     ui.checkbox(&mut self.controls.tailhook_down, "Tailhook Down (Carrier Trap)");
+                    ui.checkbox(&mut self.controls.drag_chute_deployed, "Deploy Drag Chute");
+                    if ui.button("Aerial Refueling Hookup (100% Fuel)").clicked() {
+                        self.fdm.aerial_refuel_full();
+                        self.status_msg = "Aerial Refueling complete: fuel 100%!".to_string();
+                        ui.close_menu();
+                    }
                     if ui.button("Fire Carrier Catapult Launch").clicked() {
                         self.controls.brakes = 0.0;
                         self.controls.throttle = 1.0;
@@ -1449,6 +1497,35 @@ impl OpenXPlaneApp {
                     let ac = self.fdm.state.position_m;
                     let range_m = self.map_zoom_nm * 1852.0;
                     let px_per_m = (rect.width().min(rect.height()) * 0.48) / range_m;
+
+                    // Live EGPWS DSF Terrain Radar (16×16 color-coded elevation cells relative to aircraft)
+                    let grid_n = 16usize;
+                    let cell_w = rect.width() / grid_n as f32;
+                    let cell_h = rect.height() / grid_n as f32;
+                    for gy in 0..grid_n {
+                        for gx in 0..grid_n {
+                            let cx = rect.left() + (gx as f32 + 0.5) * cell_w;
+                            let cy = rect.top() + (gy as f32 + 0.5) * cell_h;
+                            let wx = ac.x + (cx - rect.center().x) / px_per_m;
+                            let wz = ac.z + (cy - rect.center().y) / px_per_m;
+                            let terr_y = self.runway_scene.sample_ground_y_local(wx, wz);
+                            let rel_ft = (terr_y - ac.y) / 0.3048;
+                            let col = if terr_y <= 0.5 {
+                                egui::Color32::from_rgba_unmultiplied(16, 48, 86, 90)
+                            } else if rel_ft > -300.0 {
+                                egui::Color32::from_rgba_unmultiplied(210, 42, 42, 115)
+                            } else if rel_ft > -1000.0 {
+                                egui::Color32::from_rgba_unmultiplied(220, 180, 35, 95)
+                            } else {
+                                egui::Color32::from_rgba_unmultiplied(28, 128, 62, 75)
+                            };
+                            let cell_rect = egui::Rect::from_min_size(
+                                egui::pos2(rect.left() + gx as f32 * cell_w, rect.top() + gy as f32 * cell_h),
+                                egui::vec2(cell_w + 0.5, cell_h + 0.5),
+                            );
+                            painter.rect_filled(cell_rect, 0.0, col);
+                        }
+                    }
                     let to_screen = |wx: f32, wz: f32| -> egui::Pos2 {
                         let dx = (wx - ac.x) * px_per_m;
                         let dz = (wz - ac.z) * px_per_m;
@@ -3828,6 +3905,79 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 )
                 .expect("save cirrus_thejet_ksea.png");
             log::info!("Saved cirrus_thejet_ksea.png (Cirrus TheJet V-tail personal jet)");
+        }
+    }
+
+    // 19. Legendary Twin-Afterburner Fighter: McDonnell Douglas F-4 Phantom II over KSEA!
+    let f4_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/F-4 Phantom/F-4.acf");
+    if f4_path.is_file() {
+        if let Ok(f4_acf) = AcfAircraft::from_file(&f4_path) {
+            let f4_dir = f4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f4_acf, &f4_dir);
+            let mut f4_dr = DataRefStore::new();
+            for i in 0..4 {
+                f4_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 0.0);
+            }
+            let pf4 = Vec3::new(150.0, 290.0, -240.0);
+            let rf4 = Quat::from_rotation_y(-0.5)
+                * Quat::from_rotation_x(0.16)
+                * Quat::from_rotation_z(-0.28);
+            let mut f4_lines = Vec::new();
+            append_afterburner_plumes(&mut f4_lines, pf4, rf4, 2, 0.7);
+            let fwdf4 = (rf4 * Vec3::NEG_Z).normalize_or_zero();
+            let rightf4 = (rf4 * Vec3::X).normalize_or_zero();
+            let cam_f4 = pf4 - fwdf4 * 20.0 + rightf4 * 14.0 + Vec3::Y * 4.5;
+            renderer.visibility_m = 26_000.0;
+            renderer
+                .render_to_png(
+                    cam_f4,
+                    pf4 + Vec3::Y * 0.4,
+                    pf4,
+                    rf4,
+                    &f4_dr,
+                    15.6,
+                    &f4_lines,
+                    &out_dir.join("f4_phantom_afterburner.png"),
+                )
+                .expect("save f4_phantom_afterburner.png");
+            log::info!("Saved f4_phantom_afterburner.png (F-4 Phantom II twin afterburner)");
+        }
+    }
+
+    // 20. Heavy Tactical Cargo / Aerial Tanker: Lockheed C-130 Hercules over KSEA!
+    let c130_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/C-130/C-130.acf");
+    if c130_path.is_file() {
+        if let Ok(c130_acf) = AcfAircraft::from_file(&c130_path) {
+            let c130_dir = c130_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c130_acf, &c130_dir);
+            let mut c130_dr = DataRefStore::new();
+            for i in 0..4 {
+                c130_dr.set(&format!("sim/flightmodel2/engines/prop_is_disc[{i}]"), 1.0);
+                c130_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 1.0);
+            }
+            let pc130 = Vec3::new(-140.0, 145.0, -300.0);
+            let rc130 = Quat::from_rotation_y(-0.2) * Quat::from_rotation_z(0.10);
+            let fwd130 = (rc130 * Vec3::NEG_Z).normalize_or_zero();
+            let right130 = (rc130 * Vec3::X).normalize_or_zero();
+            let cam_c130 = pc130 + fwd130 * 28.0 + right130 * 28.0 + Vec3::Y * 7.0;
+            renderer.visibility_m = 25_000.0;
+            renderer
+                .render_to_png(
+                    cam_c130,
+                    pc130 + Vec3::Y * 1.0,
+                    pc130,
+                    rc130,
+                    &c130_dr,
+                    14.4,
+                    &[],
+                    &out_dir.join("c130_hercules_ksea.png"),
+                )
+                .expect("save c130_hercules_ksea.png");
+            log::info!("Saved c130_hercules_ksea.png (C-130 Hercules 4-engine cargo/tanker)");
         }
     }
 }

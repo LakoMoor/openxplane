@@ -35,6 +35,8 @@ pub struct FlightControls {
     pub vector_ratio: f32,
     /// Carrier tailhook deployed (arrestor wire catch on landing)
     pub tailhook_down: bool,
+    /// Landing drag chute deployed (fighters & Space Shuttle rollout braking)
+    pub drag_chute_deployed: bool,
     /// 0.0 to 1.0
     pub brakes: f32,
     /// Pitch trim (-0.5 to +0.5)
@@ -68,6 +70,7 @@ impl Default for FlightControls {
             reverse_thrust: false,
             vector_ratio: 0.0,
             tailhook_down: false,
+            drag_chute_deployed: false,
             brakes: 0.5,
             pitch_trim: 0.05,
             canopy_open: 0.0,
@@ -768,6 +771,12 @@ impl BladeElementFdm {
         self.catapult_timer = 2.5;
     }
 
+    /// Perform in-flight aerial refueling from a tanker (tops fuel tanks up to 100%).
+    pub fn aerial_refuel_full(&mut self) {
+        self.state.fuel_kg = self.state.fuel_max_kg;
+        self.mass_kg = self.empty_plus_pilot_kg + self.payload_kg + self.state.fuel_kg;
+    }
+
     /// Compute live ILS Localizer (lateral) and 3.0° Glideslope (vertical) CDI deviations
     /// in dots (-2.5..+2.5) relative to the target runway's touchdown zone.
     pub fn update_ils_deviations(&mut self, rwy_end1: Vec3, rwy_end2: Vec3) {
@@ -1123,9 +1132,10 @@ impl BladeElementFdm {
             0.0
         };
         let sb_cd = 1.8 * controls.speedbrakes.clamp(0.0, 1.0);
+        let chute_cd = if controls.drag_chute_deployed { 18.0 } else { 0.0 };
         let base_cd = if self.has_afterburner || self.is_glider { 0.08 } else { 0.65 };
         if speed > 0.1 {
-            let cd_area = (base_cd + gear_cd + sb_cd + wave_cd) * size_scale;
+            let cd_area = (base_cd + gear_cd + sb_cd + chute_cd + wave_cd) * size_scale;
             let f_parasitic = -v_body * (0.5 * rho * speed * cd_area);
             force_body += f_parasitic;
         }
@@ -2297,6 +2307,40 @@ mod tests {
             fdm.state.wing_ice_ratio < ice_peak * 0.4,
             "Wing Anti-Ice should melt accumulated wing ice (peak={ice_peak:.3}, now={:.3})",
             fdm.state.wing_ice_ratio
+        );
+    }
+
+    #[test]
+    fn drag_chute_landing_deceleration() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Fighters/F-4 Phantom/F-4.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse F-4 Phantom");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -72.0); // ~140 kt touchdown rollout
+        fdm.state.on_ground = true;
+
+        let ctrl = FlightControls {
+            throttle: 0.0,
+            brakes: 0.25,
+            drag_chute_deployed: true,
+            ..Default::default()
+        };
+        for _ in 0..(4 * 60) {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.ias_kts < 65.0,
+            "Drag chute should rapidly decelerate F-4 Phantom from 140 kt (got {:.1} kt)",
+            fdm.state.ias_kts
         );
     }
 }

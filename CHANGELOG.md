@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.0.0] - 2026-12-03
+
+### Added
+- **Stable Milestone 1.0 Release (`version = "1.0.0"` across all 10 Rust crates, 40/40 tests passing, 23 GPU PNG + 2 GIF captures)**.
+- **Live EGPWS DSF Terrain Radar on Local Map (`M`)**: 16×16 real-time DSF elevation color overlay (blue water, green safe terrain, yellow caution within 1,000 ft, red terrain warning within 300 ft).
+- **Flight Situations Save / Load (`.sit` Snapshots in `xpl-config`, `xpl-app`)**: Save and restore complete 6-DOF flight state (airport, position, quaternion, velocity, fuel, weather, gear, flaps) via **File → Save/Load Situation (.sit)** (`situation_snapshot_save_load_roundtrip` test).
+- **Drag Chute & Aerial Refueling (`xpl-fdm`, `xpl-app`)**: High-speed fighter/Space Shuttle landing drag chute (`drag_chute_deployed`, `drag_chute_landing_deceleration` test on `F-4.acf`) and in-flight **Aerial Refueling Hookup (100% Fuel)**.
+- **Final Iconic Showcases**: Added `c130_hercules_ksea.png` (Lockheed C-130 Hercules USAF) and `f4_phantom_afterburner.png` (McDonnell Douglas F-4 Phantom II twin afterburner).
+
 ## [0.8.0] - 2026-12-03
 
 ### Added
