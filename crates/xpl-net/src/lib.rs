@@ -125,6 +125,56 @@ pub fn decode_packet(data: &[u8]) -> Option<PeerAircraftState> {
     })
 }
 
+/// Standard X-Plane UDP `DATA\0` packet encoder (5-byte header + N × 36-byte groups)
+/// compatible with ForeFlight, Little Navmap, Air Manager, and SimVim.
+pub fn encode_xplane_data_packet(groups: &[(i32, [f32; 8])]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5 + groups.len() * 36);
+    out.extend_from_slice(b"DATA\0");
+    for &(idx, vals) in groups {
+        out.extend_from_slice(&idx.to_le_bytes());
+        for v in vals {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Decoded X-Plane UDP `RREF\0` DataRef subscription request.
+#[derive(Debug, Clone)]
+pub struct RrefRequest {
+    pub freq_hz: i32,
+    pub sender_id: i32,
+    pub dataref: String,
+}
+
+/// Parse an incoming X-Plane `RREF\0` subscription packet (413 bytes).
+pub fn decode_xplane_rref_request(data: &[u8]) -> Option<RrefRequest> {
+    if data.len() < 13 || &data[0..4] != b"RREF" {
+        return None;
+    }
+    let freq_hz = i32::from_le_bytes(data[5..9].try_into().ok()?);
+    let sender_id = i32::from_le_bytes(data[9..13].try_into().ok()?);
+    let raw_name = &data[13..data.len().min(413)];
+    let end = raw_name.iter().position(|&b| b == 0).unwrap_or(raw_name.len());
+    let dataref = String::from_utf8_lossy(&raw_name[..end]).trim().to_string();
+    Some(RrefRequest {
+        freq_hz,
+        sender_id,
+        dataref,
+    })
+}
+
+/// Encode an X-Plane `RREF\0` telemetry response packet (`[(sender_id, value)]`).
+pub fn encode_xplane_rref_response(entries: &[(i32, f32)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5 + entries.len() * 8);
+    out.extend_from_slice(b"RREF\0");
+    for &(id, val) in entries {
+        out.extend_from_slice(&id.to_le_bytes());
+        out.extend_from_slice(&val.to_le_bytes());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +192,35 @@ mod tests {
         assert_eq!(decoded.callsign, "OXPL2");
         assert!((decoded.position_m.x - 120.5).abs() < 1e-3);
         assert!((decoded.ias_kts - 74.2).abs() < 1e-3);
+    }
+
+    #[test]
+    fn xplane_udp_data_and_rref_protocol() {
+        let data_pkt = encode_xplane_data_packet(&[
+            (3, [120.0, 122.0, 125.0, 125.0, 0.0, 0.0, 0.0, 0.0]),
+            (17, [5.2, -12.4, 160.0, 160.0, 0.0, 0.0, 0.0, 0.0]),
+            (20, [47.449, -122.309, 433.0, 433.0, 0.0, 0.0, 0.0, 0.0]),
+        ]);
+        assert_eq!(&data_pkt[0..5], b"DATA\0");
+        assert_eq!(data_pkt.len(), 5 + 3 * 36);
+        let ias = f32::from_le_bytes(data_pkt[9..13].try_into().unwrap());
+        assert!((ias - 120.0).abs() < 1e-4);
+
+        let mut req_pkt = vec![0u8; 413];
+        req_pkt[0..5].copy_from_slice(b"RREF\0");
+        req_pkt[5..9].copy_from_slice(&10i32.to_le_bytes());
+        req_pkt[9..13].copy_from_slice(&42i32.to_le_bytes());
+        let name = b"sim/flightmodel/position/indicated_airspeed";
+        req_pkt[13..13 + name.len()].copy_from_slice(name);
+        let req = decode_xplane_rref_request(&req_pkt).expect("decode RREF");
+        assert_eq!(req.freq_hz, 10);
+        assert_eq!(req.sender_id, 42);
+        assert_eq!(req.dataref, "sim/flightmodel/position/indicated_airspeed");
+
+        let resp = encode_xplane_rref_response(&[(42, 138.5)]);
+        assert_eq!(&resp[0..5], b"RREF\0");
+        assert_eq!(resp.len(), 13);
+        let val = f32::from_le_bytes(resp[9..13].try_into().unwrap());
+        assert!((val - 138.5).abs() < 1e-4);
     }
 }

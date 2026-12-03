@@ -2,6 +2,14 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [0.6.0] - 2026-12-03
+
+### Added
+- **3D Aircraft Carrier Operations (`USS Nimitz` in Puget Sound)**: Added 330m × 76m 3D flight deck (`CARRIER_DECK_POS` / `carrier_deck_y_at`) with island superstructure, centerline/foul-line markings & 4 arrestor wires, **Steam Catapult Launch** (`trigger_catapult_launch`, 0 → 165 kt), **Tailhook Arrestor Wire** landing trap (`carrier_catapult_and_arrestor_wire` test), **Location → Go to Aircraft Carrier**, and `carrier_deck_ops.png`.
+- **Live Aviation METAR Weather Parser (`xpl-fdm`, `xpl-app`)**: `WeatherState::apply_metar` parses wind/gusts (`21014G22KT`), visibility (`3SM`/`0800`), and precipitation (`-RA`, `+SN`, `TS`) with one-click presets in Weather & Sky (`parse_real_metar_strings` test).
+- **Standard X-Plane UDP Telemetry Bridge (`DATA\0` & `RREF\0` in `xpl-net`)**: Encodes standard 36-byte `DATA\0` telemetry packets and decodes/answers `RREF\0` DataRef subscriptions compatible with ForeFlight, Little Navmap, and Air Manager (`xplane_udp_data_and_rref_protocol` test).
+- **3D Jet Contrails & Wingtip Vortices (`xpl-app`)**: Live high-altitude contrails & high-G wingtip trails plus `b747_contrails_cruise.png` GPU capture.
+
 ## [0.5.0] - 2026-12-02
 
 ### Added

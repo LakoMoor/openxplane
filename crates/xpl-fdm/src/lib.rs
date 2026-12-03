@@ -33,6 +33,8 @@ pub struct FlightControls {
     pub reverse_thrust: bool,
     /// VTOL thrust vectoring nozzle angle (0.0 forward .. 1.0 vertical hover 90°)
     pub vector_ratio: f32,
+    /// Carrier tailhook deployed (arrestor wire catch on landing)
+    pub tailhook_down: bool,
     /// 0.0 to 1.0
     pub brakes: f32,
     /// Pitch trim (-0.5 to +0.5)
@@ -65,6 +67,7 @@ impl Default for FlightControls {
             speedbrakes: 0.0,
             reverse_thrust: false,
             vector_ratio: 0.0,
+            tailhook_down: false,
             brakes: 0.5,
             pitch_trim: 0.05,
             canopy_open: 0.0,
@@ -220,6 +223,80 @@ impl WeatherState {
             0.0,
             -to_rad.cos() * self.wind_speed_mps,
         )
+    }
+
+    /// Parse a real aviation METAR string (e.g. `KSEA 021253Z 21014G22KT 3SM -RA OVC012`)
+    /// and apply wind, gusts/turbulence, visibility, and precipitation live.
+    pub fn apply_metar(&mut self, metar: &str) -> Result<String, String> {
+        let tokens: Vec<&str> = metar.split_whitespace().collect();
+        if tokens.is_empty() {
+            return Err("Empty METAR string".to_string());
+        }
+        let mut precip = 0.0_f32;
+        let mut parsed_any = false;
+        for &tok in &tokens {
+            // Wind: e.g. 21014KT, 21014G22KT, VRB05KT
+            if let Some(body) = tok.strip_suffix("KT") {
+                if body.len() >= 5 {
+                    let dir_str = &body[0..3];
+                    if dir_str == "VRB" {
+                        self.wind_from_deg = 210.0;
+                    } else if let Ok(d) = dir_str.parse::<f32>() {
+                        self.wind_from_deg = d.rem_euclid(360.0);
+                    }
+                    let rest = &body[3..];
+                    if let Some((spd_s, gust_s)) = rest.split_once('G') {
+                        if let Ok(kt) = spd_s.parse::<f32>() {
+                            self.wind_speed_mps = (kt * 0.514_444).clamp(0.0, 45.0);
+                            parsed_any = true;
+                        }
+                        if let Ok(g_kt) = gust_s.parse::<f32>() {
+                            let spread = (g_kt - self.wind_speed_mps / 0.514_444).max(0.0);
+                            self.turbulence = (spread / 18.0).clamp(0.15, 1.0);
+                        }
+                    } else if let Ok(kt) = rest.parse::<f32>() {
+                        self.wind_speed_mps = (kt * 0.514_444).clamp(0.0, 45.0);
+                        self.turbulence = (kt / 40.0).clamp(0.0, 0.5);
+                        parsed_any = true;
+                    }
+                }
+            } else if let Some(sm_str) = tok.strip_suffix("SM") {
+                if let Ok(sm) = sm_str.parse::<f32>() {
+                    self.visibility_m = (sm * 1609.34).clamp(400.0, 35_000.0);
+                    parsed_any = true;
+                }
+            } else if tok.len() == 4 && tok.chars().all(|c| c.is_ascii_digit()) {
+                if let Ok(m) = tok.parse::<f32>() {
+                    if m >= 100.0 {
+                        self.visibility_m = m.clamp(400.0, 35_000.0);
+                        parsed_any = true;
+                    }
+                }
+            } else if tok.contains("TS") || tok.starts_with("+RA") || tok.starts_with("+SN") {
+                precip = precip.max(0.95);
+                self.turbulence = self.turbulence.max(0.75);
+                parsed_any = true;
+            } else if tok.contains("RA") || tok.contains("SN") || tok.contains("DZ") {
+                precip = precip.max(if tok.starts_with('-') { 0.40 } else { 0.72 });
+                parsed_any = true;
+            } else if tok == "CAVOK" || tok == "CLR" || tok == "SKC" {
+                self.visibility_m = 30_000.0;
+                precip = 0.0;
+                parsed_any = true;
+            }
+        }
+        if !parsed_any {
+            return Err("No valid METAR weather tokens recognized".to_string());
+        }
+        self.precipitation = precip;
+        Ok(format!(
+            "METAR applied: wind {:03.0}°/{:.0}kt, vis {:.0}m, precip {:.0}%, turb {:.0}%",
+            self.wind_from_deg,
+            self.wind_speed_mps * 1.94384,
+            self.visibility_m,
+            self.precipitation * 100.0,
+            self.turbulence * 100.0
+        ))
     }
 }
 
@@ -468,6 +545,7 @@ pub struct BladeElementFdm {
     pub replay: ReplayRecorder,
     pub force_vectors: Vec<ForceVector>,
     pub state: FlightState,
+    pub catapult_timer: f32,
     last_flaps_cmd: f32,
     turb_phase: f32,
 }
@@ -624,6 +702,7 @@ impl BladeElementFdm {
             replay: ReplayRecorder::default(),
             force_vectors: Vec::with_capacity(64),
             state,
+            catapult_timer: 0.0,
             last_flaps_cmd: 0.0,
             turb_phase: 0.0,
         }
@@ -655,6 +734,11 @@ impl BladeElementFdm {
         self.state.on_ground = false;
         self.state.on_water = false;
         self.update_telemetry(0.0);
+    }
+
+    /// Fire the aircraft carrier steam catapult (0 -> 165 kt launch stroke over 2.5 seconds).
+    pub fn trigger_catapult_launch(&mut self) {
+        self.catapult_timer = 2.5;
     }
 
     /// Compute live ILS Localizer (lateral) and 3.0° Glideslope (vertical) CDI deviations
@@ -1129,6 +1213,14 @@ impl BladeElementFdm {
             torque_body.y -= controls.yaw * m_rcs + omega.y * self.inertia_body.y * 5.0 * rcs_blend;
         } else {
             force_body.z -= thrust_n;
+        }
+        // Steam Catapult launch stroke (0 -> 165 kt in ~2.5s) & Carrier Arrestor Hook deceleration
+        if self.catapult_timer > 0.0 {
+            self.catapult_timer = (self.catapult_timer - dt).max(0.0);
+            force_body.z -= self.mass_kg * 35.0;
+        } else if controls.tailhook_down && self.state.on_ground && -v_body.z > 2.0 {
+            let wire_drag = self.mass_kg * 42.0 * ((-v_body.z) / 25.0).clamp(0.15, 1.0);
+            force_body.z += wire_drag;
         }
 
         self.state.fuel_flow_kg_s = burn_rate;
@@ -1908,6 +2000,75 @@ mod tests {
             "Space Shuttle rocket should accelerate in near-vacuum (v0={v0:.1}, v1={:.1})",
             fdm.state.velocity_world.length()
         );
+    }
+
+    #[test]
+    fn carrier_catapult_and_arrestor_wire() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Fighters/FA-22 Raptor/FA-22A.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse FA-22A");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 20.0);
+        fdm.trigger_catapult_launch();
+
+        let cat_ctrl = FlightControls {
+            throttle: 1.0,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..(2 * 60 + 30) {
+            fdm.step(1.0 / 60.0, &cat_ctrl, 0.0, &mut dr);
+        }
+        assert!(
+            fdm.state.ias_kts > 135.0,
+            "Catapult launch should accelerate jet past 135 kt (got {:.1} kt)",
+            fdm.state.ias_kts
+        );
+
+        // Simulate carrier trap with tailhook down at 110 kt on deck
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 20.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -56.0);
+        fdm.state.on_ground = true;
+        let trap_ctrl = FlightControls {
+            throttle: 0.0,
+            brakes: 0.5,
+            tailhook_down: true,
+            ..Default::default()
+        };
+        for _ in 0..(3 * 60) {
+            fdm.step(1.0 / 60.0, &trap_ctrl, 0.0, &mut dr);
+        }
+        assert!(
+            fdm.state.ias_kts < 15.0,
+            "Arrestor wire should trap jet below 15 kt within 3s (got {:.1} kt)",
+            fdm.state.ias_kts
+        );
+    }
+
+    #[test]
+    fn parse_real_metar_strings() {
+        let mut w = WeatherState::default();
+        let summary = w
+            .apply_metar("KSEA 021253Z 21014G22KT 3SM -RA OVC012 08/07 A2982")
+            .expect("parse KSEA METAR");
+        assert!(summary.contains("210°"));
+        assert!((w.wind_from_deg - 210.0).abs() < 0.5);
+        assert!(w.wind_speed_mps > 6.5 && w.wind_speed_mps < 8.0);
+        assert!(w.visibility_m > 4500.0 && w.visibility_m < 5200.0);
+        assert!(w.precipitation > 0.3);
+        assert!(w.turbulence > 0.2);
+
+        w.apply_metar("LOWI 021320Z VRB04KT 0800 +SN VV003").expect("parse LOWI snow METAR");
+        assert!((w.visibility_m - 800.0).abs() < 1.0);
+        assert!(w.precipitation > 0.9);
     }
 }
 

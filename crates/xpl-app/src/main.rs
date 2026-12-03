@@ -22,7 +22,10 @@ use xpl_formats::{
     AcfAircraft, DiscoveredAircraft, NavFix, Navaid, Obj8Manipulator, SceneryLibrary,
 };
 use xpl_net::MultiplayerClient;
-use xpl_render::{append_runway_lighting_lines, save_animated_gif, SceneRenderer};
+use xpl_render::{
+    append_runway_lighting_lines, carrier_deck_y_at, save_animated_gif, SceneRenderer,
+    CARRIER_DECK_POS,
+};
 use xpl_world::RunwayScene;
 use xpl_xplm::{discover_xpl_plugins, XplmCatalog};
 
@@ -113,6 +116,8 @@ struct OpenXPlaneApp {
     show_rendering_options: bool,
     show_logbook: bool,
     was_on_ground: bool,
+    metar_input: String,
+    contrail_pts: std::collections::VecDeque<(Vec3, Vec3)>,
     shadows_enabled: bool,
     mouse_yoke_enabled: bool,
     fms_route: FmsRoute,
@@ -307,6 +312,8 @@ impl OpenXPlaneApp {
             show_rendering_options: false,
             show_logbook: false,
             was_on_ground: true,
+            metar_input: "KSEA 021253Z 21014G22KT 3SM -RA OVC012".to_string(),
+            contrail_pts: std::collections::VecDeque::with_capacity(96),
             shadows_enabled: true,
             mouse_yoke_enabled: false,
             fms_route: {
@@ -829,6 +836,14 @@ impl OpenXPlaneApp {
                         self.canopy_target = if self.canopy_target > 0.5 { 0.0 } else { 1.0 };
                         ui.close_menu();
                     }
+                    ui.checkbox(&mut self.controls.tailhook_down, "Tailhook Down (Carrier Trap)");
+                    if ui.button("Fire Carrier Catapult Launch").clicked() {
+                        self.controls.brakes = 0.0;
+                        self.controls.throttle = 1.0;
+                        self.fdm.trigger_catapult_launch();
+                        self.status_msg = "STEAM CATAPULT LAUNCH!".to_string();
+                        ui.close_menu();
+                    }
                     ui.checkbox(&mut self.show_force_vectors, "Show Force Vectors (V)");
                     ui.checkbox(&mut self.show_airfoil_inspector, "Airfoil Polar Inspector (.afl)");
                 });
@@ -841,6 +856,15 @@ impl OpenXPlaneApp {
                             teleport_req = Some(code.to_string());
                             ui.close_menu();
                         }
+                    }
+                    if ui.button("Go to Aircraft Carrier (Puget Sound)").clicked() {
+                        let deck_spawn = CARRIER_DECK_POS + Vec3::new(-4.0, 0.0, 95.0);
+                        self.fdm.reset_on_runway(deck_spawn, 0.0, CARRIER_DECK_POS.y);
+                        self.controls.throttle = 0.0;
+                        self.controls.brakes = 1.0;
+                        self.status_msg =
+                            "Positioned on USS Nimitz Carrier Deck (Puget Sound)".to_string();
+                        ui.close_menu();
                     }
                     if !self.runway_scene.gates.is_empty() {
                         ui.separator();
@@ -1217,6 +1241,31 @@ impl OpenXPlaneApp {
                     egui::Slider::new(&mut self.fdm.weather.thermal_lift_mps, 0.0..=6.0)
                         .text("Thermals (m/s)"),
                 );
+                ui.separator();
+                ui.strong("Live METAR Weather");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.metar_input).desired_width(200.0));
+                    if ui.button("Apply").clicked() {
+                        match self.fdm.weather.apply_metar(&self.metar_input) {
+                            Ok(msg) => self.status_msg = msg,
+                            Err(e) => self.status_msg = e,
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.small_button("KSEA Clear").clicked() {
+                        self.metar_input = "KSEA 021200Z 18006KT 10SM CAVOK".to_string();
+                        let _ = self.fdm.weather.apply_metar(&self.metar_input);
+                    }
+                    if ui.small_button("Rain & Gusts").clicked() {
+                        self.metar_input = "KSEA 021253Z 21014G22KT 3SM -RA OVC012".to_string();
+                        let _ = self.fdm.weather.apply_metar(&self.metar_input);
+                    }
+                    if ui.small_button("LOWI Snow").clicked() {
+                        self.metar_input = "LOWI 021320Z VRB04KT 0800 +SN VV003".to_string();
+                        let _ = self.fdm.weather.apply_metar(&self.metar_input);
+                    }
+                });
                 if self.fdm.has_vtol {
                     ui.separator();
                     ui.strong("VTOL Thrust Vectoring");
@@ -2279,8 +2328,10 @@ impl ApplicationHandler for OpenXPlaneApp {
                     if let Some((fms_brg, _)) = self.fms_route.update_guidance(cur_lat, cur_lon) {
                         self.fdm.autopilot.nav_bearing_deg = fms_brg;
                     }
-                    self.fdm.state.ground_elev_m =
+                    let terrain_y =
                         self.runway_scene.sample_ground_y_local(cur_pos.x, cur_pos.z);
+                    self.fdm.state.ground_elev_m =
+                        carrier_deck_y_at(cur_pos.x, cur_pos.z).unwrap_or(terrain_y);
                     if let Some(rwy) = self.runway_scene.runways.first() {
                         self.fdm.update_ils_deviations(rwy.end1, rwy.end2);
                     }
@@ -2408,6 +2459,29 @@ impl ApplicationHandler for OpenXPlaneApp {
                         self.fdm.weather.precipitation,
                         self.fdm.state.prop_angle_deg * 0.02 + self.orbit_angle,
                     );
+                }
+                // 3D High-Altitude Jet Contrails & High-G Wingtip Vortices
+                let trail_active = !self.fdm.state.on_ground
+                    && (self.fdm.state.position_m.y > 6000.0
+                        || self.fdm.state.g_load > 2.2
+                        || self.fdm.state.aoa_deg > 10.5);
+                if trail_active {
+                    let p = self.fdm.state.position_m;
+                    let r = self.fdm.state.orientation;
+                    let half_span = if self.fdm.num_engines >= 4 { 14.0 } else { 5.2 };
+                    let left_pt = p + r * Vec3::new(-half_span, 0.0, 2.5);
+                    let right_pt = p + r * Vec3::new(half_span, 0.0, 2.5);
+                    if self.contrail_pts.len() >= 90 {
+                        self.contrail_pts.pop_front();
+                    }
+                    self.contrail_pts.push_back((left_pt, right_pt));
+                } else if !self.contrail_pts.is_empty() {
+                    self.contrail_pts.pop_front();
+                }
+                for w in self.contrail_pts.iter().zip(self.contrail_pts.iter().skip(1)) {
+                    let col = [0.94, 0.96, 1.0, 0.72];
+                    debug_lines.push((w.0 .0, w.1 .0, col));
+                    debug_lines.push((w.0 .1, w.1 .1, col));
                 }
                 // Render remote multiplayer peers & live AI Traffic aircraft in 3D space
                 if self.ai_traffic.enabled {
@@ -3384,6 +3458,79 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 )
                 .expect("save ask21_glider_soaring.png");
             log::info!("Saved ask21_glider_soaring.png (ASK21 glider thermal soaring over KSEA)");
+        }
+    }
+
+    // 13. 3D Aircraft Carrier Deck Operations: Marines AV-8B Harrier II on USS Nimitz in Puget Sound!
+    if harrier_path.is_file() {
+        if let Ok(h_acf) = AcfAircraft::from_file(&harrier_path) {
+            let h_dir = harrier_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&h_acf, &h_dir);
+            let mut h_dr = DataRefStore::new();
+            for i in 0..4 {
+                h_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 1.0);
+            }
+            let deck_p = CARRIER_DECK_POS + Vec3::new(-4.0, 2.1, 45.0);
+            let deck_r = Quat::IDENTITY;
+            let cam_carrier = deck_p + Vec3::new(-24.0, 14.0, -34.0);
+            renderer.visibility_m = 25_000.0;
+            renderer
+                .render_to_png(
+                    cam_carrier,
+                    CARRIER_DECK_POS + Vec3::new(4.0, 4.0, 35.0),
+                    deck_p,
+                    deck_r,
+                    &h_dr,
+                    15.0,
+                    &[],
+                    &out_dir.join("carrier_deck_ops.png"),
+                )
+                .expect("save carrier_deck_ops.png");
+            log::info!("Saved carrier_deck_ops.png (AV-8B Harrier II on 3D USS Nimitz Carrier Deck)");
+        }
+    }
+
+    // 14. High-Altitude Jet Contrails: Boeing 747-400 United cruising at FL320 with 4-engine contrails!
+    if b747_path.is_file() {
+        if let Ok(b_acf) = AcfAircraft::from_file(&b747_path) {
+            let b_dir = b747_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b_acf, &b_dir);
+            let mut b_dr = DataRefStore::new();
+            for i in 0..5 {
+                b_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 0.0);
+            }
+            let pc = Vec3::new(0.0, 9800.0, 0.0);
+            let rc = Quat::from_rotation_y(-0.45) * Quat::from_rotation_z(-0.14);
+            let mut contrail_lines = Vec::new();
+            let trail_col = [0.95, 0.97, 1.0, 0.85];
+            for &eng_x in &[-21.0_f32, -12.0, 12.0, 21.0] {
+                let start = pc + rc * Vec3::new(eng_x, -1.5, 6.0);
+                let end = pc + rc * Vec3::new(eng_x, -1.5, 420.0);
+                for &off in &[-0.35_f32, 0.0, 0.35] {
+                    contrail_lines.push((
+                        start + Vec3::Y * off,
+                        end + Vec3::Y * (off * 3.5),
+                        trail_col,
+                    ));
+                }
+            }
+            let fwd_c = (rc * Vec3::NEG_Z).normalize_or_zero();
+            let right_c = (rc * Vec3::X).normalize_or_zero();
+            let cam_cruise = pc - fwd_c * 68.0 + right_c * 46.0 + Vec3::Y * 14.0;
+            renderer.visibility_m = 35_000.0;
+            renderer
+                .render_to_png(
+                    cam_cruise,
+                    pc + Vec3::Y * 1.5,
+                    pc,
+                    rc,
+                    &b_dr,
+                    15.5,
+                    &contrail_lines,
+                    &out_dir.join("b747_contrails_cruise.png"),
+                )
+                .expect("save b747_contrails_cruise.png");
+            log::info!("Saved b747_contrails_cruise.png (B747-400 FL320 4-engine contrails)");
         }
     }
 }

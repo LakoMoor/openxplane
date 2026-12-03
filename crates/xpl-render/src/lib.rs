@@ -15,6 +15,20 @@ use xpl_world::RunwayScene;
 const MAX_DRAWS_PER_FRAME: usize = 2048;
 const MODEL_ALIGN: usize = 256;
 
+/// World-space center of the 3D USS Nimitz Aircraft Carrier flight deck in Puget Sound (330m × 76m, 20m ASL).
+pub const CARRIER_DECK_POS: Vec3 = Vec3::new(-4400.0, 20.0, 200.0);
+
+/// Returns `Some(20.0)` when `(x, z)` lies on the 3D Aircraft Carrier flight deck in Puget Sound.
+pub fn carrier_deck_y_at(x: f32, z: f32) -> Option<f32> {
+    let dx = (x - CARRIER_DECK_POS.x).abs();
+    let dz = (z - CARRIER_DECK_POS.z).abs();
+    if dx <= 38.0 && dz <= 165.0 {
+        Some(CARRIER_DECK_POS.y)
+    } else {
+        None
+    }
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct Vertex {
@@ -674,6 +688,17 @@ impl SceneRenderer {
                 ));
             }
         }
+
+        // 5. 3D USS Nimitz Aircraft Carrier floating in Puget Sound (330m × 76m deck at y=20m)
+        let mut carrier_verts = Vec::new();
+        let mut carrier_idxs = Vec::new();
+        append_aircraft_carrier_mesh(&mut carrier_verts, &mut carrier_idxs, CARRIER_DECK_POS);
+        self.world_meshes.push(self.upload_mesh(
+            &carrier_verts,
+            &carrier_idxs,
+            self.white_texture_bg.clone(),
+            false,
+        ));
     }
 
     /// Rebuild only the DSF terrain mesh (`world_meshes[0]`) centered around `(center_x, center_z)`
@@ -2885,4 +2910,128 @@ fn dist_pt_seg_xz(px: f32, pz: f32, a: Vec3, b: Vec3) -> f32 {
     let cx = a.x + abx * t;
     let cz = a.z + abz * t;
     ((px - cx).powi(2) + (pz - cz).powi(2)).sqrt()
+}
+
+fn append_aircraft_carrier_mesh(verts: &mut Vec<Vertex>, idxs: &mut Vec<u32>, center: Vec3) {
+    let mut push_box = |c: Vec3, half: Vec3, col: [f32; 4]| {
+        let min = c - half;
+        let max = c + half;
+        let faces: [([Vec3; 4], Vec3); 6] = [
+            (
+                [
+                    Vec3::new(min.x, max.y, min.z),
+                    Vec3::new(max.x, max.y, min.z),
+                    Vec3::new(max.x, max.y, max.z),
+                    Vec3::new(min.x, max.y, max.z),
+                ],
+                Vec3::Y,
+            ),
+            (
+                [
+                    Vec3::new(min.x, min.y, min.z),
+                    Vec3::new(max.x, min.y, min.z),
+                    Vec3::new(max.x, max.y, min.z),
+                    Vec3::new(min.x, max.y, min.z),
+                ],
+                Vec3::NEG_Z,
+            ),
+            (
+                [
+                    Vec3::new(max.x, min.y, max.z),
+                    Vec3::new(min.x, min.y, max.z),
+                    Vec3::new(min.x, max.y, max.z),
+                    Vec3::new(max.x, max.y, max.z),
+                ],
+                Vec3::Z,
+            ),
+            (
+                [
+                    Vec3::new(min.x, min.y, max.z),
+                    Vec3::new(min.x, min.y, min.z),
+                    Vec3::new(min.x, max.y, min.z),
+                    Vec3::new(min.x, max.y, max.z),
+                ],
+                Vec3::NEG_X,
+            ),
+            (
+                [
+                    Vec3::new(max.x, min.y, min.z),
+                    Vec3::new(max.x, min.y, max.z),
+                    Vec3::new(max.x, max.y, max.z),
+                    Vec3::new(max.x, max.y, min.z),
+                ],
+                Vec3::X,
+            ),
+            (
+                [
+                    Vec3::new(min.x, min.y, max.z),
+                    Vec3::new(max.x, min.y, max.z),
+                    Vec3::new(max.x, min.y, min.z),
+                    Vec3::new(min.x, min.y, min.z),
+                ],
+                Vec3::NEG_Y,
+            ),
+        ];
+        for (pts, n) in faces {
+            let b = verts.len() as u32;
+            for p in pts {
+                verts.push(Vertex {
+                    position: p.to_array(),
+                    normal: n.to_array(),
+                    uv: [0.0, 0.0],
+                    color: col,
+                });
+            }
+            idxs.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    };
+
+    // 1. Armored Navy-grey hull (waterline 0m -> deck 18.5m)
+    push_box(
+        Vec3::new(center.x, 9.25, center.z),
+        Vec3::new(26.0, 9.25, 152.0),
+        [0.36, 0.39, 0.43, 1.0],
+    );
+    // 2. Dark non-skid steel flight deck (330m × 76m, top at center.y = 20.0m)
+    push_box(
+        Vec3::new(center.x, center.y - 0.75, center.z),
+        Vec3::new(38.0, 0.75, 165.0),
+        [0.16, 0.17, 0.19, 1.0],
+    );
+    // 3. Starboard Island Superstructure & Radar Mast
+    push_box(
+        Vec3::new(center.x + 29.0, center.y + 11.0, center.z + 25.0),
+        Vec3::new(6.5, 11.0, 22.0),
+        [0.44, 0.47, 0.52, 1.0],
+    );
+    push_box(
+        Vec3::new(center.x + 29.0, center.y + 26.0, center.z + 20.0),
+        Vec3::new(2.2, 5.0, 4.0),
+        [0.54, 0.57, 0.62, 1.0],
+    );
+    // 4. Crisp white centerline & yellow foul-line markings on deck
+    push_box(
+        Vec3::new(center.x - 4.0, center.y + 0.04, center.z),
+        Vec3::new(0.6, 0.04, 152.0),
+        [0.94, 0.94, 0.92, 1.0],
+    );
+    push_box(
+        Vec3::new(center.x + 17.0, center.y + 0.04, center.z),
+        Vec3::new(0.45, 0.04, 154.0),
+        [0.96, 0.78, 0.12, 1.0],
+    );
+    push_box(
+        Vec3::new(center.x - 24.0, center.y + 0.04, center.z),
+        Vec3::new(0.45, 0.04, 154.0),
+        [0.96, 0.78, 0.12, 1.0],
+    );
+    // 5. Four steel arrestor wires across the aft landing zone
+    for k in 0..4 {
+        let wz = center.z + 72.0 + (k as f32) * 14.0;
+        push_box(
+            Vec3::new(center.x - 4.0, center.y + 0.07, wz),
+            Vec3::new(18.0, 0.06, 0.22),
+            [0.72, 0.74, 0.78, 1.0],
+        );
+    }
 }
