@@ -116,6 +116,7 @@ struct OpenXPlaneApp {
     show_rendering_options: bool,
     show_logbook: bool,
     show_ground_services: bool,
+    show_checklists: bool,
     was_on_ground: bool,
     metar_input: String,
     contrail_pts: std::collections::VecDeque<(Vec3, Vec3)>,
@@ -313,6 +314,7 @@ impl OpenXPlaneApp {
             show_rendering_options: false,
             show_logbook: false,
             show_ground_services: false,
+            show_checklists: false,
             was_on_ground: true,
             metar_input: "KSEA 021253Z 21014G22KT 3SM -RA OVC012".to_string(),
             contrail_pts: std::collections::VecDeque::with_capacity(96),
@@ -830,6 +832,7 @@ impl OpenXPlaneApp {
                     ui.checkbox(&mut self.show_weight_balance, "Weight & Fuel...");
                     ui.checkbox(&mut self.show_aircraft_systems, "Electrical / APU / Fuel...");
                     ui.checkbox(&mut self.show_ground_services, "Ground Services (Pushback / GPU)...");
+                    ui.checkbox(&mut self.show_checklists, "Interactive Flight Checklists...");
                     ui.checkbox(&mut self.show_failures, "Equipment Failures...");
                     if ui.button("Toggle Landing Gear (G)").clicked() {
                         self.controls.gear_down = !self.controls.gear_down;
@@ -1213,6 +1216,28 @@ impl OpenXPlaneApp {
                     egui::Slider::new(&mut self.fdm.autopilot.target_alt_ft, 500.0..=14000.0)
                         .text("Target ALT ft"),
                 );
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.fdm.autopilot.athr_engaged, "A/T");
+                    ui.checkbox(&mut self.fdm.autopilot.mach_hold, "MACH");
+                    ui.checkbox(&mut self.fdm.autopilot.vs_hold, "V/S");
+                });
+                if self.fdm.autopilot.mach_hold {
+                    ui.add(
+                        egui::Slider::new(&mut self.fdm.autopilot.target_mach, 0.40..=0.92)
+                            .text("Target Mach"),
+                    );
+                } else {
+                    ui.add(
+                        egui::Slider::new(&mut self.fdm.autopilot.target_ias_kts, 65.0..=340.0)
+                            .text("A/T IAS kt"),
+                    );
+                }
+                if self.fdm.autopilot.vs_hold {
+                    ui.add(
+                        egui::Slider::new(&mut self.fdm.autopilot.target_vs_fpm, -2500.0..=3000.0)
+                            .text("Target V/S fpm"),
+                    );
+                }
 
                 ui.separator();
                 ui.strong("Weather & Sky");
@@ -1870,6 +1895,12 @@ impl OpenXPlaneApp {
                     ui.separator();
                     ui.strong("Ground Power & Fuel Truck");
                     ui.checkbox(&mut self.fdm.systems.gpu_connected, "Ground Power Unit (GPU 28V)");
+                    ui.checkbox(&mut self.fdm.systems.wing_anti_ice, "Wing / Engine Anti-Ice");
+                    ui.monospace(format!(
+                        "OAT: {:+.1}°C | Wing Ice: {:.0}%",
+                        self.fdm.state.oat_c,
+                        self.fdm.state.wing_ice_ratio * 100.0
+                    ));
                     if ui.button("Refuel Aircraft to 100%").clicked() {
                         self.fdm.state.fuel_kg = self.fdm.state.fuel_max_kg;
                         self.status_msg = format!(
@@ -1879,6 +1910,44 @@ impl OpenXPlaneApp {
                     }
                 });
             self.show_ground_services = open;
+        }
+
+        // Interactive Live-Verified Flight Checklists Dialog
+        if self.show_checklists {
+            let mut open = self.show_checklists;
+            egui::Window::new("Interactive Flight Checklists")
+                .open(&mut open)
+                .default_pos([480.0, 80.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    let check_row = |ui: &mut egui::Ui, done: bool, label: &str| {
+                        let (tag, col) = if done {
+                            ("[OK]", egui::Color32::from_rgb(72, 224, 120))
+                        } else {
+                            ("[  ]", egui::Color32::from_rgb(245, 200, 75))
+                        };
+                        ui.horizontal(|ui| {
+                            ui.colored_label(col, tag);
+                            ui.label(label);
+                        });
+                    };
+                    ui.strong("1. Pre-Flight & Startup");
+                    check_row(ui, self.fdm.systems.battery_on || self.fdm.systems.gpu_connected, "Battery or GPU 28V Power ON");
+                    check_row(ui, self.fdm.systems.fuel_selector != FuelSelector::Off, "Fuel Selector BOTH / ON");
+                    check_row(ui, self.controls.beacon_light && self.controls.nav_light, "Beacon & Nav Lights ON");
+                    check_row(ui, self.fdm.systems.engine_running, "Engine Running / Idle Stable");
+                    ui.separator();
+                    ui.strong("2. Takeoff");
+                    check_row(ui, self.controls.brakes < 0.05, "Parking Brakes RELEASED (B)");
+                    check_row(ui, self.controls.flaps >= 0.15, "Takeoff Flaps SET");
+                    check_row(ui, self.controls.landing_light, "Landing Lights ON");
+                    ui.separator();
+                    ui.strong("3. Approach & Landing");
+                    check_row(ui, self.controls.gear_down, "Landing Gear DOWN & Locked (G)");
+                    check_row(ui, self.controls.flaps >= 0.30, "Approach Flaps EXTENDED");
+                    check_row(ui, self.fdm.state.wing_ice_ratio < 0.15, "Wings Clear of Ice / Anti-Ice Checked");
+                });
+            self.show_checklists = open;
         }
 
         // Live TCAS Collision Avoidance Banner (TA / RA)
@@ -3687,6 +3756,78 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 )
                 .expect("save baron_b58_sunset.png");
             log::info!("Saved baron_b58_sunset.png (Beechcraft Baron B58 golden sunset over Puget Sound)");
+        }
+    }
+
+    // 17. Pusher-Turboprop Showcase: Piaggio P180 Avanti Ferrari Team climbing over Seattle!
+    let p180_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/P180 Avanti Ferrari Team/avanti.acf");
+    if p180_path.is_file() {
+        if let Ok(p_acf) = AcfAircraft::from_file(&p180_path) {
+            let p_dir = p180_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&p_acf, &p_dir);
+            let mut p_dr = DataRefStore::new();
+            for i in 0..4 {
+                p_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 0.0);
+            }
+            let pp = Vec3::new(350.0, 290.0, -600.0);
+            let rp = Quat::from_rotation_y(0.45)
+                * Quat::from_rotation_x(0.10)
+                * Quat::from_rotation_z(-0.22);
+            let fwdp = (rp * Vec3::NEG_Z).normalize_or_zero();
+            let rightp = (rp * Vec3::X).normalize_or_zero();
+            let cam_p180 = pp + fwdp * 14.0 + rightp * 14.5 + Vec3::Y * 3.8;
+            renderer.visibility_m = 28_000.0;
+            renderer
+                .render_to_png(
+                    cam_p180,
+                    pp + Vec3::Y * 0.4,
+                    pp,
+                    rp,
+                    &p_dr,
+                    14.2,
+                    &[],
+                    &out_dir.join("p180_avanti_ferrari.png"),
+                )
+                .expect("save p180_avanti_ferrari.png");
+            log::info!("Saved p180_avanti_ferrari.png (Piaggio P180 Avanti Ferrari Team)");
+        }
+    }
+
+    // 18. Personal V-Tail Business Jet Showcase: Cirrus TheJet over KSEA!
+    let c4_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cirrus TheJet/c4.acf");
+    if c4_path.is_file() {
+        if let Ok(c4_acf) = AcfAircraft::from_file(&c4_path) {
+            let c4_dir = c4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c4_acf, &c4_dir);
+            let mut c4_dr = DataRefStore::new();
+            for i in 0..4 {
+                c4_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 0.0);
+            }
+            let pc4 = Vec3::new(-220.0, 260.0, -350.0);
+            let rc4 = Quat::from_rotation_y(-0.55)
+                * Quat::from_rotation_x(0.08)
+                * Quat::from_rotation_z(0.20);
+            let fwd4 = (rc4 * Vec3::NEG_Z).normalize_or_zero();
+            let right4 = (rc4 * Vec3::X).normalize_or_zero();
+            let cam_c4 = pc4 + fwd4 * 11.0 - right4 * 12.0 + Vec3::Y * 3.2;
+            renderer.visibility_m = 26_000.0;
+            renderer
+                .render_to_png(
+                    cam_c4,
+                    pc4 + Vec3::Y * 0.4,
+                    pc4,
+                    rc4,
+                    &c4_dr,
+                    16.0,
+                    &[],
+                    &out_dir.join("cirrus_thejet_ksea.png"),
+                )
+                .expect("save cirrus_thejet_ksea.png");
+            log::info!("Saved cirrus_thejet_ksea.png (Cirrus TheJet V-tail personal jet)");
         }
     }
 }

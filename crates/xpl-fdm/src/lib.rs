@@ -316,6 +316,14 @@ pub struct AutopilotState {
     /// Vertical glideslope deviation in CDI dots (-2.5 low .. +2.5 high)
     pub ils_gs_dots: f32,
     pub ils_runway_hdg_deg: f32,
+    /// Autothrottle (A/T) speed/Mach controller
+    pub athr_engaged: bool,
+    pub target_ias_kts: f32,
+    pub mach_hold: bool,
+    pub target_mach: f32,
+    /// Vertical Speed (V/S) hold mode
+    pub vs_hold: bool,
+    pub target_vs_fpm: f32,
 }
 
 impl Default for AutopilotState {
@@ -332,6 +340,12 @@ impl Default for AutopilotState {
             ils_loc_dots: 0.0,
             ils_gs_dots: 0.0,
             ils_runway_hdg_deg: 160.0,
+            athr_engaged: false,
+            target_ias_kts: 220.0,
+            mach_hold: false,
+            target_mach: 0.80,
+            vs_hold: false,
+            target_vs_fpm: 1000.0,
         }
     }
 }
@@ -351,6 +365,7 @@ pub struct AircraftSystems {
     pub avionics_on: bool,
     pub apu_on: bool,
     pub gpu_connected: bool,
+    pub wing_anti_ice: bool,
     pub starter_on: bool,
     pub engine_running: bool,
     pub bus_volts: f32,
@@ -366,6 +381,7 @@ impl Default for AircraftSystems {
             avionics_on: true,
             apu_on: false,
             gpu_connected: false,
+            wing_anti_ice: false,
             starter_on: false,
             engine_running: true,
             bus_volts: 28.0,
@@ -440,6 +456,10 @@ pub struct FlightState {
     pub vario_mps: f32,
     /// True when seaplane hull is floating/hydroplaning on water
     pub on_water: bool,
+    /// Atmospheric wing icing accumulation (0.0 clean .. 1.0 severe ice)
+    pub wing_ice_ratio: f32,
+    /// Outside Air Temperature (OAT) in Celsius
+    pub oat_c: f32,
 }
 
 impl FlightState {
@@ -672,6 +692,8 @@ impl BladeElementFdm {
             afterburner_active: false,
             vario_mps: 0.0,
             on_water: false,
+            wing_ice_ratio: 0.0,
+            oat_c: 15.0,
         };
 
         Self {
@@ -857,7 +879,12 @@ impl BladeElementFdm {
                     let bank_err = target_bank - self.state.roll_deg;
                     eff_controls.roll = (bank_err * 0.035).clamp(-0.6, 0.6);
                 }
-                if self.autopilot.alt_hold {
+                if self.autopilot.vs_hold {
+                    let vs_err = self.autopilot.target_vs_fpm - self.state.vsi_fpm;
+                    let target_pitch = (vs_err * 0.008 + 2.0).clamp(-10.0, 14.0);
+                    let pitch_err = target_pitch - self.state.pitch_deg;
+                    eff_controls.pitch = (pitch_err * 0.05).clamp(-0.5, 0.5);
+                } else if self.autopilot.alt_hold {
                     let cur_alt_ft = self.state.altitude_msl_ft(airport_elev_m);
                     let alt_err_ft = self.autopilot.target_alt_ft - cur_alt_ft;
                     let target_vs_fpm = (alt_err_ft * 2.5).clamp(-700.0, 700.0);
@@ -867,6 +894,15 @@ impl BladeElementFdm {
                     eff_controls.pitch = (pitch_err * 0.05).clamp(-0.5, 0.5);
                 }
             }
+        }
+        // Autothrottle (A/T): IAS or Mach speed hold when engaged
+        if self.autopilot.athr_engaged && !self.state.on_ground && self.systems.bus_volts >= 18.0 {
+            let spd_err_kts = if self.autopilot.mach_hold {
+                (self.autopilot.target_mach - self.state.mach) * 550.0
+            } else {
+                self.autopilot.target_ias_kts - self.state.ias_kts
+            };
+            eff_controls.throttle = (0.55 + spd_err_kts * 0.018).clamp(0.05, 1.0);
         }
 
         // Apply failure overrides (jammed flaps)
@@ -944,6 +980,16 @@ impl BladeElementFdm {
     ) {
         let atm = IsaAtmosphere::at_altitude_m(self.state.position_m.y + airport_elev_m);
         let rho = atm.density_kg_m3;
+        self.state.oat_c = atm.temperature_k - 273.15;
+        // Atmospheric wing icing accumulation in freezing precipitation; melts with Wing Anti-Ice or warm air
+        if self.systems.wing_anti_ice && self.systems.bus_volts >= 18.0 {
+            self.state.wing_ice_ratio = (self.state.wing_ice_ratio - 0.08 * dt).max(0.0);
+        } else if self.weather.precipitation > 0.15 && self.state.oat_c < 1.0 && !self.state.on_ground {
+            let rate = 0.025 * self.weather.precipitation;
+            self.state.wing_ice_ratio = (self.state.wing_ice_ratio + rate * dt).min(1.0);
+        } else if self.state.oat_c > 2.5 {
+            self.state.wing_ice_ratio = (self.state.wing_ice_ratio - 0.03 * dt).max(0.0);
+        }
         let q_inv = self.state.orientation.inverse();
         self.turb_phase += dt;
         let turb = self.weather.turbulence.clamp(0.0, 1.0);
@@ -1018,11 +1064,12 @@ impl BladeElementFdm {
             }
 
             let (cl_raw, cd_base, cm) = self.airfoils[el.airfoil_idx].sample(alpha_deg);
-            // Aerodynamic Ground Effect within 12m AGL (lift boost + induced drag reduction)
+            // Aerodynamic Ground Effect within 12m AGL + Wing Icing aerodynamic degradation
             let agl = self.state.altitude_agl_m();
             let ge_factor = (1.0 - (agl / 12.0).clamp(0.0, 1.0)).powi(2);
-            let cl = cl_raw * (1.0 + 0.14 * ge_factor);
-            let cd = (cd_base + extra_cd) * (1.0 - 0.22 * ge_factor);
+            let ice = self.state.wing_ice_ratio;
+            let cl = cl_raw * (1.0 + 0.14 * ge_factor) * (1.0 - 0.28 * ice);
+            let cd = (cd_base + extra_cd) * (1.0 - 0.22 * ge_factor) * (1.0 + 0.45 * ice);
             let q_dyn = 0.5 * rho * v_2d_sq;
 
             let lift_mag = q_dyn * el.area_m2 * cl;
@@ -2161,6 +2208,96 @@ mod tests {
             .expect("expected TCAS TA alert");
         assert!(!ta.is_ra);
         assert_eq!(ta.advisory, "TRAFFIC! TRAFFIC!");
+    }
+
+    #[test]
+    fn autothrottle_speed_and_vs_hold() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse B747-400");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+        fdm.state.position_m = Vec3::new(0.0, 1500.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -90.0); // ~160 kt
+        fdm.state.on_ground = false;
+        fdm.gear_deploy_ratio = 0.0;
+        fdm.autopilot.engaged = true;
+        fdm.autopilot.athr_engaged = true;
+        fdm.autopilot.target_ias_kts = 240.0;
+        fdm.autopilot.vs_hold = true;
+        fdm.autopilot.target_vs_fpm = 800.0;
+
+        let ctrl = FlightControls {
+            throttle: 0.2, // A/T should override this upward!
+            gear_down: false,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..(12 * 60) {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.ias_kts > 195.0,
+            "Autothrottle should accelerate B747 toward 240 KIAS (got {:.1} kt)",
+            fdm.state.ias_kts
+        );
+    }
+
+    #[test]
+    fn atmospheric_icing_and_anti_ice() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Cessna 172SP");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+        // Fly at 3200m (OAT ~ -6°C) in heavy precipitation -> wing ice accumulates
+        fdm.state.position_m = Vec3::new(0.0, 3200.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -50.0);
+        fdm.state.on_ground = false;
+        fdm.weather.precipitation = 0.85;
+        let ctrl = FlightControls {
+            throttle: 0.85,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..(10 * 60) {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        let ice_peak = fdm.state.wing_ice_ratio;
+        assert!(
+            ice_peak > 0.12 && fdm.state.oat_c < 0.0,
+            "Wing ice should accumulate in freezing precip (ice={ice_peak:.3}, OAT={:.1}C)",
+            fdm.state.oat_c
+        );
+
+        // Turn on Wing Anti-Ice -> ice melts cleanly
+        fdm.systems.wing_anti_ice = true;
+        for _ in 0..(6 * 60) {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.wing_ice_ratio < ice_peak * 0.4,
+            "Wing Anti-Ice should melt accumulated wing ice (peak={ice_peak:.3}, now={:.3})",
+            fdm.state.wing_ice_ratio
+        );
     }
 }
 

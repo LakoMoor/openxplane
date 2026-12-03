@@ -2,6 +2,14 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [0.8.0] - 2026-12-03
+
+### Added
+- **Autothrottle (A/T), Vertical Speed (V/S) & Mach Hold MCP (`xpl-fdm`, `xpl-app`)**: Full airliner MCP speed/Mach autothrottle and V/S hold modes (`autothrottle_speed_and_vs_hold` test on Boeing 747-400).
+- **Atmospheric Wing Icing & Anti-Ice Physics (`xpl-fdm`, `xpl-app`)**: Real OAT-based wing ice accumulation in freezing precipitation (`-28% Cl`, `+45% Cd`) melted by **Wing / Engine Anti-Ice** (`atmospheric_icing_and_anti_ice` test).
+- **Interactive Live-Verified Flight Checklists (`xpl-app`)**: Built-in **Aircraft → Interactive Flight Checklists** window (Pre-Flight, Takeoff, Approach & Landing) auto-verified live against `fdm.systems`, `controls`, and `fdm.state`.
+- **Business Aviation GPU Showcases**: Added `p180_avanti_ferrari.png` (Piaggio P.180 Avanti Ferrari Team, 9 OBJ8 parts) and `cirrus_thejet_ksea.png` (Cirrus Vision SF50 V-tail jet, 6 OBJ8 parts).
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

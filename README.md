@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-36%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-38%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -49,6 +49,11 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 | :---: | :---: |
 | ![KSEA Runway PCF Shadows](docs/assets/screenshots/ksea_runway.png) | ![KSEA Night Approach](docs/assets/screenshots/ksea_night_approach.png) |
 | *2048×2048 directional PCF shadows on `rway_pave.dds` asphalt* | *Procedural Rayleigh twilight, starry night sky, blue taxiway lights & PAPI* |
+
+| Piaggio P.180 Avanti Ferrari Team over KSEA | Cirrus Vision SF50 (TheJet) V-Tail Business Jet |
+| :---: | :---: |
+| ![P180 Avanti Ferrari](docs/assets/screenshots/p180_avanti_ferrari.png) | ![Cirrus Vision SF50](docs/assets/screenshots/cirrus_thejet_ksea.png) |
+| *9 OBJ8 parts, forward canards, twin pusher props, A/T & Anti-Ice* | *6 OBJ8 parts, V-tail dorsal jet, live checklists & KSEA 3D jetways* |
 
 | Beechcraft Baron B58 Golden Sunset (Carrier in Distance) | Beechcraft KingAir C90B Twin-Turboprop Approach |
 | :---: | :---: |
