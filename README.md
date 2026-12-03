@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-34%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-36%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -49,6 +49,11 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 | :---: | :---: |
 | ![KSEA Runway PCF Shadows](docs/assets/screenshots/ksea_runway.png) | ![KSEA Night Approach](docs/assets/screenshots/ksea_night_approach.png) |
 | *2048×2048 directional PCF shadows on `rway_pave.dds` asphalt* | *Procedural Rayleigh twilight, starry night sky, blue taxiway lights & PAPI* |
+
+| Beechcraft Baron B58 Golden Sunset (Carrier in Distance) | Beechcraft KingAir C90B Twin-Turboprop Approach |
+| :---: | :---: |
+| ![Baron B58 Sunset](docs/assets/screenshots/baron_b58_sunset.png) | ![KingAir C90B KSEA](docs/assets/screenshots/kingair_c90b_ksea.png) |
+| *10 OBJ8 parts over lit suburbs, twilight sky, stars & USS Nimitz on Puget Sound* | *12 OBJ8 parts, twin-turboprop FDM, landing spotlight & KSEA terrain* |
 
 | 3D Aircraft Carrier Deck Ops (USS Nimitz) | Boeing 747-400 FL320 4-Engine Contrails |
 | :---: | :---: |

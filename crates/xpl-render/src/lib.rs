@@ -79,6 +79,8 @@ struct CameraUniform {
     camera_pos: [f32; 4],
     sun_color: [f32; 4],
     fog_color: [f32; 4],
+    landing_light_pos: [f32; 4],
+    landing_light_dir: [f32; 4],
 }
 
 #[repr(C)]
@@ -128,6 +130,7 @@ pub struct SceneRenderer {
     shadow_camera_bg: wgpu::BindGroup,
     pub shadows_enabled: bool,
     pub visibility_m: f32,
+    pub landing_light_on: bool,
     frame_time_sec: f32,
     model_buffer: wgpu::Buffer,
     model_bind_group: wgpu::BindGroup,
@@ -421,6 +424,8 @@ impl SceneRenderer {
                 camera_pos: [0.0, 2.0, 10.0, 1.0],
                 sun_color: [0.98, 0.95, 0.88, 1.0],
                 fog_color: [0.62, 0.77, 0.92, 0.000065],
+                landing_light_pos: [0.0, 0.0, 0.0, 0.0],
+                landing_light_dir: [0.0, -0.2, -1.0, 0.92],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -522,6 +527,7 @@ impl SceneRenderer {
             shadow_camera_bg,
             shadows_enabled: true,
             visibility_m: 20_000.0,
+            landing_light_on: true,
             frame_time_sec: 0.0,
             model_buffer,
             model_bind_group,
@@ -1668,6 +1674,14 @@ impl SceneRenderer {
         let light_proj = Mat4::orthographic_rh(-220.0, 220.0, -220.0, 220.0, 10.0, 900.0);
         let light_view_proj = light_proj * light_view;
 
+        let l_pos = aircraft_pos + aircraft_rot * Vec3::new(0.0, -0.4, -3.5);
+        let l_dir = (aircraft_rot * Vec3::new(0.0, -0.18, -1.0)).normalize_or_zero();
+        let l_intensity = if self.landing_light_on {
+            (1.15 - sun_color[3]).clamp(0.15, 1.0)
+        } else {
+            0.0
+        };
+
         let cam_u = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
@@ -1681,6 +1695,8 @@ impl SceneRenderer {
             ],
             sun_color,
             fog_color,
+            landing_light_pos: [l_pos.x, l_pos.y, l_pos.z, l_intensity],
+            landing_light_dir: [l_dir.x, l_dir.y, l_dir.z, 0.90],
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&cam_u));

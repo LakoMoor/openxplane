@@ -115,6 +115,7 @@ struct OpenXPlaneApp {
     show_plugins_dialog: bool,
     show_rendering_options: bool,
     show_logbook: bool,
+    show_ground_services: bool,
     was_on_ground: bool,
     metar_input: String,
     contrail_pts: std::collections::VecDeque<(Vec3, Vec3)>,
@@ -311,6 +312,7 @@ impl OpenXPlaneApp {
             show_plugins_dialog: false,
             show_rendering_options: false,
             show_logbook: false,
+            show_ground_services: false,
             was_on_ground: true,
             metar_input: "KSEA 021253Z 21014G22KT 3SM -RA OVC012".to_string(),
             contrail_pts: std::collections::VecDeque::with_capacity(96),
@@ -827,6 +829,7 @@ impl OpenXPlaneApp {
                     ui.separator();
                     ui.checkbox(&mut self.show_weight_balance, "Weight & Fuel...");
                     ui.checkbox(&mut self.show_aircraft_systems, "Electrical / APU / Fuel...");
+                    ui.checkbox(&mut self.show_ground_services, "Ground Services (Pushback / GPU)...");
                     ui.checkbox(&mut self.show_failures, "Equipment Failures...");
                     if ui.button("Toggle Landing Gear (G)").clicked() {
                         self.controls.gear_down = !self.controls.gear_down;
@@ -1834,6 +1837,83 @@ impl OpenXPlaneApp {
             self.show_logbook = open;
         }
 
+        // Airport Ground Services Dialog (Pushback Tug, GPU 28V, Quick Refuel)
+        if self.show_ground_services {
+            let mut open = self.show_ground_services;
+            egui::Window::new("Airport Ground Services")
+                .open(&mut open)
+                .default_pos([460.0, 220.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.strong("Pushback Tug (Release Brakes First)");
+                    ui.horizontal(|ui| {
+                        if ui.button("Push Straight").clicked() {
+                            self.controls.brakes = 0.0;
+                            self.fdm.pushback_mode = -1;
+                            self.status_msg = "Pushback tug: straight back".to_string();
+                        }
+                        if ui.button("Tail Left").clicked() {
+                            self.controls.brakes = 0.0;
+                            self.fdm.pushback_mode = -2;
+                            self.status_msg = "Pushback tug: tail left".to_string();
+                        }
+                        if ui.button("Tail Right").clicked() {
+                            self.controls.brakes = 0.0;
+                            self.fdm.pushback_mode = -3;
+                            self.status_msg = "Pushback tug: tail right".to_string();
+                        }
+                        if ui.button("Stop").clicked() {
+                            self.fdm.pushback_mode = 0;
+                            self.controls.brakes = 0.8;
+                        }
+                    });
+                    ui.separator();
+                    ui.strong("Ground Power & Fuel Truck");
+                    ui.checkbox(&mut self.fdm.systems.gpu_connected, "Ground Power Unit (GPU 28V)");
+                    if ui.button("Refuel Aircraft to 100%").clicked() {
+                        self.fdm.state.fuel_kg = self.fdm.state.fuel_max_kg;
+                        self.status_msg = format!(
+                            "Fuel truck: topped up to {:.0} kg",
+                            self.fdm.state.fuel_max_kg
+                        );
+                    }
+                });
+            self.show_ground_services = open;
+        }
+
+        // Live TCAS Collision Avoidance Banner (TA / RA)
+        if !self.fdm.state.on_ground {
+            if let Some(tcas) = self.ai_traffic.evaluate_tcas(self.fdm.state.position_m) {
+                let col = if tcas.is_ra {
+                    egui::Color32::from_rgb(255, 68, 68)
+                } else {
+                    egui::Color32::from_rgb(255, 200, 48)
+                };
+                egui::Area::new(egui::Id::new("tcas_banner"))
+                    .anchor(egui::Align2::CENTER_TOP, [0.0, 46.0])
+                    .show(&self.egui_ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.colored_label(
+                                col,
+                                format!(
+                                    "TCAS {}: {} — {} ({:.1} nm, {:+.0} ft)",
+                                    if tcas.is_ra { "RA" } else { "TA" },
+                                    tcas.advisory,
+                                    tcas.callsign,
+                                    tcas.range_nm,
+                                    tcas.rel_alt_ft
+                                ),
+                            );
+                        });
+                    });
+                if tcas.is_ra {
+                    if let Some(audio) = self.audio.as_mut() {
+                        audio.play_gpws_beep();
+                    }
+                }
+            }
+        }
+
         // Classic X-Plane 10 Mouse-Yoke white crosshair box in center of viewport
         if self.mouse_yoke_enabled {
             let screen = self.egui_ctx.screen_rect();
@@ -2560,6 +2640,7 @@ impl ApplicationHandler for OpenXPlaneApp {
 
                     renderer.shadows_enabled = self.shadows_enabled;
                     renderer.visibility_m = self.fdm.weather.visibility_m;
+                    renderer.landing_light_on = self.controls.landing_light;
                     match surface.get_current_texture() {
                         Ok(frame) => {
                             let view = frame
@@ -3531,6 +3612,81 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 )
                 .expect("save b747_contrails_cruise.png");
             log::info!("Saved b747_contrails_cruise.png (B747-400 FL320 4-engine contrails)");
+        }
+    }
+
+    // 15. Twin-Turboprop Showcase: Beechcraft KingAir C90B on final approach to KSEA!
+    let c90_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/KingAir C90B/KingAirC90B.acf");
+    if c90_path.is_file() {
+        if let Ok(c90_acf) = AcfAircraft::from_file(&c90_path) {
+            let c90_dir = c90_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c90_acf, &c90_dir);
+            let mut c90_dr = DataRefStore::new();
+            c90_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+            c90_dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+            for i in 0..4 {
+                c90_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 1.0);
+            }
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            let pk = spawn_xz + Vec3::new(35.0, 95.0, -320.0);
+            let rk = Quat::from_rotation_y(-heading_rad) * Quat::from_rotation_z(-0.12);
+            let fwdk = (rk * Vec3::NEG_Z).normalize_or_zero();
+            let rightk = (rk * Vec3::X).normalize_or_zero();
+            let cam_c90 = pk + fwdk * 16.0 - rightk * 16.5 + Vec3::Y * 4.2;
+            renderer.visibility_m = 25_000.0;
+            renderer.landing_light_on = true;
+            renderer
+                .render_to_png(
+                    cam_c90,
+                    pk + Vec3::Y * 0.6,
+                    pk,
+                    rk,
+                    &c90_dr,
+                    14.8,
+                    &[],
+                    &out_dir.join("kingair_c90b_ksea.png"),
+                )
+                .expect("save kingair_c90b_ksea.png");
+            log::info!("Saved kingair_c90b_ksea.png (Beechcraft KingAir C90B twin-turboprop)");
+        }
+    }
+
+    // 16. Golden Sunset Showcase: Beechcraft Baron B58 cruising over Puget Sound at sunset!
+    let b58_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Baron B58/Baron_58.acf");
+    if b58_path.is_file() {
+        if let Ok(b58_acf) = AcfAircraft::from_file(&b58_path) {
+            let b58_dir = b58_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b58_acf, &b58_dir);
+            let mut b58_dr = DataRefStore::new();
+            b58_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+            b58_dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+            for i in 0..4 {
+                b58_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 0.0);
+            }
+            let pb = Vec3::new(-600.0, 240.0, -400.0);
+            let rb = Quat::from_rotation_y(-1.15) * Quat::from_rotation_z(0.18);
+            let fwdb = (rb * Vec3::NEG_Z).normalize_or_zero();
+            let rightb = (rb * Vec3::X).normalize_or_zero();
+            let cam_b58 = pb + fwdb * 11.5 + rightb * 12.0 + Vec3::Y * 2.8;
+            renderer.visibility_m = 28_000.0;
+            renderer.landing_light_on = true;
+            renderer
+                .render_to_png(
+                    cam_b58,
+                    pb + Vec3::Y * 0.4,
+                    pb,
+                    rb,
+                    &b58_dr,
+                    18.4,
+                    &[],
+                    &out_dir.join("baron_b58_sunset.png"),
+                )
+                .expect("save baron_b58_sunset.png");
+            log::info!("Saved baron_b58_sunset.png (Beechcraft Baron B58 golden sunset over Puget Sound)");
         }
     }
 }

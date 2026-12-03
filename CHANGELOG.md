@@ -2,6 +2,14 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [0.7.0] - 2026-12-03
+
+### Added
+- **Real-Time GPU Landing / Taxi Spotlight Cone (`shader.wgsl` + `xpl-render`)**: Warm-white nose spotlight cone (`landing_light_pos` / `landing_light_dir`) physically illuminating asphalt runways, markings, and terrain up to 280 m ahead at dusk & night.
+- **Airport Ground Services (`xpl-fdm`, `xpl-app`)**: Interactive **Pushback Tug** (Straight / Tail Left / Tail Right / Stop), **Ground Power Unit (GPU 28V)** for cold-and-dark startup, and **Quick Refuel 100%** (`ground_services_pushback_and_gpu` test).
+- **Live TCAS Collision Avoidance Radar (`xpl-fdm/src/fms.rs`, `xpl-app`)**: Real-time `AiTrafficSystem::evaluate_tcas` scanning AI traffic for **TA (`TRAFFIC! TRAFFIC!`)** and **RA (`CLIMB! CLIMB!` / `DESCEND! DESCEND!`)** alerts with HUD banner & audio tone (`tcas_traffic_advisory_detection` test).
+- **Twin-Engine Showcases**: Added `kingair_c90b_ksea.png` (Beechcraft KingAir C90B, 12 OBJ8 parts) and `baron_b58_sunset.png` (Beechcraft Baron B58 at golden sunset with USS Nimitz visible in Puget Sound).
+
 ## [0.6.0] - 2026-12-03
 
 ### Added

@@ -1,5 +1,5 @@
 pub mod fms;
-pub use fms::{AiAircraft, AiTrafficSystem, FmsRoute, FmsWaypoint};
+pub use fms::{AiAircraft, AiTrafficSystem, FmsRoute, FmsWaypoint, TcasAlert};
 
 use glam::{Quat, Vec3};
 use std::collections::{HashMap, VecDeque};
@@ -350,6 +350,7 @@ pub struct AircraftSystems {
     pub alternator_on: bool,
     pub avionics_on: bool,
     pub apu_on: bool,
+    pub gpu_connected: bool,
     pub starter_on: bool,
     pub engine_running: bool,
     pub bus_volts: f32,
@@ -364,6 +365,7 @@ impl Default for AircraftSystems {
             alternator_on: true,
             avionics_on: true,
             apu_on: false,
+            gpu_connected: false,
             starter_on: false,
             engine_running: true,
             bus_volts: 28.0,
@@ -546,6 +548,8 @@ pub struct BladeElementFdm {
     pub force_vectors: Vec<ForceVector>,
     pub state: FlightState,
     pub catapult_timer: f32,
+    /// Airport pushback tug mode: 0 = off, -1 = straight back, -2 = tail left, -3 = tail right
+    pub pushback_mode: i8,
     last_flaps_cmd: f32,
     turb_phase: f32,
 }
@@ -703,6 +707,7 @@ impl BladeElementFdm {
             force_vectors: Vec::with_capacity(64),
             state,
             catapult_timer: 0.0,
+            pushback_mode: 0,
             last_flaps_cmd: 0.0,
             turb_phase: 0.0,
         }
@@ -778,7 +783,9 @@ impl BladeElementFdm {
         // Update Electrical, Starter, APU & Hydraulic systems
         if self.failures.electrical_fail {
             self.systems.bus_volts = 0.0;
-        } else if self.systems.alternator_on && self.systems.engine_running {
+        } else if (self.systems.alternator_on && self.systems.engine_running)
+            || (self.systems.gpu_connected && self.state.on_ground)
+        {
             self.systems.bus_volts = 28.0;
         } else if self.systems.apu_on {
             self.systems.bus_volts = 27.5;
@@ -885,6 +892,28 @@ impl BladeElementFdm {
         for s_idx in 0..substeps {
             let record_vectors = s_idx + 1 == substeps;
             self.step_sub(h, &eff_controls, airport_elev_m, record_vectors);
+        }
+
+        // Airport Ground Services: Pushback Tug kinematic pushback on ground
+        if self.pushback_mode != 0 {
+            if !self.state.on_ground || eff_controls.throttle > 0.35 || eff_controls.brakes > 0.85 {
+                self.pushback_mode = 0;
+            } else {
+                let aft_world = self.state.orientation * Vec3::Z;
+                let flat_aft = Vec3::new(aft_world.x, 0.0, aft_world.z).normalize_or_zero();
+                self.state.velocity_world = flat_aft * 3.5;
+                self.state.position_m += self.state.velocity_world * clamped_dt;
+                let yaw_rate = match self.pushback_mode {
+                    -2 => 0.14_f32,
+                    -3 => -0.14_f32,
+                    _ => 0.0,
+                };
+                if yaw_rate.abs() > 0.001 {
+                    self.state.orientation =
+                        (Quat::from_rotation_y(yaw_rate * clamped_dt) * self.state.orientation)
+                            .normalize();
+                }
+            }
         }
 
         self.state.prop_angle_deg =
@@ -2069,6 +2098,69 @@ mod tests {
         w.apply_metar("LOWI 021320Z VRB04KT 0800 +SN VV003").expect("parse LOWI snow METAR");
         assert!((w.visibility_m - 800.0).abs() < 1.0);
         assert!(w.precipitation > 0.9);
+    }
+
+    #[test]
+    fn ground_services_pushback_and_gpu() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Cessna 172SP");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+
+        // Cold & dark with GPU connected -> 28V bus power even with battery/alternator/engine off
+        fdm.systems.battery_on = false;
+        fdm.systems.alternator_on = false;
+        fdm.systems.engine_running = false;
+        fdm.systems.gpu_connected = true;
+        fdm.pushback_mode = -1; // straight pushback (+Z aft when facing North -Z)
+        let ctrl = FlightControls {
+            throttle: 0.0,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        let z0 = fdm.state.position_m.z;
+        for _ in 0..60 {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            (fdm.systems.bus_volts - 28.0).abs() < 0.1,
+            "GPU must supply 28V bus power (got {}V)",
+            fdm.systems.bus_volts
+        );
+        assert!(
+            fdm.state.position_m.z > z0 + 2.5,
+            "Pushback tug should move aircraft aft along +Z (z0={z0:.1}, z1={:.1})",
+            fdm.state.position_m.z
+        );
+    }
+
+    #[test]
+    fn tcas_traffic_advisory_detection() {
+        let ai = AiTrafficSystem::around_airport();
+        let target = ai.aircraft[0].position_m;
+        // Place player 0.6 NM horizontally and 200 ft below UAL412 -> triggers TCAS RA "DESCEND!"
+        let ra = ai
+            .evaluate_tcas(target + Vec3::new(900.0, -60.0, 0.0))
+            .expect("expected TCAS RA alert");
+        assert!(ra.is_ra);
+        assert_eq!(ra.advisory, "DESCEND! DESCEND!");
+
+        // Place player 2.1 NM away & 400 ft above -> triggers TCAS TA "TRAFFIC! TRAFFIC!"
+        let ta = ai
+            .evaluate_tcas(target + Vec3::new(3800.0, 120.0, 0.0))
+            .expect("expected TCAS TA alert");
+        assert!(!ta.is_ra);
+        assert_eq!(ta.advisory, "TRAFFIC! TRAFFIC!");
     }
 }
 

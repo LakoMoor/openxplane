@@ -6,6 +6,8 @@ struct CameraUniform {
     camera_pos: vec4<f32>,   // xyz = cam pos, w = shadows_enabled (0 or 1)
     sun_color: vec4<f32>,    // rgb = sun col, w = daylight (0..1)
     fog_color: vec4<f32>,    // rgb = fog col, w = fog density
+    landing_light_pos: vec4<f32>, // xyz = nose light pos, w = intensity (0..1)
+    landing_light_dir: vec4<f32>, // xyz = beam dir, w = cos(half_angle)
 };
 
 struct ModelUniform {
@@ -129,7 +131,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let night_glow = clamp(1.15 - daylight * 1.15, 0.0, 1.0);
     let emissive = lit_tex.rgb * (0.12 + night_glow * 1.35);
 
-    let lit = base.rgb * (ambient + camera.sun_color.rgb * ndotl * 0.92 * shadow)
+    // Real-time Aircraft Landing / Taxi Spotlight Cone on runway & terrain
+    var spot = vec3<f32>(0.0);
+    if camera.landing_light_pos.w > 0.05 {
+        let to_frag = in.world_pos - camera.landing_light_pos.xyz;
+        let d_spot = length(to_frag);
+        if d_spot > 1.5 && d_spot < 280.0 {
+            let dir_f = to_frag / d_spot;
+            let align = dot(dir_f, normalize(camera.landing_light_dir.xyz));
+            let cone = smoothstep(camera.landing_light_dir.w, camera.landing_light_dir.w + 0.08, align);
+            let atten = clamp(1.0 - d_spot / 280.0, 0.0, 1.0);
+            let facing = max(dot(n, -dir_f), 0.15);
+            spot = vec3<f32>(1.0, 0.94, 0.80) * cone * atten * atten * facing * camera.landing_light_pos.w * 2.1;
+        }
+    }
+
+    let lit = base.rgb * (ambient + camera.sun_color.rgb * ndotl * 0.92 * shadow + spot)
         + camera.sun_color.rgb * vec3<f32>(spec)
         + emissive;
 

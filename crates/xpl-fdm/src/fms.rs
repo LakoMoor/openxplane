@@ -115,6 +115,56 @@ impl AiTrafficSystem {
             update_ai_pose(ac);
         }
     }
+
+    /// Evaluate TCAS (Traffic Collision Avoidance System) against all active AI aircraft.
+    /// Returns the most urgent Traffic Advisory (TA < 3.0 NM) or Resolution Advisory (RA < 1.2 NM).
+    pub fn evaluate_tcas(&self, own_pos: Vec3) -> Option<TcasAlert> {
+        if !self.enabled {
+            return None;
+        }
+        let mut best: Option<TcasAlert> = None;
+        for ac in &self.aircraft {
+            let delta = ac.position_m - own_pos;
+            let horiz_nm = (delta.x * delta.x + delta.z * delta.z).sqrt() / 1852.0;
+            let rel_alt_ft = delta.y / 0.3048;
+            if horiz_nm < 3.0 && rel_alt_ft.abs() < 1200.0 {
+                let is_ra = horiz_nm < 1.2 && rel_alt_ft.abs() < 500.0;
+                let advisory = if is_ra {
+                    if rel_alt_ft >= 0.0 {
+                        "DESCEND! DESCEND!"
+                    } else {
+                        "CLIMB! CLIMB!"
+                    }
+                } else {
+                    "TRAFFIC! TRAFFIC!"
+                };
+                let alert = TcasAlert {
+                    callsign: ac.callsign.clone(),
+                    range_nm: horiz_nm,
+                    rel_alt_ft,
+                    is_ra,
+                    advisory: advisory.to_string(),
+                };
+                let replace = match &best {
+                    None => true,
+                    Some(prev) => (alert.is_ra && !prev.is_ra) || alert.range_nm < prev.range_nm,
+                };
+                if replace {
+                    best = Some(alert);
+                }
+            }
+        }
+        best
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TcasAlert {
+    pub callsign: String,
+    pub range_nm: f32,
+    pub rel_alt_ft: f32,
+    pub is_ra: bool,
+    pub advisory: String,
 }
 
 fn update_ai_pose(ac: &mut AiAircraft) {
