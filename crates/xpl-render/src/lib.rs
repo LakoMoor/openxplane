@@ -1506,15 +1506,19 @@ impl SceneRenderer {
             }
         }
 
-        // Load live dynamic 3D cockpit instrument panel texture
-        let is_glass = acf.engine_kind == xpl_formats::EngineKind::Jet && acf.num_engines >= 2;
+        // Load 1:1 X-Plane 10 dynamic 3D cockpit instrument panel compositor
+        let xplane_root = aircraft_dir
+            .ancestors()
+            .find(|a| a.join("Resources/bitmaps/cockpit").is_dir())
+            .unwrap_or(aircraft_dir);
         let dynamic_panel = DynamicCockpitPanel::load(
             &self.device,
             &self.queue,
             &self.texture_bind_group_layout,
             &self.sampler,
+            acf,
             aircraft_dir,
-            is_glass,
+            xplane_root,
         );
 
         log::info!(

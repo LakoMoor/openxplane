@@ -2,6 +2,14 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.1.0] - 2026-12-04
+
+### Added
+- **1:1 Authentic X-Plane 10 Cockpit Panel Compositor (`xpl-formats`, `xpl-render`)**:
+  - Parses exact `PANEL_3D_BEGIN ... PANEL_3D_END` (with automatic `PANEL_2D_BEGIN` fallback) instrument layouts directly from every `.acf` file (`AcfPanelInstrument`, `panel_uses_3d_origin`, `parse_real_panel_layouts_c172_and_b747` test — **41/41 workspace tests passing**).
+  - Composites real X-Plane 10 PNG sprite layers (`base.png`, `-1.png`..`-4.png`) from `<xplane_dir>/Resources/bitmaps/cockpit/` with `<aircraft_dir>/cockpit/` and `<aircraft_dir>/cockpit_3d/` overrides directly onto `Panel.png` with automatic glyph/font-sheet filtering and live `DataRefStore` animation (ASI, Attitude Indicator, Altimeter, Turn Coordinator, DG, VSI, VOR1/VOR2 OBS, RPM, Radio LEDs, and B747-400 EFIS PFD/ND/EICAS).
+- **Updated GPU Cockpit Captures**: Refreshed `cockpit_view.png`, `cockpit_inflight.png`, and `b747_cockpit_glass.png` with pixel-perfect 1:1 original X-Plane 10 instrument artwork.
+
 ## [1.0.0] - 2026-12-03
 
 ### Added

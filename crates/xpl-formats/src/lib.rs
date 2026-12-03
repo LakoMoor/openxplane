@@ -9,7 +9,7 @@ pub mod nav_dat;
 pub mod obj8;
 pub mod scenery_defs;
 
-pub use acf::{AcfAircraft, AcfAttachedObj, AcfError, AcfGear, AcfWing, EngineKind};
+pub use acf::{AcfAircraft, AcfAttachedObj, AcfError, AcfGear, AcfPanelInstrument, AcfWing, EngineKind};
 pub use afl::{AflError, Airfoil, AirfoilSample};
 pub use apt_dat::{
     find_airport, search_airports, Airport, AirportGate, AptDatError, Runway, TaxiwayPoly,
@@ -270,6 +270,36 @@ mod tests {
             .any(|m| m.primary_dataref() == Some("sim/cockpit2/switches/landing_lights_on")));
         let draws = obj.evaluate_draws_full(|_| 0.0);
         assert!(draws.first().map(|d| d.4).unwrap_or(false), "first TRIS in Cessna_172SP_cockpit.obj should have use_panel_tex=true, got {:?}", draws.first());
+    }
+
+    #[test]
+    fn parse_real_panel_layouts_c172_and_b747() {
+        let c172_path = xplane_root()
+            .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if c172_path.is_file() {
+            let acf = AcfAircraft::from_file(&c172_path).expect("parse C172SP");
+            assert!(
+                acf.panel_instruments.len() >= 30,
+                "expected >= 30 PANEL_3D instruments in Cessna 172SP, got {}",
+                acf.panel_instruments.len()
+            );
+            assert!(acf.panel_uses_3d_origin);
+            assert!(acf.panel_instruments.iter().any(|i| i.kind == "alt_GA"));
+            assert!(acf.panel_instruments.iter().any(|i| i.kind == "rad_navcom1_GA"));
+        }
+
+        let b747_path = xplane_root()
+            .join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+        if b747_path.is_file() {
+            let acf = AcfAircraft::from_file(&b747_path).expect("parse B747-400");
+            assert!(
+                acf.panel_instruments.len() >= 30,
+                "expected >= 30 PANEL_2D EFIS instruments in B747-400, got {}",
+                acf.panel_instruments.len()
+            );
+            assert!(acf.panel_instruments.iter().any(|i| i.kind == "EFIS_horizon"));
+            assert!(acf.panel_instruments.iter().any(|i| i.kind == "EFIS_airspeed"));
+        }
     }
 
     #[test]

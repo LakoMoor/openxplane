@@ -65,6 +65,18 @@ pub struct AcfAttachedObj {
     pub psi_deg: f32,
 }
 
+/// Instrument placement parsed from `PANEL_3D_BEGIN` or `PANEL_2D_BEGIN` in an `.acf` file.
+#[derive(Debug, Clone)]
+pub struct AcfPanelInstrument {
+    pub kind: String,
+    pub name: String,
+    pub image: String,
+    pub pos_x: f32,
+    pub pos_y: f32,
+    pub size: f32,
+    pub dataref: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineKind {
     Piston,
@@ -128,6 +140,8 @@ pub struct AcfAircraft {
     pub wings: Vec<AcfWing>,
     pub gears: Vec<AcfGear>,
     pub attached_objs: Vec<AcfAttachedObj>,
+    pub panel_instruments: Vec<AcfPanelInstrument>,
+    pub panel_uses_3d_origin: bool,
     pub properties: HashMap<String, String>,
 }
 
@@ -348,6 +362,12 @@ impl AcfAircraft {
             });
         }
 
+        let mut panel_instruments = parse_panel_section(content, "PANEL_3D_BEGIN", "PANEL_3D_END");
+        if panel_instruments.is_empty() {
+            panel_instruments = parse_panel_section(content, "PANEL_2D_BEGIN", "PANEL_2D_END");
+        }
+        let panel_uses_3d_origin = panel_instruments.iter().any(|i| i.pos_y < -20.0);
+
         Ok(Self {
             version,
             name,
@@ -372,7 +392,112 @@ impl AcfAircraft {
             wings,
             gears,
             attached_objs,
+            panel_instruments,
+            panel_uses_3d_origin,
             properties: props,
         })
     }
+}
+
+fn parse_panel_section(
+    content: &str,
+    begin_marker: &str,
+    end_marker: &str,
+) -> Vec<AcfPanelInstrument> {
+    let mut in_section = false;
+    let mut instruments = Vec::new();
+    let mut current: Option<AcfPanelInstrument> = None;
+
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed == begin_marker {
+            in_section = true;
+            continue;
+        }
+        if trimmed == end_marker {
+            if let Some(inst) = current.take() {
+                instruments.push(inst);
+            }
+            break;
+        }
+        if !in_section || trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+
+        let mut parts = trimmed.split_whitespace();
+        let Some(first) = parts.next() else {
+            continue;
+        };
+
+        // Group / property keywords inside a panel block
+        match first {
+            "GROUP" | "END_GROUP" | "GROUP_OPEN" | "LOCKED" | "SHOW_LESS" | "SHOW_EQUAL"
+            | "SHOW_GREATER" | "LIGHT_MODE" | "LIGHT_RHEOSTAT" | "BUS_SRC" | "KEY_FRAME"
+            | "DIGITS" | "DECIMALS" | "PERIOD_WIDTH" | "LED_ROWS" | "CLIP" | "NO_CLIP"
+            | "OFFSET" | "ROTATE" | "SWEEP" | "STEP" | "CLICK_RADIUS" | "CURSOR"
+            | "TOOLTIP" | "COMMAND" | "WRAP" | "CLAMP" | "MOMENTARY" | "SPRING" => {
+                continue;
+            }
+            "POS" => {
+                if let Some(inst) = current.as_mut() {
+                    if let (Some(xs), Some(ys)) = (parts.next(), parts.next()) {
+                        if let (Ok(x), Ok(y)) = (xs.parse::<f32>(), ys.parse::<f32>()) {
+                            inst.pos_x = x;
+                            inst.pos_y = y;
+                        }
+                    }
+                }
+                continue;
+            }
+            "SIZE" => {
+                if let Some(inst) = current.as_mut() {
+                    if let Some(ss) = parts.next() {
+                        if let Ok(s) = ss.parse::<f32>() {
+                            inst.size = s.clamp(0.1, 4.0);
+                        }
+                    }
+                }
+                continue;
+            }
+            "IMAGE" => {
+                if let Some(inst) = current.as_mut() {
+                    if let Some(img) = parts.next() {
+                        inst.image = img.to_string();
+                    }
+                }
+                continue;
+            }
+            "DATAREF" => {
+                if let Some(inst) = current.as_mut() {
+                    if let Some(dr) = parts.next() {
+                        inst.dataref = dr.to_string();
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+
+        // Otherwise this is a new instrument header: `<kind> <name>`
+        if let Some(second) = parts.next() {
+            // Skip all-uppercase unknown directives (real instrument kinds contain lowercase or underscores)
+            if first.chars().all(|c| c.is_ascii_uppercase() || c == '_') {
+                continue;
+            }
+            if let Some(prev) = current.take() {
+                instruments.push(prev);
+            }
+            current = Some(AcfPanelInstrument {
+                kind: first.to_string(),
+                name: second.to_string(),
+                image: String::new(),
+                pos_x: 0.0,
+                pos_y: 0.0,
+                size: 1.0,
+                dataref: String::new(),
+            });
+        }
+    }
+
+    instruments
 }
