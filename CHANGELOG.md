@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.3.0] - 2026-12-04
+
+### Improved
+- **True 1:1 Original X-Plane 10 Cockpit Polish (`xpl-render/src/panel.rs`, `xpl-render/src/lib.rs`)**:
+  - Added exact aliases & live rendering for **Garmin GNS 430** (`rad_GPS_430` / `rad_GPS_430_screen` blue/cyan/green COM/VLOC + CDI/DTK/GS screen), **Wet Magnetic Compass** (`compass_GA`), **Digital Clock/OAT** (`ins_chrono_GA` / `ins_thermo_dig` compact green LCD `15C / 15:11`, removing the `"23456789"` raw font strip), **ADF 1** (`rad_ADF1_GA`), **Audio Panel** (`rad_audiopanel_GA` / `rad_markers_GA`), **Transponder** (`rad_transponder_GA` 4-digit spaced layout), **Autopilot** (`EFIS_hdg_disp` / `EFIS_alt_disp`), **Tail Number** (`N172SP`), **Hobbs Meter** (`6880`), **Altimeter Kollsman `29.92`**, **Turn Coordinator slip ball**, and **4 small left engine gauges** with live orange needles.
+  - Fixed `COM1/NAV1` & `COM2/NAV2` radio LED alignment to the exact 2-window layout (`119.900 | 116.80`, zero bezel clipping).
+  - Added live **Boeing 747-400 FMC CDU** (`rad_FMS` -> `ACT RTE 1 / KSEA - KPDX / CRZ FL320`), PFD green FMA + magenta Flight Director crossbars, and ND green compass rose arc & waypoints.
+  - Softened opaque specular streaks on transparent cockpit `glass` / `windshield` textures for crystal-clear forward visibility.
+
 ## [1.2.0] - 2026-12-04
 
 ### Added

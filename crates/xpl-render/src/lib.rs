@@ -2335,8 +2335,19 @@ fn load_image_texture_bg(
     path: &Path,
     lit_path: Option<&Path>,
 ) -> Option<wgpu::BindGroup> {
-    let img = image::open(path).ok()?.to_rgba8();
+    let mut img = image::open(path).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
+    // Soften overly opaque painted specular streaks on cockpit windshield glass textures
+    let fname_lower = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if fname_lower.contains("glass") || fname_lower.contains("windshield") {
+        for px in img.as_mut().chunks_exact_mut(4) {
+            px[3] = ((px[3] as u32 * 28) / 100) as u8;
+        }
+    }
     let owned_lit = lit_path.and_then(|lp| {
         let li = image::open(lp).ok()?.to_rgba8();
         let (lw, lh) = li.dimensions();

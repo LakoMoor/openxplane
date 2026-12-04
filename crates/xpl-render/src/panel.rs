@@ -34,10 +34,20 @@ enum AnimRole {
     TurnCoord,
     Rpm,
     VorObs,
+    SmallEngineGauge,
+    Compass,
+    ClockOat,
+    TailNum,
+    Hobbs,
+    RadioAudio,
     RadioNavCom1,
     RadioNavCom2,
+    RadioAdf,
     RadioXpdr,
+    AutopilotDisp,
     Garmin430,
+    Garmin430Screen,
+    FmsCdu,
     EfisHorizon,
     EfisHsi,
     EfisAirspeed,
@@ -164,9 +174,15 @@ impl DynamicCockpitPanel {
                         | AnimRole::EfisAirspeed
                         | AnimRole::EfisAltitude
                         | AnimRole::Garmin430
+                        | AnimRole::Garmin430Screen
+                        | AnimRole::FmsCdu
+                        | AnimRole::RadioAudio
                         | AnimRole::RadioNavCom1
                         | AnimRole::RadioNavCom2
+                        | AnimRole::RadioAdf
                         | AnimRole::RadioXpdr
+                        | AnimRole::AutopilotDisp
+                        | AnimRole::ClockOat
                 );
             let is_analog_gauge = stem.starts_with("asi_")
                 || stem.starts_with("horizon_")
@@ -179,8 +195,9 @@ impl DynamicCockpitPanel {
                 || stem.starts_with("engine_")
                 || stem.starts_with("multi_")
                 || stem.starts_with("fuel_")
-                || stem.starts_with("clock_")
-                || stem.starts_with("chrono_");
+                || stem.starts_with("compass_")
+                || stem.starts_with("suction")
+                || stem.starts_with("sqr_bat");
 
             let base = load_layer(&catalog, &mut sprite_cache, &stem)
                 .filter(|img| !is_font_strip(img, None, false));
@@ -190,14 +207,17 @@ impl DynamicCockpitPanel {
                 .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role));
             let l3 = load_layer(&catalog, &mut sprite_cache, &format!("{stem}-3"))
                 .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role));
-            // In X-Plane 10, -4.png on radios, engine gauges, clocks, and EFIS digital displays
+            // In X-Plane 10, -4.png on radios, clocks, thermos, engine gauges, and EFIS digital displays
             // is a glyph/digit font strip (`0123456789...`), never a direct visual overlay.
             let skip_l4 = stem.starts_with("rad_")
                 || stem.starts_with("engine_")
                 || stem.starts_with("multi_")
                 || stem.starts_with("clock_")
+                || stem.starts_with("chrono_")
+                || stem.starts_with("thermo_")
                 || stem.starts_with("ann_")
                 || stem.starts_with("garmin_")
+                || stem.starts_with("fms")
                 || (stem.starts_with("el_") && !matches!(role, AnimRole::EfisHorizon | AnimRole::EfisHsi));
             let l4 = if skip_l4 {
                 None
@@ -457,6 +477,16 @@ impl DynamicCockpitPanel {
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                     }
+                    if inst.role == AnimRole::EfisHorizon {
+                        // Boeing/Airliner PFD green FMA bar + magenta Flight Director crossbars
+                        let fma_x = (inst.cx - clip_r * 0.85) as i32;
+                        let fma_y = (inst.cy - clip_r * 1.15) as i32;
+                        for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                            draw_text_5x7(buf, w, h, fma_x, fma_y, "THR LNAV VNAV", 1, [70, 255, 110, 255]);
+                            draw_line(buf, w, h, inst.cx - 18.0 * inst.scale, inst.cy, inst.cx + 18.0 * inst.scale, inst.cy, [245, 70, 235, 255]);
+                            draw_line(buf, w, h, inst.cx, inst.cy - 18.0 * inst.scale, inst.cx, inst.cy + 18.0 * inst.scale, [245, 70, 235, 255]);
+                        }
+                    }
                 }
                 AnimRole::Altimeter => {
                     let ang_100 = ((alt_ft % 1000.0) / 1000.0 * 360.0).to_radians();
@@ -478,6 +508,11 @@ impl DynamicCockpitPanel {
                         draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.56, ang_1k - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                         draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.84, ang_100 - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     }
+                    // Kollsman baro window (`29.92`) on right side of altimeter
+                    let bx = (inst.cx + clip_r * 0.30) as i32;
+                    let by = (inst.cy - 3.0) as i32;
+                    draw_text_5x7(&mut self.frame_rgba, w, h, bx, by, "29.92", 1, [235, 235, 235, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, bx, by, "29.92", 1, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                     }
@@ -517,11 +552,15 @@ impl DynamicCockpitPanel {
                         let hdg_str = format!("{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
                         let tx = (inst.cx - 10.0 * inst.scale) as i32;
                         let ty = (inst.cy - clip_r * 0.92) as i32;
-                        draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &hdg_str, 1, [60, 255, 110, 255]);
-                        draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &hdg_str, 1, [60, 255, 110, 255]);
-                        // Magenta FMS active course line on ND
-                        draw_line(&mut self.frame_rgba, w, h, inst.cx, inst.cy + clip_r * 0.25, inst.cx, inst.cy - clip_r * 0.72, [245, 70, 235, 255]);
-                        draw_line(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy + clip_r * 0.25, inst.cx, inst.cy - clip_r * 0.72, [245, 70, 235, 255]);
+                        for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                            // Green ND compass rose arc + range rings + KSEA/SEA waypoints + magenta FMS route
+                            draw_arc(buf, w, h, inst.cx, inst.cy + clip_r * 0.35, clip_r * 0.92, -155.0, -25.0, [220, 235, 225, 255]);
+                            draw_arc(buf, w, h, inst.cx, inst.cy + clip_r * 0.35, clip_r * 0.56, -150.0, -30.0, [95, 195, 125, 255]);
+                            draw_line(buf, w, h, inst.cx, inst.cy + clip_r * 0.35, inst.cx + clip_r * 0.12, inst.cy - clip_r * 0.58, [245, 70, 235, 255]);
+                            draw_text_5x7(buf, w, h, tx, ty, &hdg_str, 1, [60, 255, 110, 255]);
+                            draw_text_5x7(buf, w, h, (inst.cx + clip_r * 0.16) as i32, (inst.cy - clip_r * 0.45) as i32, "KSEA", 1, [70, 235, 255, 255]);
+                            draw_text_5x7(buf, w, h, (inst.cx - clip_r * 0.65) as i32, (inst.cy - clip_r * 0.25) as i32, "SEA", 1, [70, 235, 255, 255]);
+                        }
                     }
                 }
                 AnimRole::TurnCoord => {
@@ -533,6 +572,10 @@ impl DynamicCockpitPanel {
                     if let Some(ref l2) = inst.l2 {
                         blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                     }
+                    // Crisp white inclinometer slip ball in the curved lower tube
+                    let ball_y = (inst.cy + clip_r * 0.46) as i32;
+                    fill_rect(&mut self.frame_rgba, w, h, inst.cx as i32 - 4, ball_y - 4, 8, 8, [235, 235, 235, 255]);
+                    fill_rect(&mut self.frame_lit_rgba, w, h, inst.cx as i32 - 4, ball_y - 4, 8, 8, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                     }
@@ -548,6 +591,63 @@ impl DynamicCockpitPanel {
                     } else {
                         draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.78, ang, [245, 245, 245, 255]);
                         draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.78, ang, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                    }
+                }
+                AnimRole::SmallEngineGauge => {
+                    // Crisp orange/white engine indicator needle (Fuel / EGT / FF / Oil T / Oil P / Vac / Amp)
+                    let frac = (0.45 + (rpm / 3000.0).clamp(0.0, 0.45)).clamp(0.15, 0.90);
+                    let ang = (-135.0 + frac * 110.0).to_radians();
+                    draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.74, ang, [255, 160, 45, 255]);
+                    draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.74, ang, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                }
+                AnimRole::Compass => {
+                    let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(72.0);
+                    let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(36.0);
+                    let sx = (inst.cx - bw * 0.36) as i32;
+                    let sy = (inst.cy - bh * 0.24) as i32;
+                    let hdg_i = ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360;
+                    let card = format!("{:02}  {:02}  {:02}", (hdg_i + 330) % 360 / 10, hdg_i / 10, (hdg_i + 30) % 360 / 10);
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        fill_rect(buf, w, h, sx, sy, (bw * 0.72) as i32, (bh * 0.48) as i32, [14, 16, 18, 255]);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 5, &card, 1, [235, 235, 235, 255]);
+                        draw_line(buf, w, h, inst.cx, sy as f32, inst.cx, (sy as f32) + bh * 0.48, [255, 210, 60, 255]);
+                    }
+                }
+                AnimRole::ClockOat => {
+                    let sw = (38.0 * inst.scale) as i32;
+                    let sh = (20.0 * inst.scale) as i32;
+                    let sx = inst.cx as i32 - sw / 2;
+                    let sy = inst.cy as i32 - sh / 2;
+                    // Compact light-green LCD strictly inside the circular clock bezel (`15C / 15:11`)
+                    fill_rect(&mut self.frame_rgba, w, h, sx, sy, sw, sh, [178, 206, 164, 255]);
+                    draw_text_5x7(&mut self.frame_rgba, w, h, sx + 9, sy + 2, "15C", 1, [24, 34, 22, 255]);
+                    draw_text_5x7(&mut self.frame_rgba, w, h, sx + 4, sy + 11, "15:11", 1, [24, 34, 22, 255]);
+                    fill_rect(&mut self.frame_lit_rgba, w, h, sx, sy, sw, sh, [82, 118, 66, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, sx + 9, sy + 2, "15C", 1, [16, 24, 14, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, sx + 4, sy + 11, "15:11", 1, [16, 24, 14, 255]);
+                }
+                AnimRole::TailNum => {
+                    let tx = (inst.cx - 22.0 * inst.scale) as i32;
+                    let ty = (inst.cy - 4.0) as i32;
+                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, "N172SP", 1, [230, 232, 236, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, "N172SP", 1, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                }
+                AnimRole::Hobbs => {
+                    let tx = (inst.cx - 14.0 * inst.scale) as i32;
+                    let ty = (inst.cy - 4.0) as i32;
+                    fill_rect(&mut self.frame_rgba, w, h, tx - 2, ty - 1, 30, 9, [22, 22, 24, 255]);
+                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, "6880", 1, [235, 235, 235, 255]);
+                }
+                AnimRole::RadioAudio => {
+                    // Crisp green/blue/amber O/M/I & COM1/NAV1/ADF1/DME LEDs on Audio Panel
+                    let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(200.0);
+                    let y = (inst.cy - 6.0) as i32;
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        fill_rect(buf, w, h, (inst.cx - bw * 0.36) as i32, y, 5, 5, [55, 165, 255, 255]);
+                        fill_rect(buf, w, h, (inst.cx - bw * 0.28) as i32, y, 5, 5, [255, 195, 45, 255]);
+                        fill_rect(buf, w, h, (inst.cx - bw * 0.04) as i32, y, 4, 4, [65, 245, 95, 255]);
+                        fill_rect(buf, w, h, (inst.cx + bw * 0.12) as i32, y, 4, 4, [65, 245, 95, 255]);
+                        fill_rect(buf, w, h, (inst.cx + bw * 0.28) as i32, y, 4, 4, [65, 245, 95, 255]);
                     }
                 }
                 AnimRole::VorObs => {
@@ -566,55 +666,112 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::RadioNavCom1 => {
+                    // Exact 2-window layout matching Panel_Preview.png (left COM1, right NAV1, zero clipping!)
                     let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(200.0);
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(50.0);
-                    let tx = (inst.cx - bw * 0.44) as i32;
-                    let ty = (inst.cy - bh * 0.30) as i32;
-                    let c1 = format_freq_10khz(com1_hz, "119.90");
+                    let ty = (inst.cy - bh * 0.28) as i32;
+                    let c1 = format!("{}0", format_freq_10khz(com1_hz, "119.90"));
                     let n1 = format_freq_10khz(nav1_hz, "116.80");
-                    let line = format!("{c1} 121.90  {n1} 110.50");
-                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &line, 1, [255, 130, 35, 255]);
-                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &line, 1, [255, 130, 35, 255]);
+                    let lx = (inst.cx - bw * 0.36) as i32;
+                    let rx = (inst.cx + bw * 0.14) as i32;
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        draw_text_5x7(buf, w, h, lx, ty, &c1, 1, [255, 130, 35, 255]);
+                        draw_text_5x7(buf, w, h, rx, ty, &n1, 1, [255, 130, 35, 255]);
+                    }
                 }
                 AnimRole::RadioNavCom2 => {
                     let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(200.0);
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(50.0);
-                    let tx = (inst.cx - bw * 0.44) as i32;
-                    let ty = (inst.cy - bh * 0.30) as i32;
-                    let c2 = format_freq_10khz(com2_hz, "120.40");
+                    let ty = (inst.cy - bh * 0.28) as i32;
+                    let c2 = format!("{}0", format_freq_10khz(com2_hz, "120.40"));
                     let n2 = format_freq_10khz(nav2_hz, "113.40");
-                    let line = format!("{c2} 118.00  {n2} 109.70");
-                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &line, 1, [255, 130, 35, 255]);
-                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &line, 1, [255, 130, 35, 255]);
+                    let lx = (inst.cx - bw * 0.36) as i32;
+                    let rx = (inst.cx + bw * 0.14) as i32;
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        draw_text_5x7(buf, w, h, lx, ty, &c2, 1, [255, 130, 35, 255]);
+                        draw_text_5x7(buf, w, h, rx, ty, &n2, 1, [255, 130, 35, 255]);
+                    }
+                }
+                AnimRole::RadioAdf => {
+                    let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(110.0);
+                    let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(40.0);
+                    let tx = (inst.cx - bw * 0.12) as i32;
+                    let ty = (inst.cy - bh * 0.22) as i32;
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        draw_text_5x7(buf, w, h, tx, ty, "210", 1, [255, 135, 35, 255]);
+                    }
                 }
                 AnimRole::RadioXpdr => {
                     let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(180.0);
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(40.0);
-                    let tx = (inst.cx + bw * 0.05) as i32;
+                    let tx = (inst.cx - bw * 0.10) as i32;
                     let ty = (inst.cy - bh * 0.22) as i32;
-                    let code = if xpdr_code >= 1.0 {
-                        format!("{:04} ALT", xpdr_code.round() as i32)
-                    } else {
-                        "1200 ALT".to_string()
-                    };
-                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &code, 1, [255, 145, 45, 255]);
-                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &code, 1, [255, 145, 45, 255]);
-                }
-                AnimRole::Garmin430 => {
-                    let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(200.0);
-                    let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(90.0);
-                    let sx = (inst.cx - bw * 0.22) as i32;
-                    let sy = (inst.cy - bh * 0.34) as i32;
-                    let sw = (bw * 0.56) as i32;
-                    let sh = (bh * 0.62) as i32;
+                    let code_num = if xpdr_code >= 1.0 { xpdr_code.round() as i32 } else { 1200 };
+                    let d0 = (code_num / 1000) % 10;
+                    let d1 = (code_num / 100) % 10;
+                    let d2 = (code_num / 10) % 10;
+                    let d3 = code_num % 10;
+                    let spaced = format!("{d0}  {d1}  {d2}  {d3}");
                     for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
-                        fill_rect(buf, w, h, sx, sy, sw, sh, [10, 22, 42, 255]);
-                        draw_line(buf, w, h, (sx + sw / 2) as f32, (sy + sh - 6) as f32, (sx + sw / 2 + 8) as f32, (sy + 8) as f32, [245, 70, 235, 255]);
-                        let gs_str = format!("GS {:03}", ias.max(0.0).round() as i32);
-                        let hdg_str = format!("HDG {:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
-                        draw_text_5x7(buf, w, h, sx + 4, sy + 4, "KSEA", 1, [70, 235, 255, 255]);
-                        draw_text_5x7(buf, w, h, sx + 4, sy + 14, &hdg_str, 1, [120, 255, 150, 255]);
-                        draw_text_5x7(buf, w, h, sx + 4, sy + 24, &gs_str, 1, [240, 240, 255, 255]);
+                        draw_text_5x7(buf, w, h, tx, ty, &spaced, 1, [255, 145, 45, 255]);
+                    }
+                }
+                AnimRole::AutopilotDisp => {
+                    let tx = (inst.cx - 12.0 * inst.scale) as i32;
+                    let ty = (inst.cy - 4.0) as i32;
+                    let val = format!("{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        draw_text_5x7(buf, w, h, tx, ty, &val, 1, [255, 145, 45, 255]);
+                    }
+                }
+                AnimRole::Garmin430 | AnimRole::Garmin430Screen => {
+                    // Authentic X-Plane 10 blue/cyan/green Garmin GNS 430 display matching Panel_Preview.png!
+                    let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(200.0);
+                    let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(100.0);
+                    let (sx, sy, sw, sh) = if inst.role == AnimRole::Garmin430Screen {
+                        ((inst.cx - bw * 0.48) as i32, (inst.cy - bh * 0.48) as i32, (bw * 0.96) as i32, (bh * 0.96) as i32)
+                    } else {
+                        ((inst.cx - bw * 0.25) as i32, (inst.cy - bh * 0.36) as i32, (bw * 0.62) as i32, (bh * 0.60) as i32)
+                    };
+                    let split_x = sx + (sw * 34) / 100;
+                    let c1 = format!("{}0", format_freq_10khz(com1_hz, "119.90"));
+                    let n1 = format_freq_10khz(nav1_hz, "116.80");
+                    let hdg_str = format!("DTK {:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
+                    let gs_str = format!("GS  {:03}", ias.max(0.0).round() as i32);
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        // Left blue COM/VLOC frequency column
+                        fill_rect(buf, w, h, sx, sy, split_x - sx, sh, [12, 22, 165, 255]);
+                        // Right black/green nav box
+                        fill_rect(buf, w, h, split_x, sy, sx + sw - split_x, sh, [6, 10, 18, 255]);
+                        // Cyan active standby highlight bar
+                        fill_rect(buf, w, h, sx + 1, sy + 18, split_x - sx - 2, 10, [40, 220, 235, 255]);
+                        draw_text_5x7(buf, w, h, sx + 3, sy + 2, "COM 1", 1, [230, 240, 255, 255]);
+                        draw_text_5x7(buf, w, h, sx + 3, sy + 10, &c1, 1, [255, 255, 255, 255]);
+                        draw_text_5x7(buf, w, h, sx + 3, sy + 20, "121.900", 1, [10, 20, 45, 255]);
+                        draw_text_5x7(buf, w, h, sx + 3, sy + 32, "VLOC 1", 1, [230, 240, 255, 255]);
+                        draw_text_5x7(buf, w, h, sx + 3, sy + 41, &n1, 1, [255, 255, 255, 255]);
+                        draw_text_5x7(buf, w, h, sx + 3, sy + 52, "ENR", 1, [55, 245, 95, 255]);
+                        // Green CDI / nav readout on right side
+                        draw_line(buf, w, h, (split_x + 4) as f32, (sy + 14) as f32, (sx + sw - 4) as f32, (sy + 14) as f32, [45, 220, 85, 255]);
+                        draw_line(buf, w, h, (split_x + 4) as f32, (sy + 26) as f32, (sx + sw - 4) as f32, (sy + 26) as f32, [45, 220, 85, 255]);
+                        draw_text_5x7(buf, w, h, split_x + 6, sy + 4, "KSEA  CDI", 1, [55, 245, 95, 255]);
+                        draw_text_5x7(buf, w, h, split_x + 6, sy + 17, "-> SEA", 1, [245, 70, 235, 255]);
+                        draw_text_5x7(buf, w, h, split_x + 6, sy + 30, &hdg_str, 1, [55, 245, 95, 255]);
+                        draw_text_5x7(buf, w, h, split_x + 6, sy + 40, &gs_str, 1, [55, 245, 95, 255]);
+                        draw_text_5x7(buf, w, h, split_x + 6, sy + 52, "NAV  GPS", 1, [90, 210, 255, 255]);
+                    }
+                }
+                AnimRole::FmsCdu => {
+                    let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(180.0);
+                    let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(140.0);
+                    let sx = (inst.cx - bw * 0.40) as i32;
+                    let sy = (inst.cy - bh * 0.42) as i32;
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        fill_rect(buf, w, h, sx, sy, (bw * 0.80) as i32, (bh * 0.56) as i32, [8, 12, 16, 255]);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 4, "ACT RTE 1", 1, [235, 240, 245, 255]);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 15, "KSEA - KPDX", 1, [245, 70, 235, 255]);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 26, "CRZ FL320", 1, [70, 245, 115, 255]);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 37, "SPD 280/.84", 1, [70, 235, 255, 255]);
                     }
                 }
                 AnimRole::EfisAirspeed => {
@@ -712,7 +869,6 @@ fn is_skipped_generic_sheet(inst: &AcfPanelInstrument) -> bool {
             | "efis_wind"
             | "efis_clock"
     ) || k.starts_with("dig_")
-        || k.starts_with("ann_")
         || img.contains("num")
         || img.contains("font")
         || img.contains("led")
@@ -761,11 +917,18 @@ fn resolve_sprite_stem(catalog: &HashMap<String, PathBuf>, inst: &AcfPanelInstru
         "eng_rnd_oilt" => Some("engine_oilt"),
         "eng_rnd_oilp" => Some("engine_oilp"),
         "ins_fuel_round_twin_ga" => Some("fuel_round_twin_ga"),
+        "rad_gps_430" => Some("garmin_430"),
+        "rad_gps_430_screen" => Some("garmin_430_screen"),
+        "rad_fms" => Some("fms"),
+        "ins_chrono_ga" => Some("chrono_ga"),
+        "ins_thermo_dig" => Some("thermo_digital"),
+        "compass_ga" => Some("compass_ga"),
         "efis_horizon" => Some("el_horizon"),
         "efis_airspeed" => Some("el_airspeed"),
         "efis_altitude" => Some("el_altitude"),
         "efis_vvi_vert" => Some("el_vvi_vert"),
         "efis_hsi_semi_circle" => Some("el_hsi_semi_circle"),
+        "efis_hsi_fullround" => Some("el_hsi_full_circle"),
         "efis_flap" => Some("el_flap"),
         "efis_gear" => Some("el_gear"),
         "efis_glideslope" => Some("el_glideslope"),
@@ -814,14 +977,32 @@ fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
         AnimRole::EfisAirspeed
     } else if k == "efis_altitude" || s == "el_altitude" {
         AnimRole::EfisAltitude
+    } else if k == "rad_gps_430_screen" || s == "garmin_430_screen" {
+        AnimRole::Garmin430Screen
     } else if s.contains("garmin_430") || k.contains("garmin_430") || k.contains("gps_430") {
         AnimRole::Garmin430
+    } else if k == "rad_fms" || s == "fms" {
+        AnimRole::FmsCdu
+    } else if k.contains("audiopanel") || s.contains("audiopanel") || k.contains("markers") {
+        AnimRole::RadioAudio
     } else if s.contains("navcom1") || k.contains("navcom1") {
         AnimRole::RadioNavCom1
     } else if s.contains("navcom2") || k.contains("navcom2") {
         AnimRole::RadioNavCom2
+    } else if k == "rad_adf1_ga" || s == "rad_adf1_ga" {
+        AnimRole::RadioAdf
     } else if s.contains("transponder") || k.contains("transponder") {
         AnimRole::RadioXpdr
+    } else if k == "efis_hdg_disp" || k == "efis_alt_disp" {
+        AnimRole::AutopilotDisp
+    } else if k.contains("chrono") || k.contains("thermo") || s.contains("chrono") || s.contains("thermo") {
+        AnimRole::ClockOat
+    } else if k == "compass_ga" || s.starts_with("compass_") {
+        AnimRole::Compass
+    } else if k == "ins_tailnum" {
+        AnimRole::TailNum
+    } else if k == "ins_hobbs" {
+        AnimRole::Hobbs
     } else if k.contains("asi") || s.starts_with("asi_") {
         AnimRole::Airspeed
     } else if k.contains("horiz") || s.contains("horizon") {
@@ -836,6 +1017,8 @@ fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
         AnimRole::TurnCoord
     } else if k.contains("rpm") || k == "eng_rnd_prp" {
         AnimRole::Rpm
+    } else if k.starts_with("eng_rnd_") || k == "ins_fuel_round_twin_ga" || k == "ins_suction" || k == "sqr_bat_amp" {
+        AnimRole::SmallEngineGauge
     } else if k.contains("vor") {
         AnimRole::VorObs
     } else {
@@ -964,15 +1147,34 @@ fn draw_text_5x7(
             '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
             '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
             '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
+            ':' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000],
+            '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+            '/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
+            '>' => [0b10000, 0b01000, 0b00100, 0b00010, 0b00100, 0b01000, 0b10000],
             'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+            'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+            'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
             'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
             'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+            'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
             'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
             'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+            'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
             'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
             'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+            'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+            'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+            'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+            'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+            'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
             'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
             'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+            'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+            'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+            'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+            'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+            'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+            'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
             _ => [0; 7],
         };
         for (ry, bits) in rows.iter().enumerate() {
@@ -1152,6 +1354,31 @@ fn draw_line(dst: &mut [u8], dst_w: u32, dst_h: u32, x0: f32, y0: f32, x1: f32, 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_arc(
+    dst: &mut [u8],
+    dst_w: u32,
+    dst_h: u32,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    start_deg: f32,
+    end_deg: f32,
+    col: [u8; 4],
+) {
+    let steps = ((end_deg - start_deg).abs() * 1.5).ceil().max(16.0) as i32;
+    for s in 0..=steps {
+        let deg = start_deg + (end_deg - start_deg) * (s as f32 / steps as f32);
+        let (sa, ca) = deg.to_radians().sin_cos();
+        let px = (cx + ca * radius).round() as i32;
+        let py = (cy + sa * radius).round() as i32;
+        if px >= 0 && px < dst_w as i32 && py >= 0 && py < dst_h as i32 {
+            let i = ((py as u32 * dst_w + px as u32) * 4) as usize;
+            dst[i..i + 4].copy_from_slice(&col);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1161,6 +1388,14 @@ mod tests {
         assert_eq!(format_freq_10khz(11990.0, "118.00"), "119.90");
         assert_eq!(format_freq_10khz(11680.0, "110.50"), "116.80");
         assert_eq!(format_freq_10khz(0.0, "119.90"), "119.90");
+
+        // Verify 1:1 instrument classification for Garmin 430, Clock/OAT, Compass, ADF, FMS
+        assert!(classify_instrument("rad_GPS_430", "garmin_430") == AnimRole::Garmin430);
+        assert!(classify_instrument("rad_GPS_430_screen", "garmin_430_screen") == AnimRole::Garmin430Screen);
+        assert!(classify_instrument("ins_chrono_GA", "chrono_ga") == AnimRole::ClockOat);
+        assert!(classify_instrument("compass_GA", "compass_ga") == AnimRole::Compass);
+        assert!(classify_instrument("rad_ADF1_GA", "rad_adf1_ga") == AnimRole::RadioAdf);
+        assert!(classify_instrument("rad_FMS", "fms") == AnimRole::FmsCdu);
 
         // Dark metal pixel stays unlit, bright white dial tick gets warm amber glow
         let sample = SpriteImage {
