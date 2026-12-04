@@ -37,6 +37,7 @@ enum AnimRole {
     RadioNavCom1,
     RadioNavCom2,
     RadioXpdr,
+    Garmin430,
     EfisHorizon,
     EfisHsi,
     EfisAirspeed,
@@ -48,6 +49,7 @@ struct PlacedInstrument {
     cy: f32,
     scale: f32,
     role: AnimRole,
+    is_self_lit: bool,
     base: Option<SpriteImage>,
     l1: Option<SpriteImage>,
     l2: Option<SpriteImage>,
@@ -58,17 +60,21 @@ struct PlacedInstrument {
 /// 1:1 X-Plane 10 Cockpit Panel Compositor.
 ///
 /// Parses the aircraft's exact `PANEL_3D_BEGIN` / `PANEL_2D_BEGIN` layout from `.acf`,
-/// resolves real X-Plane 10 instrument PNG sprite layers (`base.png`, `-1.png`..`-4.png`)
-/// from `<xplane_dir>/Resources/bitmaps/cockpit/` with `<aircraft_dir>/cockpit/` and
-/// `<aircraft_dir>/cockpit_3d/` overrides, composites all static layers onto `Panel.png`,
-/// and animates live flight instruments from `DataRefStore` every frame.
+/// resolves real X-Plane 10 instrument PNG sprite layers (`base.png`, `-1.png`..`-4.png`,
+/// and `*_LIT` night layers) from `<xplane_dir>/Resources/bitmaps/cockpit/` with
+/// `<aircraft_dir>/cockpit/` and `<aircraft_dir>/cockpit_3d/` overrides, composites all
+/// static layers onto `Panel.png` and `Panel_LIT`, and animates live flight instruments
+/// from `DataRefStore` every frame.
 pub struct DynamicCockpitPanel {
     width: u32,
     height: u32,
     base_rgba: Vec<u8>,
     frame_rgba: Vec<u8>,
+    base_lit_rgba: Vec<u8>,
+    frame_lit_rgba: Vec<u8>,
     animated: Vec<PlacedInstrument>,
     texture: wgpu::Texture,
+    lit_texture: wgpu::Texture,
     pub bind_group: Arc<wgpu::BindGroup>,
 }
 
@@ -98,6 +104,12 @@ impl DynamicCockpitPanel {
         let img = image::open(&panel_path).ok()?.to_rgba8();
         let (width, height) = img.dimensions();
         let mut base_rgba = img.into_raw();
+        // Dedicated emissive night-lighting texture (`t_lit`):
+        // Metal panel background starts black so ONLY backlit gauges, LEDs, and EFIS CRTs glow at night.
+        let mut base_lit_rgba = vec![0u8; (width * height * 4) as usize];
+        for px in base_lit_rgba.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
 
         // Build case-insensitive sprite catalog with exact X-Plane 10 override priority:
         // 1) Resources/bitmaps/cockpit/  2) <aircraft>/cockpit/  3) <aircraft>/cockpit_3d/
@@ -139,6 +151,36 @@ impl DynamicCockpitPanel {
                 role,
                 AnimRole::Attitude | AnimRole::EfisHorizon | AnimRole::Heading | AnimRole::EfisHsi
             );
+            let is_self_lit = stem.starts_with("el_")
+                || stem.starts_with("efis_")
+                || stem.starts_with("garmin_")
+                || stem.starts_with("rad_")
+                || stem.contains("eicas")
+                || stem.contains("ecam")
+                || matches!(
+                    role,
+                    AnimRole::EfisHorizon
+                        | AnimRole::EfisHsi
+                        | AnimRole::EfisAirspeed
+                        | AnimRole::EfisAltitude
+                        | AnimRole::Garmin430
+                        | AnimRole::RadioNavCom1
+                        | AnimRole::RadioNavCom2
+                        | AnimRole::RadioXpdr
+                );
+            let is_analog_gauge = stem.starts_with("asi_")
+                || stem.starts_with("horizon_")
+                || stem.starts_with("alt_")
+                || stem.starts_with("vvi_")
+                || stem == "dg"
+                || stem.starts_with("turn_")
+                || stem.starts_with("vor_")
+                || stem.starts_with("adf_")
+                || stem.starts_with("engine_")
+                || stem.starts_with("multi_")
+                || stem.starts_with("fuel_")
+                || stem.starts_with("clock_")
+                || stem.starts_with("chrono_");
 
             let base = load_layer(&catalog, &mut sprite_cache, &stem)
                 .filter(|img| !is_font_strip(img, None, false));
@@ -179,6 +221,18 @@ impl DynamicCockpitPanel {
                     0.0,
                     None,
                 );
+                // Bake night emissive base layer (real *_LIT if present, else CRT glow or warm analog backlight)
+                if let Some(lit_base) = load_layer(&catalog, &mut sprite_cache, &format!("{stem}_lit"))
+                    .filter(|img| !is_font_strip(img, Some(b), false))
+                {
+                    blit_sprite(&mut base_lit_rgba, width, height, &lit_base, cx, cy, inst.size, 0.0, 0.0, 0.0, None);
+                } else if is_self_lit && !stem.starts_with("rad_") {
+                    let lit_crt = tint_lit_sprite(b, LitStyle::CrtScreen);
+                    blit_sprite(&mut base_lit_rgba, width, height, &lit_crt, cx, cy, inst.size, 0.0, 0.0, 0.0, None);
+                } else if is_analog_gauge {
+                    let lit_dial = tint_lit_sprite(b, LitStyle::WarmAnalog);
+                    blit_sprite(&mut base_lit_rgba, width, height, &lit_dial, cx, cy, inst.size, 0.0, 0.0, 0.0, None);
+                }
             }
 
             if role == AnimRole::Static {
@@ -197,6 +251,13 @@ impl DynamicCockpitPanel {
                         0.0,
                         None,
                     );
+                    if is_self_lit && !stem.starts_with("rad_") {
+                        let lit_l = tint_lit_sprite(layer, LitStyle::CrtScreen);
+                        blit_sprite(&mut base_lit_rgba, width, height, &lit_l, cx, cy, inst.size, 0.0, 0.0, 0.0, None);
+                    } else if is_analog_gauge {
+                        let lit_l = tint_lit_sprite(layer, LitStyle::WarmAnalog);
+                        blit_sprite(&mut base_lit_rgba, width, height, &lit_l, cx, cy, inst.size, 0.0, 0.0, 0.0, None);
+                    }
                 }
             } else {
                 animated.push(PlacedInstrument {
@@ -204,6 +265,7 @@ impl DynamicCockpitPanel {
                     cy,
                     scale: inst.size,
                     role,
+                    is_self_lit,
                     base,
                     l1,
                     l2,
@@ -214,6 +276,7 @@ impl DynamicCockpitPanel {
         }
 
         let frame_rgba = base_rgba.clone();
+        let frame_lit_rgba = base_lit_rgba.clone();
 
         let size = wgpu::Extent3d {
             width,
@@ -222,6 +285,16 @@ impl DynamicCockpitPanel {
         };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dynamic_cockpit_panel"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let lit_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dynamic_cockpit_panel_lit"),
             size,
             mip_level_count: 1,
             sample_count: 1,
@@ -246,8 +319,24 @@ impl DynamicCockpitPanel {
             },
             size,
         );
+        queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: &lit_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &frame_lit_rgba,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * width),
+                rows_per_image: Some(height),
+            },
+            size,
+        );
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let lit_view = lit_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = Arc::new(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dynamic_cockpit_panel_bg"),
             layout,
@@ -262,13 +351,13 @@ impl DynamicCockpitPanel {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: wgpu::BindingResource::TextureView(&lit_view),
                 },
             ],
         }));
 
         log::info!(
-            "Loaded 1:1 X-Plane cockpit panel {:?} ({}x{}, {}/{} instruments resolved, {} animated)",
+            "Loaded 1:1 X-Plane cockpit panel {:?} ({}x{}, {}/{} instruments resolved, {} animated, LIT=enabled)",
             panel_path.file_name().unwrap_or_default(),
             width,
             height,
@@ -282,15 +371,19 @@ impl DynamicCockpitPanel {
             height,
             base_rgba,
             frame_rgba,
+            base_lit_rgba,
+            frame_lit_rgba,
             animated,
             texture,
+            lit_texture,
             bind_group,
         })
     }
 
-    /// Composite live animated instrument layers from `DataRefStore` onto `Panel.png` and upload.
+    /// Composite live animated instrument layers from `DataRefStore` onto `Panel.png` & `Panel_LIT` and upload.
     pub fn update(&mut self, queue: &wgpu::Queue, dr: &DataRefStore) {
         self.frame_rgba.copy_from_slice(&self.base_rgba);
+        self.frame_lit_rgba.copy_from_slice(&self.base_lit_rgba);
 
         let ias = dr.get("sim/flightmodel/position/indicated_airspeed");
         let pitch_deg = dr.get("sim/flightmodel/position/theta");
@@ -300,6 +393,17 @@ impl DynamicCockpitPanel {
         let vsi_fpm = dr.get("sim/cockpit2/gauges/indicators/vvi_fpm_pilot");
         let alt_ft = dr.get("sim/cockpit2/gauges/indicators/altitude_ft_pilot");
         let nav1_hdef = dr.get("sim/cockpit/radios/nav1_hdef_dot");
+        let com1_hz = dr.get("sim/cockpit/radios/com1_freq_hz");
+        let nav1_hz = dr.get("sim/cockpit/radios/nav1_freq_hz");
+        let com2_hz = dr.get("sim/cockpit/radios/com2_freq_hz");
+        let nav2_hz = dr.get("sim/cockpit/radios/nav2_freq_hz");
+        let xpdr_code = dr.get("sim/cockpit/radios/transponder_code");
+        let raw_bright = dr.get("sim/cockpit2/switches/instrument_brightness_ratio");
+        let brightness = if raw_bright <= 0.0 {
+            0.85
+        } else {
+            raw_bright.clamp(0.05, 1.0)
+        };
 
         let w = self.width;
         let h = self.height;
@@ -310,15 +414,25 @@ impl DynamicCockpitPanel {
                 .as_ref()
                 .map(|b| b.w.min(b.h) as f32 * 0.45 * inst.scale)
                 .unwrap_or(52.0 * inst.scale);
+            let lit_tint = if inst.is_self_lit {
+                [255, 255, 255]
+            } else {
+                [
+                    (255.0 * brightness) as u8,
+                    (172.0 * brightness) as u8,
+                    (96.0 * brightness) as u8,
+                ]
+            };
 
             match inst.role {
                 AnimRole::Airspeed => {
-                    // Calibrated ASI sweep (0..180 kt -> 0..320 deg)
                     let ang = ((ias / 180.0).clamp(0.0, 1.0) * 320.0).to_radians();
                     if let Some(ref l1) = inst.l1 {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None, lit_tint);
                     } else {
                         draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.82, ang - std::f32::consts::FRAC_PI_2, [245, 245, 245, 255]);
+                        draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.82, ang - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     }
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
@@ -330,12 +444,15 @@ impl DynamicCockpitPanel {
                     let clip = Some((inst.cx, inst.cy, clip_r * 0.90));
                     if let Some(ref l1) = inst.l1 {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, pitch_px, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, pitch_px, clip, lit_tint);
                     }
                     if let Some(ref l2) = inst.l2 {
                         blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip, lit_tint);
                     }
                     if let Some(ref l3) = inst.l3 {
                         blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
                     }
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
@@ -347,15 +464,19 @@ impl DynamicCockpitPanel {
                     let mut drew_sprite = false;
                     if let Some(ref l2) = inst.l2 {
                         blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang_1k, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang_1k, 0.0, 0.0, None, lit_tint);
                         drew_sprite = true;
                     }
                     if let Some(ref l3) = inst.l3 {
                         blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, ang_100, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, ang_100, 0.0, 0.0, None, lit_tint);
                         drew_sprite = true;
                     }
                     if !drew_sprite {
                         draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.56, ang_1k - std::f32::consts::FRAC_PI_2, [230, 230, 230, 255]);
                         draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.84, ang_100 - std::f32::consts::FRAC_PI_2, [255, 255, 255, 255]);
+                        draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.56, ang_1k - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                        draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.84, ang_100 - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     }
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
@@ -365,8 +486,10 @@ impl DynamicCockpitPanel {
                     let ang = ((vsi_fpm / 2000.0).clamp(-1.0, 1.0) * 165.0 - 90.0).to_radians();
                     if let Some(ref l1) = inst.l1 {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None, lit_tint);
                     } else {
                         draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.80, ang, [245, 245, 245, 255]);
+                        draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.80, ang, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     }
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
@@ -377,34 +500,35 @@ impl DynamicCockpitPanel {
                     let clip = Some((inst.cx, inst.cy, clip_r));
                     if let Some(ref l1) = inst.l1 {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, card_rad, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, card_rad, 0.0, 0.0, clip, lit_tint);
                     }
                     if let Some(ref l2) = inst.l2 {
                         blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
                     }
                     if let Some(ref l3) = inst.l3 {
                         blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
                     }
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                     }
                     if inst.role == AnimRole::EfisHsi {
                         let hdg_str = format!("{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
-                        draw_text_5x7(
-                            &mut self.frame_rgba,
-                            w,
-                            h,
-                            (inst.cx - 12.0 * inst.scale) as i32,
-                            (inst.cy - clip_r * 0.92) as i32,
-                            &hdg_str,
-                            1,
-                            [60, 255, 110, 255],
-                        );
+                        let tx = (inst.cx - 10.0 * inst.scale) as i32;
+                        let ty = (inst.cy - clip_r * 0.92) as i32;
+                        draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &hdg_str, 1, [60, 255, 110, 255]);
+                        draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &hdg_str, 1, [60, 255, 110, 255]);
+                        // Magenta FMS active course line on ND
+                        draw_line(&mut self.frame_rgba, w, h, inst.cx, inst.cy + clip_r * 0.25, inst.cx, inst.cy - clip_r * 0.72, [245, 70, 235, 255]);
+                        draw_line(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy + clip_r * 0.25, inst.cx, inst.cy - clip_r * 0.72, [245, 70, 235, 255]);
                     }
                 }
                 AnimRole::TurnCoord => {
                     let bank_rad = (roll_deg.clamp(-35.0, 35.0) * 0.65).to_radians();
                     if let Some(ref l1) = inst.l1 {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, None, lit_tint);
                     }
                     if let Some(ref l2) = inst.l2 {
                         blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
@@ -417,10 +541,13 @@ impl DynamicCockpitPanel {
                     let ang = ((rpm / 3000.0).clamp(0.0, 1.0) * 240.0 - 210.0).to_radians();
                     if let Some(ref l2) = inst.l2 {
                         blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None, lit_tint);
                     } else if let Some(ref l1) = inst.l1 {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None, lit_tint);
                     } else {
                         draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.78, ang, [245, 245, 245, 255]);
+                        draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.78, ang, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     }
                 }
                 AnimRole::VorObs => {
@@ -428,9 +555,11 @@ impl DynamicCockpitPanel {
                     let clip = Some((inst.cx, inst.cy, clip_r * 0.88));
                     if let Some(ref l1) = inst.l1 {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, clip, lit_tint);
                     }
                     if let Some(ref l2) = inst.l2 {
                         blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, cdi_px, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, cdi_px, 0.0, clip, lit_tint);
                     }
                     if let Some(ref l3) = inst.l3 {
                         blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
@@ -441,52 +570,81 @@ impl DynamicCockpitPanel {
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(50.0);
                     let tx = (inst.cx - bw * 0.44) as i32;
                     let ty = (inst.cy - bh * 0.30) as i32;
-                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, "119.90 121.90  116.80 110.50", 1, [255, 130, 35, 255]);
+                    let c1 = format_freq_10khz(com1_hz, "119.90");
+                    let n1 = format_freq_10khz(nav1_hz, "116.80");
+                    let line = format!("{c1} 121.90  {n1} 110.50");
+                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &line, 1, [255, 130, 35, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &line, 1, [255, 130, 35, 255]);
                 }
                 AnimRole::RadioNavCom2 => {
                     let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(200.0);
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(50.0);
                     let tx = (inst.cx - bw * 0.44) as i32;
                     let ty = (inst.cy - bh * 0.30) as i32;
-                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, "120.40 118.00  113.40 109.70", 1, [255, 130, 35, 255]);
+                    let c2 = format_freq_10khz(com2_hz, "120.40");
+                    let n2 = format_freq_10khz(nav2_hz, "113.40");
+                    let line = format!("{c2} 118.00  {n2} 109.70");
+                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &line, 1, [255, 130, 35, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &line, 1, [255, 130, 35, 255]);
                 }
                 AnimRole::RadioXpdr => {
                     let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(180.0);
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(40.0);
                     let tx = (inst.cx + bw * 0.05) as i32;
                     let ty = (inst.cy - bh * 0.22) as i32;
-                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, "1200 ALT", 1, [255, 145, 45, 255]);
+                    let code = if xpdr_code >= 1.0 {
+                        format!("{:04} ALT", xpdr_code.round() as i32)
+                    } else {
+                        "1200 ALT".to_string()
+                    };
+                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &code, 1, [255, 145, 45, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &code, 1, [255, 145, 45, 255]);
+                }
+                AnimRole::Garmin430 => {
+                    let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(200.0);
+                    let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(90.0);
+                    let sx = (inst.cx - bw * 0.22) as i32;
+                    let sy = (inst.cy - bh * 0.34) as i32;
+                    let sw = (bw * 0.56) as i32;
+                    let sh = (bh * 0.62) as i32;
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        fill_rect(buf, w, h, sx, sy, sw, sh, [10, 22, 42, 255]);
+                        draw_line(buf, w, h, (sx + sw / 2) as f32, (sy + sh - 6) as f32, (sx + sw / 2 + 8) as f32, (sy + 8) as f32, [245, 70, 235, 255]);
+                        let gs_str = format!("GS {:03}", ias.max(0.0).round() as i32);
+                        let hdg_str = format!("HDG {:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 4, "KSEA", 1, [70, 235, 255, 255]);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 14, &hdg_str, 1, [120, 255, 150, 255]);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 24, &gs_str, 1, [240, 240, 255, 255]);
+                    }
                 }
                 AnimRole::EfisAirspeed => {
                     let ias_str = format!("{:03}", ias.max(0.0).round() as i32);
-                    draw_text_5x7(
-                        &mut self.frame_rgba,
-                        w,
-                        h,
-                        (inst.cx - 12.0 * inst.scale) as i32,
-                        (inst.cy - 4.0) as i32,
-                        &ias_str,
-                        1,
-                        [240, 255, 240, 255],
-                    );
+                    let tx = (inst.cx - 12.0 * inst.scale) as i32;
+                    let ty = (inst.cy - 4.0) as i32;
+                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &ias_str, 1, [240, 255, 240, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &ias_str, 1, [240, 255, 240, 255]);
                 }
                 AnimRole::EfisAltitude => {
                     let alt_str = format!("{:05}", alt_ft.max(0.0).round() as i32);
-                    draw_text_5x7(
-                        &mut self.frame_rgba,
-                        w,
-                        h,
-                        (inst.cx - 18.0 * inst.scale) as i32,
-                        (inst.cy - 4.0) as i32,
-                        &alt_str,
-                        1,
-                        [240, 255, 240, 255],
-                    );
+                    let tx = (inst.cx - 18.0 * inst.scale) as i32;
+                    let ty = (inst.cy - 4.0) as i32;
+                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &alt_str, 1, [240, 255, 240, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &alt_str, 1, [240, 255, 240, 255]);
                 }
                 AnimRole::Static => {}
             }
         }
 
+        let extent = wgpu::Extent3d {
+            width: self.width,
+            height: self.height,
+            depth_or_array_layers: 1,
+        };
+        let layout = wgpu::ImageDataLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * self.width),
+            rows_per_image: Some(self.height),
+        };
         queue.write_texture(
             wgpu::ImageCopyTexture {
                 texture: &self.texture,
@@ -495,16 +653,19 @@ impl DynamicCockpitPanel {
                 aspect: wgpu::TextureAspect::All,
             },
             &self.frame_rgba,
-            wgpu::ImageDataLayout {
-                offset: 0,
-                bytes_per_row: Some(4 * self.width),
-                rows_per_image: Some(self.height),
+            layout,
+            extent,
+        );
+        queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: &self.lit_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
             },
-            wgpu::Extent3d {
-                width: self.width,
-                height: self.height,
-                depth_or_array_layers: 1,
-            },
+            &self.frame_lit_rgba,
+            layout,
+            extent,
         );
     }
 }
@@ -653,6 +814,8 @@ fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
         AnimRole::EfisAirspeed
     } else if k == "efis_altitude" || s == "el_altitude" {
         AnimRole::EfisAltitude
+    } else if s.contains("garmin_430") || k.contains("garmin_430") || k.contains("gps_430") {
+        AnimRole::Garmin430
     } else if s.contains("navcom1") || k.contains("navcom1") {
         AnimRole::RadioNavCom1
     } else if s.contains("navcom2") || k.contains("navcom2") {
@@ -802,7 +965,13 @@ fn draw_text_5x7(
             '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
             '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
             'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+            'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
+            'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+            'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
+            'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+            'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
             'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+            'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
             'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
             _ => [0; 7],
         };
@@ -823,5 +992,186 @@ fn draw_text_5x7(
             }
         }
         cx += 6 * scale;
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LitStyle {
+    WarmAnalog,
+    CrtScreen,
+}
+
+/// Convert a daylight instrument sprite into a realistic night emissive `_LIT` sprite:
+/// - `WarmAnalog`: extracts bright dial markings/ticks (`luma > 105`) and tints them warm amber-red.
+/// - `CrtScreen`: preserves saturated/bright CRT graphics while keeping dark bezels unlit.
+fn tint_lit_sprite(src: &SpriteImage, style: LitStyle) -> SpriteImage {
+    let mut out = vec![0u8; src.rgba.len()];
+    for (dst_px, src_px) in out.chunks_exact_mut(4).zip(src.rgba.chunks_exact(4)) {
+        let a = src_px[3];
+        if a < 16 {
+            continue;
+        }
+        let r = src_px[0] as u32;
+        let g = src_px[1] as u32;
+        let b = src_px[2] as u32;
+        let luma = (r * 3 + g * 6 + b) / 10;
+        match style {
+            LitStyle::WarmAnalog => {
+                if luma > 105 {
+                    let boost = ((luma - 95).min(160) * 255) / 160;
+                    dst_px[0] = ((boost * 255) / 255).min(255) as u8;
+                    dst_px[1] = ((boost * 162) / 255).min(255) as u8;
+                    dst_px[2] = ((boost * 88) / 255).min(255) as u8;
+                    dst_px[3] = a;
+                }
+            }
+            LitStyle::CrtScreen => {
+                let max_c = r.max(g).max(b);
+                if max_c > 55 {
+                    dst_px[0] = ((r * 235) / 255) as u8;
+                    dst_px[1] = ((g * 235) / 255) as u8;
+                    dst_px[2] = ((b * 235) / 255) as u8;
+                    dst_px[3] = a;
+                }
+            }
+        }
+    }
+    SpriteImage {
+        w: src.w,
+        h: src.h,
+        rgba: out,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blit_sprite_tinted(
+    dst: &mut [u8],
+    dst_w: u32,
+    dst_h: u32,
+    src: &SpriteImage,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    rot_rad: f32,
+    off_x: f32,
+    off_y: f32,
+    clip_circle: Option<(f32, f32, f32)>,
+    tint: [u8; 3],
+) {
+    let sw = src.w as f32;
+    let sh = src.h as f32;
+    let half_w = sw * 0.5 * scale;
+    let half_h = sh * 0.5 * scale;
+    let radius = (half_w * half_w + half_h * half_h).sqrt().ceil() as i32 + 1;
+    let x0 = ((cx + off_x) as i32 - radius).max(0);
+    let x1 = ((cx + off_x) as i32 + radius).min(dst_w as i32 - 1);
+    let y0 = ((cy + off_y) as i32 - radius).max(0);
+    let y1 = ((cy + off_y) as i32 + radius).min(dst_h as i32 - 1);
+
+    let (sin_r, cos_r) = (-rot_rad).sin_cos();
+    let inv_scale = 1.0 / scale.max(0.05);
+    let scx = sw * 0.5;
+    let scy = sh * 0.5;
+
+    for py in y0..=y1 {
+        for px in x0..=x1 {
+            if let Some((ccx, ccy, cr)) = clip_circle {
+                let dx_c = px as f32 - ccx;
+                let dy_c = py as f32 - ccy;
+                if dx_c * dx_c + dy_c * dy_c > cr * cr {
+                    continue;
+                }
+            }
+            let dx = (px as f32 - (cx + off_x)) * inv_scale;
+            let dy = (py as f32 - (cy + off_y)) * inv_scale;
+            let sx = (dx * cos_r - dy * sin_r + scx).round() as i32;
+            let sy = (dx * sin_r + dy * cos_r + scy).round() as i32;
+            if sx < 0 || sx >= src.w as i32 || sy < 0 || sy >= src.h as i32 {
+                continue;
+            }
+            let si = ((sy as u32 * src.w + sx as u32) * 4) as usize;
+            let a = src.rgba[si + 3] as u32;
+            if a < 16 {
+                continue;
+            }
+            let sr = src.rgba[si] as u32;
+            let sg = src.rgba[si + 1] as u32;
+            let sb = src.rgba[si + 2] as u32;
+            if sr.max(sg).max(sb) < 55 {
+                continue;
+            }
+            let tr = (sr * tint[0] as u32) / 255;
+            let tg = (sg * tint[1] as u32) / 255;
+            let tb = (sb * tint[2] as u32) / 255;
+            let di = ((py as u32 * dst_w + px as u32) * 4) as usize;
+            let inv_a = 255 - a;
+            dst[di] = ((tr * a + dst[di] as u32 * inv_a) / 255) as u8;
+            dst[di + 1] = ((tg * a + dst[di + 1] as u32 * inv_a) / 255) as u8;
+            dst[di + 2] = ((tb * a + dst[di + 2] as u32 * inv_a) / 255) as u8;
+            dst[di + 3] = 255;
+        }
+    }
+}
+
+fn format_freq_10khz(freq_10khz: f32, default_str: &str) -> String {
+    if (10_000.0..=14_000.0).contains(&freq_10khz) {
+        let v = freq_10khz.round() as i32;
+        format!("{}.{:02}", v / 100, v % 100)
+    } else {
+        default_str.to_string()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_rect(dst: &mut [u8], dst_w: u32, dst_h: u32, x: i32, y: i32, w: i32, h: i32, col: [u8; 4]) {
+    let x0 = x.max(0);
+    let y0 = y.max(0);
+    let x1 = (x + w).min(dst_w as i32);
+    let y1 = (y + h).min(dst_h as i32);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let i = ((py as u32 * dst_w + px as u32) * 4) as usize;
+            dst[i..i + 4].copy_from_slice(&col);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_line(dst: &mut [u8], dst_w: u32, dst_h: u32, x0: f32, y0: f32, x1: f32, y1: f32, col: [u8; 4]) {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as i32;
+    for s in 0..=steps {
+        let t = s as f32 / steps as f32;
+        let px = (x0 + dx * t).round() as i32;
+        let py = (y0 + dy * t).round() as i32;
+        if px >= 0 && px < dst_w as i32 && py >= 0 && py < dst_h as i32 {
+            let i = ((py as u32 * dst_w + px as u32) * 4) as usize;
+            dst[i..i + 4].copy_from_slice(&col);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_lit_emissive_mask_and_radio_formatting() {
+        assert_eq!(format_freq_10khz(11990.0, "118.00"), "119.90");
+        assert_eq!(format_freq_10khz(11680.0, "110.50"), "116.80");
+        assert_eq!(format_freq_10khz(0.0, "119.90"), "119.90");
+
+        // Dark metal pixel stays unlit, bright white dial tick gets warm amber glow
+        let sample = SpriteImage {
+            w: 2,
+            h: 1,
+            rgba: vec![30, 32, 35, 255, 240, 240, 240, 255],
+        };
+        let lit = tint_lit_sprite(&sample, LitStyle::WarmAnalog);
+        assert_eq!(&lit.rgba[0..4], &[0, 0, 0, 0]);
+        assert!(lit.rgba[4] > 200);
+        assert!(lit.rgba[5] > 100 && lit.rgba[5] < lit.rgba[4]);
+        assert!(lit.rgba[6] < lit.rgba[5]);
     }
 }

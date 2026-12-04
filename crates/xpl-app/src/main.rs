@@ -1745,6 +1745,22 @@ impl OpenXPlaneApp {
                         ui.label("OBS:");
                         ui.add(egui::DragValue::new(&mut self.nav1_obs_deg).speed(1.0).range(0.0..=360.0).suffix("°"));
                     });
+                    self.datarefs
+                        .set("sim/cockpit/radios/com1_freq_hz", (self.com1_mhz * 100.0).round());
+                    self.datarefs
+                        .set("sim/cockpit/radios/nav1_freq_hz", (self.nav1_mhz * 100.0).round());
+                    self.datarefs
+                        .set("sim/cockpit/radios/transponder_code", self.transponder as f32);
+                    let mut panel_bright = self.datarefs.get("sim/cockpit2/switches/instrument_brightness_ratio");
+                    if panel_bright <= 0.0 {
+                        panel_bright = 0.85;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Panel Backlight:");
+                        if ui.add(egui::Slider::new(&mut panel_bright, 0.05..=1.0)).changed() {
+                            self.datarefs.set("sim/cockpit2/switches/instrument_brightness_ratio", panel_bright);
+                        }
+                    });
                     // Live VOR / DME / ILS NAV1 receiver locked against earth_nav.dat
                     if let Some(nav) = self
                         .nearby_navaids
@@ -2686,6 +2702,12 @@ impl ApplicationHandler for OpenXPlaneApp {
                         self.fdm.state.prop_angle_deg * 0.02 + self.orbit_angle,
                     );
                 }
+                append_metar_cloud_deck(
+                    &mut debug_lines,
+                    cam_pos,
+                    &self.fdm.weather,
+                    self.fdm.state.prop_angle_deg * 0.01,
+                );
                 // 3D High-Altitude Jet Contrails & High-G Wingtip Vortices
                 let trail_active = !self.fdm.state.on_ground
                     && (self.fdm.state.position_m.y > 6000.0
@@ -3038,6 +3060,51 @@ fn append_afterburner_plumes(
     }
 }
 
+fn append_metar_cloud_deck(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    cam_pos: Vec3,
+    weather: &xpl_fdm::WeatherState,
+    time_phase: f32,
+) {
+    let coverage: f32 = ((1.0 - (weather.visibility_m / 40_000.0).clamp(0.0, 1.0)) + weather.precipitation * 0.85)
+        .clamp(0.0, 1.0);
+    if coverage < 0.08 {
+        return;
+    }
+    let cloud_base_y = (650.0 + (1.0 - coverage) * 1400.0).max(cam_pos.y + 180.0);
+    let sun_phase = ((weather.time_of_day_hours - 6.0) / 12.0 * std::f32::consts::PI).sin().clamp(0.0, 1.0);
+    let col = if sun_phase > 0.35 {
+        [0.92, 0.94, 0.98, 0.72]
+    } else if sun_phase > 0.08 {
+        [0.95, 0.68, 0.48, 0.65]
+    } else {
+        [0.16, 0.20, 0.28, 0.55]
+    };
+    let drift_rad = weather.wind_from_deg.to_radians();
+    let drift_x = -drift_rad.sin() * weather.wind_speed_mps * time_phase * 2.0;
+    let drift_z = drift_rad.cos() * weather.wind_speed_mps * time_phase * 2.0;
+    let count = (10.0 + coverage * 26.0) as i32;
+    for i in 0..count {
+        let fi = i as f32;
+        let ang = fi * 2.399_963;
+        let rad = 900.0 + ((i * 73) % 19) as f32 * 260.0;
+        let cx = cam_pos.x + ang.cos() * rad + drift_x;
+        let cz = cam_pos.z + ang.sin() * rad + drift_z;
+        let cy = cloud_base_y + ((i * 41) % 7) as f32 * 65.0;
+        let span = 220.0 + ((i * 29) % 5) as f32 * 70.0;
+        for layer in 0..3 {
+            let ly = cy + layer as f32 * 26.0;
+            let lspan = span * (1.0 - layer as f32 * 0.22);
+            let p0 = Vec3::new(cx - lspan, ly, cz);
+            let p1 = Vec3::new(cx + lspan, ly, cz);
+            let p2 = Vec3::new(cx, ly, cz - lspan * 0.7);
+            let p3 = Vec3::new(cx, ly, cz + lspan * 0.7);
+            lines.push((p0, p1, col));
+            lines.push((p2, p3, col));
+        }
+    }
+}
+
 fn append_precipitation_streaks(
     lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
     cam_pos: Vec3,
@@ -3132,6 +3199,28 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
         )
         .expect("save cockpit_view.png");
     log::info!("Saved cockpit_view.png");
+
+    // 2a. Night 3D Cockpit (1:1 Panel_LIT warm amber gauge backlighting + glowing radios + runway lights)
+    app.datarefs
+        .set("sim/cockpit2/switches/instrument_brightness_ratio", 0.92);
+    app.datarefs.set("sim/cockpit/radios/com1_freq_hz", 11990.0);
+    app.datarefs.set("sim/cockpit/radios/nav1_freq_hz", 11680.0);
+    app.datarefs.set("sim/cockpit/radios/transponder_code", 1200.0);
+    let mut night_cp_lines = Vec::new();
+    append_runway_lighting_lines(&mut night_cp_lines, &app.runway_scene, p, 21.5);
+    renderer
+        .render_to_png(
+            cam_cockpit,
+            tgt_cockpit,
+            p,
+            r,
+            &app.datarefs,
+            21.5,
+            &night_cp_lines,
+            &out_dir.join("cockpit_night_lit.png"),
+        )
+        .expect("save cockpit_night_lit.png");
+    log::info!("Saved cockpit_night_lit.png (1:1 Panel_LIT night cockpit backlighting)");
 
     // 2b. Animated GIF proving 3D cockpit controls, yokes, levers, switches & live gauges!
     let mut cockpit_gif_frames = Vec::with_capacity(24);
@@ -3454,6 +3543,22 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 )
                 .expect("save b747_cockpit_glass.png");
             log::info!("Saved b747_cockpit_glass.png (B747-400 3D glass cockpit PFD/ND/EICAS)");
+
+            // 7c. Boeing 747-400 Night Glass Cockpit (glowing 6 CRT displays + *_LIT.dds MCP/overhead)
+            b747_dr.set("sim/cockpit2/switches/instrument_brightness_ratio", 0.95);
+            renderer
+                .render_to_png(
+                    cam_747_cp,
+                    cam_747_cp + fwd_747_cp * 30.0,
+                    pb,
+                    rb,
+                    &b747_dr,
+                    21.5,
+                    &b747_night_lines,
+                    &out_dir.join("b747_cockpit_night.png"),
+                )
+                .expect("save b747_cockpit_night.png");
+            log::info!("Saved b747_cockpit_night.png (B747-400 night glass cockpit + *_LIT.dds)");
         }
     }
 

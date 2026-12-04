@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.2.0] - 2026-12-04
+
+### Added
+- **Dedicated `Panel_LIT` Night Cockpit Backlighting (`xpl-render/src/panel.rs`)**:
+  - Separate GPU emissive texture (`lit_texture` bound to `t_lit` / `binding 2`) composited from real X-Plane 10 `*_LIT.png` sprites plus warm amber-orange analog dial backlighting (`tint_lit_sprite`) and self-illuminated CRT/LED displays, keeping surrounding metal panels dark at night.
+  - Controlled live via `sim/cockpit2/switches/instrument_brightness_ratio` (with **Panel Backlight** slider in **Radio Stack / ATC**).
+- **Live DataRef-Driven Radio LEDs, Garmin GNS 430 & EFIS ND Course Line (`xpl-render/src/panel.rs`, `xpl-app/src/main.rs`)**:
+  - `COM1`, `NAV1`, `COM2`, `NAV2`, and `XPDR` LED displays on the 3D panel now reflect live `DataRefStore` frequencies tuned in the Radio Stack (`panel_lit_emissive_mask_and_radio_formatting` unit test — **42/42 workspace tests passing**).
+  - Added live **Garmin GNS 430** moving-map/nav screen (`AnimRole::Garmin430`) and magenta FMS active course line on EFIS ND.
+- **3D METAR Cloud Deck (`xpl-app/src/main.rs`)**: Multi-layer wind-drifting cloud deck driven by `WeatherState` visibility & precipitation, dynamically tinted by sun elevation (day / sunset / night).
+- **New Night Cockpit GPU Captures**: Added `cockpit_night_lit.png` (Cessna 172SP warm amber backlit cockpit at night over KSEA) and `b747_cockpit_night.png` (Boeing 747-400 night glass cockpit with glowing 6 CRT monitors & `*_LIT.dds` floodlighting).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
