@@ -276,6 +276,17 @@ impl OpenXPlaneApp {
             scenery_packs.len()
         );
 
+        let egui_ctx = egui::Context::default();
+        let mut visuals = egui::Visuals::dark();
+        visuals.window_fill = egui::Color32::from_rgba_unmultiplied(15, 22, 34, 232);
+        visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(13, 19, 30, 236);
+        visuals.window_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(56, 112, 168));
+        visuals.selection.bg_fill = egui::Color32::from_rgb(32, 110, 178);
+        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(24, 35, 52);
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(36, 56, 84);
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(46, 128, 198);
+        egui_ctx.set_visuals(visuals);
+
         Self {
             xplane_dir,
             profile_path,
@@ -359,7 +370,7 @@ impl OpenXPlaneApp {
             window: None,
             surface: None,
             renderer: None,
-            egui_ctx: egui::Context::default(),
+            egui_ctx,
             egui_state: None,
         }
     }
@@ -4083,6 +4094,78 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 )
                 .expect("save c130_hercules_ksea.png");
             log::info!("Saved c130_hercules_ksea.png (C-130 Hercules 4-engine cargo/tanker)");
+        }
+    }
+
+    // 18. Zibo Boeing 737-800X (XP11 study-level airliner: b738.acf + TWS .afl + PBR *_NML + XLua)!
+    let zibo_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if zibo_path.is_file() {
+        if let Ok(zibo_acf) = AcfAircraft::from_file(&zibo_path) {
+            let zibo_dir = zibo_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft_with_livery(&zibo_acf, &zibo_dir, Some("AXP KLM PH-BXW 737-800"));
+            let mut zibo_fdm = BladeElementFdm::from_acf(&zibo_acf, &app.xplane_dir, &zibo_dir);
+            let mut zibo_dr = DataRefStore::new();
+            let (z_drs, z_cmds) = xpl_xplm::discover_aircraft_xlua_scripts(&zibo_dir, &mut zibo_dr);
+            log::info!(
+                "Loaded Zibo 737-800X XLua bridge: {} DataRefs, {} Commands",
+                z_drs,
+                z_cmds
+            );
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            zibo_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+            let zibo_ctrl = FlightControls {
+                throttle: 0.72,
+                flaps: 0.25,
+                gear_down: true,
+                landing_light: true,
+                strobe_light: true,
+                ..Default::default()
+            };
+            for _ in 0..30 {
+                zibo_fdm.step(1.0 / 60.0, &zibo_ctrl, 0.0, &mut zibo_dr);
+            }
+            for i in 0..6 {
+                zibo_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 1.0);
+            }
+            let pz = zibo_fdm.state.position_m;
+            let rz = zibo_fdm.state.orientation;
+            let fwd_z = (rz * Vec3::NEG_Z).normalize_or_zero();
+            let right_z = (rz * Vec3::X).normalize_or_zero();
+            let cam_zibo = pz + fwd_z * 26.0 + right_z * 22.0 + Vec3::Y * 6.5;
+            renderer.visibility_m = 28_000.0;
+            renderer
+                .render_to_png(
+                    cam_zibo,
+                    pz + Vec3::Y * 1.8,
+                    pz,
+                    rz,
+                    &zibo_dr,
+                    15.0,
+                    &[],
+                    &out_dir.join("zibo_737_ksea.png"),
+                )
+                .expect("save zibo_737_ksea.png");
+            log::info!("Saved zibo_737_ksea.png (Zibo Boeing 737-800X at KSEA with PBR normal maps)");
+
+            // 18b. Zibo 737-800X 3D Flight Deck
+            let z_eye = zibo_acf.pilot_eye_m - zibo_acf.cg_m;
+            let cam_z_cp = pz + rz * (z_eye + Vec3::new(0.24, -0.02, 0.18));
+            let fwd_z_cp = rz * Vec3::new(0.04, -0.22, -1.0).normalize();
+            renderer
+                .render_to_png(
+                    cam_z_cp,
+                    cam_z_cp + fwd_z_cp * 25.0,
+                    pz,
+                    rz,
+                    &zibo_dr,
+                    15.0,
+                    &[],
+                    &out_dir.join("zibo_737_cockpit.png"),
+                )
+                .expect("save zibo_737_cockpit.png");
+            log::info!("Saved zibo_737_cockpit.png (Zibo Boeing 737-800X 3D cockpit)");
         }
     }
 }

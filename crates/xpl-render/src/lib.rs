@@ -137,6 +137,7 @@ pub struct SceneRenderer {
     texture_bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     black_lit_view: wgpu::TextureView,
+    flat_normal_view: wgpu::TextureView,
     white_texture_bg: Arc<wgpu::BindGroup>,
     terrain_tex_bg: Arc<wgpu::BindGroup>,
     pub egui_renderer: egui_wgpu::Renderer,
@@ -260,6 +261,16 @@ impl SceneRenderer {
                     },
                     wgpu::BindGroupLayoutEntry {
                         binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            multisampled: false,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Texture {
                             multisampled: false,
@@ -495,6 +506,14 @@ impl SceneRenderer {
             &[0, 0, 0, 255],
             "black_lit_1x1",
         );
+        let flat_normal_view = create_linear_rgba_texture_view(
+            &device,
+            &queue,
+            1,
+            1,
+            &[128, 128, 255, 110],
+            "flat_normal_1x1",
+        );
 
         let white_texture_bg = Arc::new(create_rgba_texture_bg(
             &device,
@@ -502,6 +521,7 @@ impl SceneRenderer {
             &texture_bind_group_layout,
             &sampler,
             &black_lit_view,
+            &flat_normal_view,
             1,
             1,
             &[255, 255, 255, 255],
@@ -534,6 +554,7 @@ impl SceneRenderer {
             texture_bind_group_layout,
             sampler,
             black_lit_view,
+            flat_normal_view,
             terrain_tex_bg: white_texture_bg.clone(),
             white_texture_bg,
             egui_renderer,
@@ -576,7 +597,9 @@ impl SceneRenderer {
                     &self.texture_bind_group_layout,
                     &self.sampler,
                     &self.black_lit_view,
+                    &self.flat_normal_view,
                     &p,
+                    None,
                     None,
                 )
                 .map(Arc::new)
@@ -593,7 +616,9 @@ impl SceneRenderer {
                     &self.texture_bind_group_layout,
                     &self.sampler,
                     &self.black_lit_view,
+                    &self.flat_normal_view,
                     &p,
+                    None,
                     None,
                 )
                 .map(Arc::new)
@@ -795,7 +820,9 @@ impl SceneRenderer {
                                 &self.texture_bind_group_layout,
                                 &self.sampler,
                                 &self.black_lit_view,
+                                &self.flat_normal_view,
                                 &tpath,
+                                None,
                                 None,
                             )?);
                             tex_cache.insert(tpath, bg.clone());
@@ -871,8 +898,10 @@ impl SceneRenderer {
                 &self.texture_bind_group_layout,
                 &self.sampler,
                 &self.black_lit_view,
+                &self.flat_normal_view,
                 &xplane_dir.join("Resources/default scenery/1000 autogen/US/urban_high/textures/LES_res_ALB.dds"),
                 Some(&xplane_dir.join("Resources/default scenery/1000 autogen/US/urban_high/textures/LES_res_LIT.dds")),
+                None,
             )
             .map(Arc::new)
             .unwrap_or_else(|| self.white_texture_bg.clone());
@@ -1041,7 +1070,9 @@ impl SceneRenderer {
                 &self.texture_bind_group_layout,
                 &self.sampler,
                 &self.black_lit_view,
+                &self.flat_normal_view,
                 &xplane_dir.join("Resources/bitmaps/runways/asphalt/rway_pave.dds"),
+                None,
                 None,
             )
             .map(Arc::new)
@@ -1096,8 +1127,10 @@ impl SceneRenderer {
                     &self.texture_bind_group_layout,
                     &self.sampler,
                     &self.black_lit_view,
+                    &self.flat_normal_view,
                     &xplane_dir.join(alb),
                     Some(&xplane_dir.join(lit)),
+                    None,
                 )
                 .map(Arc::new)
                 .unwrap_or_else(|| self.white_texture_bg.clone());
@@ -1192,7 +1225,9 @@ impl SceneRenderer {
             &self.texture_bind_group_layout,
             &self.sampler,
             &self.black_lit_view,
+            &self.flat_normal_view,
             &tex_path,
+            None,
             None,
         )
         .map(Arc::new) else {
@@ -1286,7 +1321,9 @@ impl SceneRenderer {
             &self.texture_bind_group_layout,
             &self.sampler,
             &self.black_lit_view,
+            &self.flat_normal_view,
             &puff_path,
+            None,
             None,
         )
         .map(Arc::new) else {
@@ -1382,8 +1419,16 @@ impl SceneRenderer {
                 continue;
             };
 
-            let transparent = obj_ref.filename.to_ascii_lowercase().contains("glass")
-                || obj_ref.filename.to_ascii_lowercase().contains("prop");
+            let lower_obj = obj_ref.filename.to_ascii_lowercase();
+            if lower_obj.contains("display_tint")
+                || lower_obj.contains("screen_dirt")
+                || lower_obj.contains("_hud")
+            {
+                continue;
+            }
+            let transparent = lower_obj.contains("glass")
+                || lower_obj.contains("prop")
+                || lower_obj.contains("window");
 
             let tex_bg = model
                 .texture
@@ -1409,14 +1454,27 @@ impl SceneRenderer {
                         lc.push(aircraft_dir.join(lit_name));
                         lc.into_iter().find(|p| p.is_file())
                     });
+                    let nml_candidate = model.texture_normal.as_deref().and_then(|nml_name| {
+                        let mut nc = Vec::new();
+                        if let Some(ref ld) = livery_dir {
+                            nc.push(ld.join("objects").join(nml_name));
+                            nc.push(ld.join(nml_name));
+                        }
+                        nc.push(obj_parent.join(nml_name));
+                        nc.push(objects_dir.join(nml_name));
+                        nc.push(aircraft_dir.join(nml_name));
+                        nc.into_iter().find(|p| p.is_file())
+                    });
                     load_image_texture_bg(
                         &self.device,
                         &self.queue,
                         &self.texture_bind_group_layout,
                         &self.sampler,
                         &self.black_lit_view,
+                        &self.flat_normal_view,
                         &candidate,
                         lit_candidate.as_deref(),
+                        nml_candidate.as_deref(),
                     )
                     .map(Arc::new)
                 })
@@ -1470,14 +1528,21 @@ impl SceneRenderer {
                                         .into_iter()
                                         .find(|c| c.is_file())
                                 });
+                                let nml_candidate = model.texture_normal.as_deref().and_then(|nn| {
+                                    [aircraft_dir.join(nn), objects_dir.join(nn)]
+                                        .into_iter()
+                                        .find(|c| c.is_file())
+                                });
                                 load_image_texture_bg(
                                     &self.device,
                                     &self.queue,
                                     &self.texture_bind_group_layout,
                                     &self.sampler,
                                     &self.black_lit_view,
+                                    &self.flat_normal_view,
                                     &candidate,
                                     lit_candidate.as_deref(),
+                                    nml_candidate.as_deref(),
                                 )
                                 .map(Arc::new)
                             })
@@ -1516,6 +1581,7 @@ impl SceneRenderer {
             &self.queue,
             &self.texture_bind_group_layout,
             &self.sampler,
+            &self.flat_normal_view,
             acf,
             aircraft_dir,
             xplane_root,
@@ -2293,6 +2359,47 @@ fn create_rgba_texture_view(
     tex.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+fn create_linear_rgba_texture_view(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    label: &str,
+) -> wgpu::TextureView {
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::ImageCopyTexture {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        rgba,
+        wgpu::ImageDataLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * width),
+            rows_per_image: Some(height),
+        },
+        size,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_rgba_texture_bg(
     device: &wgpu::Device,
@@ -2300,6 +2407,7 @@ fn create_rgba_texture_bg(
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
     lit_view: &wgpu::TextureView,
+    normal_view: &wgpu::TextureView,
     width: u32,
     height: u32,
     rgba: &[u8],
@@ -2322,18 +2430,25 @@ fn create_rgba_texture_bg(
                 binding: 2,
                 resource: wgpu::BindingResource::TextureView(lit_view),
             },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(normal_view),
+            },
         ],
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load_image_texture_bg(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
     default_lit_view: &wgpu::TextureView,
+    default_normal_view: &wgpu::TextureView,
     path: &Path,
     lit_path: Option<&Path>,
+    normal_path: Option<&Path>,
 ) -> Option<wgpu::BindGroup> {
     let mut img = image::open(path).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
@@ -2343,9 +2458,19 @@ fn load_image_texture_bg(
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if fname_lower.contains("glass") || fname_lower.contains("windshield") {
+    if fname_lower.contains("glass")
+        || fname_lower.contains("windshield")
+        || fname_lower.contains("tint")
+        || fname_lower.contains("dirt")
+        || fname_lower.contains("_hud")
+    {
+        let mult = if fname_lower.contains("_hud") || fname_lower.contains("tint") || fname_lower.contains("dirt") {
+            10
+        } else {
+            28
+        };
         for px in img.as_mut().chunks_exact_mut(4) {
-            px[3] = ((px[3] as u32 * 28) / 100) as u8;
+            px[3] = ((px[3] as u32 * mult) / 100) as u8;
         }
     }
     let owned_lit = lit_path.and_then(|lp| {
@@ -2360,13 +2485,27 @@ fn load_image_texture_bg(
             lp.to_str().unwrap_or("obj8_lit"),
         ))
     });
+    let owned_nml = normal_path.and_then(|np| {
+        let ni = image::open(np).ok()?.to_rgba8();
+        let (nw, nh) = ni.dimensions();
+        Some(create_linear_rgba_texture_view(
+            device,
+            queue,
+            nw,
+            nh,
+            ni.as_raw(),
+            np.to_str().unwrap_or("obj8_nml"),
+        ))
+    });
     let lit_ref = owned_lit.as_ref().unwrap_or(default_lit_view);
+    let nml_ref = owned_nml.as_ref().unwrap_or(default_normal_view);
     Some(create_rgba_texture_bg(
         device,
         queue,
         layout,
         sampler,
         lit_ref,
+        nml_ref,
         w,
         h,
         img.as_raw(),

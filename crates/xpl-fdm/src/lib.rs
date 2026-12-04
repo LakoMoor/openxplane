@@ -168,6 +168,8 @@ struct BladeElement {
     has_rudder: bool,
     has_flap: bool,
     airfoil_idx: usize,
+    airfoil_tip_idx: usize,
+    span_frac: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -560,6 +562,8 @@ pub struct BladeElementFdm {
     pub n1_pct: f32,
     pub design_prop_rpm: f32,
     pub gear_rest_height_m: f32,
+    pub wingspan_m: f32,
+    pub aspect_ratio: f32,
     airfoils: Vec<Airfoil>,
     elements: Vec<BladeElement>,
     gears: Vec<GearStrut>,
@@ -596,8 +600,17 @@ impl BladeElementFdm {
         };
 
         let mut elements = Vec::new();
+        let mut max_span_x = 5.0_f32;
+        let mut total_wing_area = 0.0_f32;
         for wing in &acf.wings {
             let afl_idx = load_airfoil(&wing.airfoil_root);
+            let afl_tip_idx = if !wing.airfoil_tip.is_empty()
+                && resolve_airfoil_path(xplane_dir, aircraft_dir, &wing.airfoil_tip).is_some()
+            {
+                load_airfoil(&wing.airfoil_tip)
+            } else {
+                afl_idx
+            };
             let n = wing.elements.max(1);
             let dspan = wing.semi_len_m / (n as f32);
             let dih = wing.dihedral_deg.to_radians();
@@ -627,11 +640,18 @@ impl BladeElementFdm {
                 let chord = wing.root_chord_m + (wing.tip_chord_m - wing.root_chord_m) * frac;
                 let pos_acf = wing.root_pos_m + span_dir * (frac * wing.semi_len_m);
                 let pos_rel_cg = pos_acf - acf.cg_m;
+                let area_m2 = (chord * dspan).max(0.01);
+                if normal_body.y > 0.5 {
+                    max_span_x = max_span_x.max(pos_acf.x.abs());
+                    if pos_rel_cg.z.abs() < 6.0 {
+                        total_wing_area += area_m2;
+                    }
+                }
 
                 elements.push(BladeElement {
                     pos_rel_cg,
                     normal_body,
-                    area_m2: (chord * dspan).max(0.01),
+                    area_m2,
                     chord_m: chord.max(0.1),
                     incidence_deg: wing.incidence_deg,
                     side_mult: wing.side_mult,
@@ -640,9 +660,13 @@ impl BladeElementFdm {
                     has_rudder: wing.rudder_mask.get(i).copied().unwrap_or(false),
                     has_flap: wing.flap_mask.get(i).copied().unwrap_or(false),
                     airfoil_idx: afl_idx,
+                    airfoil_tip_idx: afl_tip_idx,
+                    span_frac: frac,
                 });
             }
         }
+        let wingspan_m = (max_span_x * 2.0).max(6.0);
+        let aspect_ratio = (wingspan_m * wingspan_m / total_wing_area.max(6.0)).clamp(6.0, 26.0);
 
         // Takeoff weight: empty + pilot (~85 kg) + half fuel
         let empty_plus_pilot_kg = (acf.empty_mass_kg + 85.0).max(300.0);
@@ -721,6 +745,8 @@ impl BladeElementFdm {
             n1_pct: 22.0,
             design_prop_rpm: acf.design_prop_rpm,
             gear_rest_height_m,
+            wingspan_m,
+            aspect_ratio,
             airfoils,
             elements,
             gears,
@@ -1072,13 +1098,53 @@ impl BladeElementFdm {
                 extra_cd += controls.flaps * 0.05;
             }
 
-            let (cl_raw, cd_base, cm) = self.airfoils[el.airfoil_idx].sample(alpha_deg);
-            // Aerodynamic Ground Effect within 12m AGL + Wing Icing aerodynamic degradation
+            // Horizontal stabilizer downwash from main wing (epsilon = 2 * Cl / (pi * AR))
+            if el.has_elevator && !self.is_glider && v_fwd > 25.0 && el.pos_rel_cg.z > 1.5 && el.normal_body.y > 0.5 {
+                let est_wing_cl = (self.state.aoa_deg.clamp(-10.0, 14.0) * 0.095).clamp(-0.6, 1.4);
+                let downwash_deg = (2.0 * est_wing_cl / (std::f32::consts::PI * self.aspect_ratio)).to_degrees() * 0.35;
+                alpha_deg -= downwash_deg.clamp(-2.5, 3.5);
+            }
+
+            // Dual-airfoil spanwise interpolation (root .afl -> tip .afl)
+            let (cl_r, cd_r, cm_r) = self.airfoils[el.airfoil_idx].sample(alpha_deg);
+            let (cl_raw, cd_base, cm) = if el.airfoil_tip_idx != el.airfoil_idx {
+                let (cl_t, cd_t, cm_t) = self.airfoils[el.airfoil_tip_idx].sample(alpha_deg);
+                let f = el.span_frac;
+                (
+                    cl_r + (cl_t - cl_r) * f,
+                    cd_r + (cd_t - cd_r) * f,
+                    cm_r + (cm_t - cm_r) * f,
+                )
+            } else {
+                (cl_r, cd_r, cm_r)
+            };
+
+            // Prandtl-Glauert compressibility & transonic wave-drag divergence
+            let m_el = v_2d / atm.speed_of_sound_mps.max(250.0);
+            let pg_boost = if m_el < 0.78 {
+                1.0 / (1.0 - (m_el * 0.85).powi(2)).max(0.36).sqrt()
+            } else {
+                1.18
+            };
+            let cd_transonic = if !self.has_afterburner && m_el > 0.78 {
+                ((m_el - 0.78) * 1.4).powi(2).min(0.12)
+            } else {
+                0.0
+            };
+
+            // True Wieselsberger Ground Effect (h/b) + Finite-Wing Induced Drag + Wing Icing
             let agl = self.state.altitude_agl_m();
-            let ge_factor = (1.0 - (agl / 12.0).clamp(0.0, 1.0)).powi(2);
+            let h_over_b = (agl / self.wingspan_m.max(6.0)).clamp(0.015, 2.0);
+            let k_ge = (16.0 * h_over_b).powi(2) / (1.0 + (16.0 * h_over_b).powi(2));
             let ice = self.state.wing_ice_ratio;
-            let cl = cl_raw * (1.0 + 0.14 * ge_factor) * (1.0 - 0.28 * ice);
-            let cd = (cd_base + extra_cd) * (1.0 - 0.22 * ge_factor) * (1.0 + 0.45 * ice);
+            let cl = cl_raw * pg_boost * (1.0 + 0.16 * (1.0 - k_ge)) * (1.0 - 0.28 * ice);
+            // Finite-wing tip-vortex correction for low/medium-AR wings (high-AR gliders already carry full polar drag in .afl)
+            let cd_induced = if self.is_glider {
+                0.0
+            } else {
+                (cl * cl) / (std::f32::consts::PI * self.aspect_ratio * 0.85) * k_ge * 0.12
+            };
+            let cd = (cd_base + extra_cd + cd_induced + cd_transonic) * (1.0 - 0.24 * (1.0 - k_ge)) * (1.0 + 0.45 * ice);
             let q_dyn = 0.5 * rho * v_2d_sq;
 
             let lift_mag = q_dyn * el.area_m2 * cl;
@@ -1127,13 +1193,20 @@ impl BladeElementFdm {
         };
         let size_scale = (self.empty_plus_pilot_kg / 900.0).clamp(0.5, 45.0).powf(0.67);
         let gear_cd = if self.has_retract_gear {
-            0.35 * self.gear_deploy_ratio
+            let g_mult = if self.engine_kind == EngineKind::Jet { 0.14 } else { 0.35 };
+            g_mult * self.gear_deploy_ratio
         } else {
             0.0
         };
         let sb_cd = 1.8 * controls.speedbrakes.clamp(0.0, 1.0);
         let chute_cd = if controls.drag_chute_deployed { 18.0 } else { 0.0 };
-        let base_cd = if self.has_afterburner || self.is_glider { 0.08 } else { 0.65 };
+        let base_cd = if self.has_afterburner || self.is_glider {
+            0.08
+        } else if self.engine_kind == EngineKind::Jet {
+            0.24
+        } else {
+            0.65
+        };
         if speed > 0.1 {
             let cd_area = (base_cd + gear_cd + sb_cd + chute_cd + wave_cd) * size_scale;
             let f_parasitic = -v_body * (0.5 * rho * speed * cd_area);
@@ -1208,7 +1281,13 @@ impl BladeElementFdm {
                     } else {
                         0.0
                     };
-                    self.n1_pct += (target_n1 - self.n1_pct) * (1.8 * dt).min(1.0);
+                    // Nonlinear turbofan N1 spool dynamics (sluggish idle-to-50%, snappy 50%-to-95%)
+                    let spool_rate = if target_n1 > self.n1_pct {
+                        0.65 + 1.95 * (self.n1_pct / 100.0).powi(2)
+                    } else {
+                        1.45
+                    };
+                    self.n1_pct += (target_n1 - self.n1_pct) * (spool_rate * dt).min(1.0);
                     self.state.prop_rpm = self.n1_pct * 30.0;
                     let n1_frac = ((self.n1_pct - 20.0) / 80.0).clamp(0.0, 1.0);
                     let per_eng_n = if self.max_thrust_lbf > 10.0 {
@@ -2031,7 +2110,7 @@ mod tests {
         let ctrl = FlightControls {
             throttle: 0.0,
             brakes: 0.0,
-            pitch_trim: 0.02,
+            pitch_trim: 0.14,
             ..Default::default()
         };
         let mut max_vario = f32::NEG_INFINITY;
@@ -2341,6 +2420,42 @@ mod tests {
             fdm.state.ias_kts < 65.0,
             "Drag chute should rapidly decelerate F-4 Phantom from 140 kt (got {:.1} kt)",
             fdm.state.ias_kts
+        );
+    }
+
+    #[test]
+    fn zibo_b738x_parse_and_blade_element_takeoff() {
+        let xp = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10");
+        let acf_path = xp.join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Zibo 737-800X b738.acf");
+        let dir = acf_path.parent().unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, xp, dir);
+        assert!(fdm.wingspan_m > 25.0, "Zibo 737 wingspan should exceed 25m (got {:.1})", fdm.wingspan_m);
+        assert!(fdm.aspect_ratio > 6.0, "Zibo 737 AR should exceed 6 (got {:.1})", fdm.aspect_ratio);
+        assert_eq!(fdm.num_engines, 2, "Zibo 737-800X has 2 CFM56-7B engines");
+
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 130.0);
+        let mut dr = DataRefStore::new();
+        for step in 0..(42 * 60) {
+            let pitch = if fdm.state.ias_kts > 130.0 { 0.45 } else { 0.0 };
+            let ctrl = FlightControls {
+                throttle: 1.0,
+                flaps: 0.25,
+                pitch,
+                gear_down: step < 34 * 60,
+                ..Default::default()
+            };
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.ias_kts > 140.0 && fdm.state.altitude_agl_m() > 15.0,
+            "Zibo 737-800X should accelerate, rotate & climb (got {:.1} kt, {:.1} m AGL, N1={:.1}%)",
+            fdm.state.ias_kts,
+            fdm.state.altitude_agl_m(),
+            fdm.n1_pct
         );
     }
 }

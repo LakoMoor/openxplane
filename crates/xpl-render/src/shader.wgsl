@@ -30,6 +30,8 @@ var t_diffuse: texture_2d<f32>;
 var s_diffuse: sampler;
 @group(2) @binding(2)
 var t_lit: texture_2d<f32>;
+@group(2) @binding(3)
+var t_normal: texture_2d<f32>;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -95,12 +97,30 @@ fn sample_shadow_pcf(world_pos: vec3<f32>, ndotl: f32) -> f32 {
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let tex = textureSample(t_diffuse, s_diffuse, in.uv);
     let lit_tex = textureSample(t_lit, s_diffuse, in.uv);
+    let nml_tex = textureSample(t_normal, s_diffuse, in.uv);
     let base = tex * in.color;
     if base.a < 0.05 {
         discard;
     }
 
     var n = normalize(in.world_normal);
+    // X-Plane 10/11 PBR Normal Map perturbation via screen-space cotangent frame
+    let n_xy = nml_tex.rg * 2.0 - vec2<f32>(1.0, 1.0);
+    if abs(n_xy.x) + abs(n_xy.y) > 0.025 {
+        let dp1 = dpdx(in.world_pos);
+        let dp2 = dpdy(in.world_pos);
+        let duv1 = dpdx(in.uv);
+        let duv2 = dpdy(in.uv);
+        let dp2perp = cross(dp2, n);
+        let dp1perp = cross(n, dp1);
+        let t_raw = dp2perp * duv1.x + dp1perp * duv2.x;
+        let b_raw = dp2perp * duv1.y + dp1perp * duv2.y;
+        let invmax = inverseSqrt(max(dot(t_raw, t_raw), dot(b_raw, b_raw)) + 1e-6);
+        let t_dir = t_raw * invmax;
+        let b_dir = b_raw * invmax;
+        let nz = sqrt(max(1.0 - dot(n_xy, n_xy), 0.01));
+        n = normalize(t_dir * (n_xy.x * 0.85) + b_dir * (n_xy.y * 0.85) + n * nz);
+    }
     let l = normalize(camera.sun_dir.xyz);
     let time = camera.sun_dir.w;
 
@@ -120,11 +140,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let hemi = n.y * 0.5 + 0.5;
     let ambient = mix(vec3<f32>(0.22, 0.21, 0.19), vec3<f32>(0.42, 0.52, 0.68), hemi) * daylight;
 
-    // Specular highlight (boosted on water surfaces for realistic Puget Sound shimmer)
+    // Specular highlight modulated by X-Plane NML alpha glossiness (or boosted on water)
     let v = normalize(camera.camera_pos.xyz - in.world_pos);
     let h = normalize(l + v);
-    let spec_pow = select(32.0, 84.0, is_water);
-    let spec_str = select(0.22, 0.95, is_water);
+    let gloss = clamp(nml_tex.a, 0.15, 1.0);
+    let spec_pow = select(mix(16.0, 96.0, gloss), 84.0, is_water);
+    let spec_str = select(mix(0.10, 0.55, gloss), 0.95, is_water);
     let spec = pow(max(dot(n, h), 0.0), spec_pow) * spec_str * daylight * shadow;
 
     // Night emissive *_LIT texture contribution (cabin windows, logo lights, backlit gauges)

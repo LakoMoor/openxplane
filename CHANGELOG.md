@@ -2,6 +2,22 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.4.0] - 2026-12-04
+
+### Added
+- **Study-Level Zibo Boeing 737-800X (XP11 `1100 Version`) Launch & Compatibility (`xpl-formats`, `xpl-xplm`, `xpl-render`, `xpl-fdm`)**:
+  - Boots and renders the full 76-part Zibo Boeing 737-800X (`b738.acf`, 18 `TWS B738X *.afl` airfoils, `2048×2048 Panel.png`, 3D flight deck & KLM livery) directly on Metal `wgpu` (`zibo_737_ksea.png` & `zibo_737_cockpit.png`).
+  - Added X-Plane 11 / Zibo 737 manipulators (`ATTR_manip_drag_rotate`, `ATTR_manip_command_knob`, `ATTR_manip_command_switch_up_down`, `ATTR_manip_command_switch_left_right`, `ATTR_manip_axis_knob`) in `obj8.rs`.
+  - Added **XLua DataRef/Command Bridge** (`discover_aircraft_xlua_scripts` in `xpl-xplm`): automatically discovers and registers **2,403 DataRefs** and **951 Commands** from `B738_Datarefs.txt`, `B738_Commands.txt`, and `plugins/xlua/scripts/**/*.lua` (`xlua_script_dataref_discovery_zibo_style` test).
+- **1:1 Blade-Element Flight Physics (`xpl-fdm/src/lib.rs`)**:
+  - Added spanwise dual-airfoil `.afl` polar interpolation (`airfoil_root` → `airfoil_tip`), horizontal-stabilizer downwash ($\varepsilon = 2 C_l / (\pi \cdot AR)$), Prandtl-Glauert compressibility & transonic wave-drag divergence ($M > 0.78$), true Wieselsberger Ground Effect ($k_{GE}(h/b)$), finite-wing induced drag, and nonlinear turbofan N1 spool dynamics (`zibo_b738x_parse_and_blade_element_takeoff` test — **44/44 workspace tests passing**).
+- **Real PBR Normal Mapping (`*_NML.png`) & Specular Glossiness (`shader.wgsl`, `xpl-render`)**:
+  - Bound linear `Rgba8Unorm` normal maps (`TEXTURE_NORMAL` at `binding 3 / t_normal`) with screen-space TBN perturbation (`dpdx`/`dpdy`) and alpha-channel glossiness modulation across all aircraft exteriors & 3D cockpits.
+- **Bilinear 1:1 Instrument Panel Compositor (`xpl-render/src/panel.rs`)**:
+  - Replaced nearest-neighbor sampling with 2×2 bilinear interpolation (`sample_bilinear`) for silky-smooth anti-aliased needles, compass cards, and horizon displays.
+- **Native X-Plane 10 Dark Slate-Blue Aerospace UI (`xpl-app/src/main.rs`)**:
+  - Styled all `egui` windows, panels, borders, and controls to match X-Plane 10's dark translucent aerospace theme.
+
 ## [1.3.0] - 2026-12-04
 
 ### Improved

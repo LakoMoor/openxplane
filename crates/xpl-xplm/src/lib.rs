@@ -410,6 +410,92 @@ impl Drop for LoadedXplPlugin {
     }
 }
 
+/// Discover aircraft-specific custom DataRefs & Commands from `B738_Datarefs.txt`,
+/// `B738_Commands.txt`, and `plugins/xlua/scripts/**/*.lua` (e.g. Zibo 737-800X `laminar/B738/*`),
+/// pre-registering them into `DataRefStore` so 3D cockpit switches, knobs & displays resolve cleanly.
+pub fn discover_aircraft_xlua_scripts(
+    aircraft_dir: &Path,
+    datarefs: &mut DataRefStore,
+) -> (usize, usize) {
+    let mut dr_count = 0usize;
+    let mut cmd_count = 0usize;
+
+    // 1) Parse aircraft *_Datarefs.txt / *_Commands.txt if present (e.g. Zibo B738_Datarefs.txt)
+    if let Ok(entries) = fs::read_dir(aircraft_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                let lower = fname.to_ascii_lowercase();
+                if lower.ends_with("datarefs.txt") {
+                    if let Ok(raw) = fs::read(&p) {
+                        for line in String::from_utf8_lossy(&raw).lines() {
+                            if let Some(tok) = line.split_whitespace().next() {
+                                if tok.contains('/') && !tok.starts_with('#') {
+                                    datarefs.set(tok, 0.0);
+                                    dr_count += 1;
+                                }
+                            }
+                        }
+                    }
+                } else if lower.ends_with("commands.txt") {
+                    if let Ok(raw) = fs::read(&p) {
+                        for line in String::from_utf8_lossy(&raw).lines() {
+                            if let Some(tok) = line.split_whitespace().next() {
+                                if tok.contains('/') && !tok.starts_with('#') {
+                                    cmd_count += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2) Recursively scan plugins/xlua/scripts/**/*.lua for create_dataref / create_command
+    let xlua_dir = aircraft_dir.join("plugins/xlua/scripts");
+    if xlua_dir.is_dir() {
+        scan_xlua_dir(&xlua_dir, datarefs, &mut dr_count, &mut cmd_count);
+    }
+
+    (dr_count, cmd_count)
+}
+
+fn scan_xlua_dir(dir: &Path, datarefs: &mut DataRefStore, dr_count: &mut usize, cmd_count: &mut usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            scan_xlua_dir(&p, datarefs, dr_count, cmd_count);
+        } else if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("lua")).unwrap_or(false) {
+            if let Ok(raw) = fs::read(&p) {
+                for line in String::from_utf8_lossy(&raw).lines() {
+                    if let Some(idx) = line.find("create_dataref(") {
+                        if let Some(name) = extract_quoted_arg(&line[idx + "create_dataref(".len()..]) {
+                            datarefs.set(name, 0.0);
+                            *dr_count += 1;
+                        }
+                    } else if let Some(idx) = line.find("create_command(") {
+                        if extract_quoted_arg(&line[idx + "create_command(".len()..]).is_some() {
+                            *cmd_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn extract_quoted_arg(s: &str) -> Option<&str> {
+    let start = s.find('"')? + 1;
+    let rest = &s[start..];
+    let end = rest.find('"')?;
+    let val = &rest[..end];
+    if val.contains('/') { Some(val) } else { None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,5 +562,17 @@ mod tests {
         );
         let plugins = discover_xpl_plugins(xp);
         assert!(!plugins.is_empty(), "expected at least one .xpl plugin in Resources/plugins");
+    }
+
+    #[test]
+    fn xlua_script_dataref_discovery_zibo_style() {
+        let zibo_dir = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10/Aircraft/Heavy Metal/B737-800X");
+        if !zibo_dir.is_dir() {
+            return;
+        }
+        let mut store = DataRefStore::new();
+        let (drs, cmds) = discover_aircraft_xlua_scripts(zibo_dir, &mut store);
+        assert!(drs > 100, "expected >100 Zibo 737-800X DataRefs, got {drs}");
+        assert!(cmds > 100, "expected >100 Zibo 737-800X Commands, got {cmds}");
     }
 }

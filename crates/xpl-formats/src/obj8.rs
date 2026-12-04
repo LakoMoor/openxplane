@@ -411,6 +411,43 @@ impl Obj8Model {
                         }));
                     }
                 }
+                // X-Plane 11 / Zibo 737-800X rotary & switch manipulators
+                "ATTR_manip_command_knob"
+                | "ATTR_manip_command_switch_up_down"
+                | "ATTR_manip_command_switch_left_right" => {
+                    let toks: Vec<&str> = parts.collect();
+                    if toks.len() >= 2 {
+                        commands.push(Obj8Command::Manip(Obj8Manipulator::Command {
+                            cursor: toks[0].to_string(),
+                            command: toks[1].to_string(),
+                        }));
+                    }
+                }
+                "ATTR_manip_axis_knob" | "ATTR_manip_axis_switch_up_down" | "ATTR_manip_axis_switch_left_right" => {
+                    let toks: Vec<&str> = parts.collect();
+                    if toks.len() >= 5 {
+                        commands.push(Obj8Command::Manip(Obj8Manipulator::Toggle {
+                            cursor: toks[0].to_string(),
+                            v_on: toks[2].parse().unwrap_or(1.0),
+                            v_off: toks[1].parse().unwrap_or(0.0),
+                            dataref: toks[4].to_string(),
+                        }));
+                    }
+                }
+                "ATTR_manip_drag_rotate" => {
+                    let toks: Vec<&str> = parts.collect();
+                    if toks.len() >= 14 {
+                        commands.push(Obj8Command::Manip(Obj8Manipulator::DragAxis {
+                            cursor: toks[0].to_string(),
+                            dx: 0.05,
+                            dy: 0.05,
+                            dz: 0.0,
+                            v1: toks[11].parse().unwrap_or(0.0),
+                            v2: toks[12].parse().unwrap_or(1.0),
+                            dataref: toks[13].to_string(),
+                        }));
+                    }
+                }
                 "ANIM_hide" => {
                     let toks: Vec<&str> = parts.collect();
                     if toks.len() >= 3 {

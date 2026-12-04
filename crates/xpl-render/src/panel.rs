@@ -89,11 +89,13 @@ pub struct DynamicCockpitPanel {
 }
 
 impl DynamicCockpitPanel {
+    #[allow(clippy::too_many_arguments)]
     pub fn load(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
+        flat_normal_view: &wgpu::TextureView,
         acf: &AcfAircraft,
         aircraft_dir: &Path,
         xplane_dir: &Path,
@@ -372,6 +374,10 @@ impl DynamicCockpitPanel {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&lit_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(flat_normal_view),
                 },
             ],
         }));
@@ -1068,28 +1074,59 @@ fn blit_sprite(
             let _ = dy_clip;
             let dx = (px as f32 - (cx + off_x)) * inv_scale;
             let dy = (py as f32 - (cy + off_y)) * inv_scale;
-            let sx = (dx * cos_r - dy * sin_r + scx).round() as i32;
-            let sy = (dx * sin_r + dy * cos_r + scy).round() as i32;
-            if sx < 0 || sx >= src.w as i32 || sy < 0 || sy >= src.h as i32 {
+            let sx = dx * cos_r - dy * sin_r + scx - 0.5;
+            let sy = dx * sin_r + dy * cos_r + scy - 0.5;
+            let Some([sr, sg, sb, sa]) = sample_bilinear(src, sx, sy) else {
                 continue;
-            }
-            let si = ((sy as u32 * src.w + sx as u32) * 4) as usize;
-            let a = src.rgba[si + 3] as u32;
+            };
+            let a = sa as u32;
             if a == 0 {
                 continue;
             }
             let di = ((py as u32 * dst_w + px as u32) * 4) as usize;
             if a == 255 {
-                dst[di..di + 4].copy_from_slice(&src.rgba[si..si + 4]);
+                dst[di] = sr;
+                dst[di + 1] = sg;
+                dst[di + 2] = sb;
+                dst[di + 3] = 255;
             } else {
                 let inv_a = 255 - a;
-                dst[di] = ((src.rgba[si] as u32 * a + dst[di] as u32 * inv_a) / 255) as u8;
-                dst[di + 1] = ((src.rgba[si + 1] as u32 * a + dst[di + 1] as u32 * inv_a) / 255) as u8;
-                dst[di + 2] = ((src.rgba[si + 2] as u32 * a + dst[di + 2] as u32 * inv_a) / 255) as u8;
+                dst[di] = ((sr as u32 * a + dst[di] as u32 * inv_a) / 255) as u8;
+                dst[di + 1] = ((sg as u32 * a + dst[di + 1] as u32 * inv_a) / 255) as u8;
+                dst[di + 2] = ((sb as u32 * a + dst[di + 2] as u32 * inv_a) / 255) as u8;
                 dst[di + 3] = 255;
             }
         }
     }
+}
+
+fn sample_bilinear(src: &SpriteImage, sx: f32, sy: f32) -> Option<[u8; 4]> {
+    if sx < -0.5 || sy < -0.5 || sx > src.w as f32 - 0.5 || sy > src.h as f32 - 0.5 {
+        return None;
+    }
+    let x0 = (sx.floor() as i32).clamp(0, src.w as i32 - 1) as u32;
+    let y0 = (sy.floor() as i32).clamp(0, src.h as i32 - 1) as u32;
+    let x1 = (x0 + 1).min(src.w - 1);
+    let y1 = (y0 + 1).min(src.h - 1);
+    let fx = (sx - sx.floor()).clamp(0.0, 1.0);
+    let fy = (sy - sy.floor()).clamp(0.0, 1.0);
+    let w00 = (1.0 - fx) * (1.0 - fy);
+    let w10 = fx * (1.0 - fy);
+    let w01 = (1.0 - fx) * fy;
+    let w11 = fx * fy;
+    let i00 = ((y0 * src.w + x0) * 4) as usize;
+    let i10 = ((y0 * src.w + x1) * 4) as usize;
+    let i01 = ((y1 * src.w + x0) * 4) as usize;
+    let i11 = ((y1 * src.w + x1) * 4) as usize;
+    let mut out = [0u8; 4];
+    for (c, slot) in out.iter_mut().enumerate() {
+        let v = src.rgba[i00 + c] as f32 * w00
+            + src.rgba[i10 + c] as f32 * w10
+            + src.rgba[i01 + c] as f32 * w01
+            + src.rgba[i11 + c] as f32 * w11;
+        *slot = v.round().clamp(0.0, 255.0) as u8;
+    }
+    Some(out)
 }
 
 #[allow(clippy::too_many_arguments)]
