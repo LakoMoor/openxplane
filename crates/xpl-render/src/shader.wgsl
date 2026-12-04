@@ -135,8 +135,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ndotl = max(dot(n, l), 0.0);
     let shadow = sample_shadow_pcf(in.world_pos, ndotl);
 
-    // Hemisphere ambient scaled by daylight level (camera.sun_color.w)
-    let daylight = clamp(camera.sun_color.w, 0.15, 1.0);
+    // Hemisphere ambient scaled by daylight level (deep realistic night darkness at 0.045)
+    let daylight = clamp(camera.sun_color.w, 0.045, 1.0);
     let hemi = n.y * 0.5 + 0.5;
     let ambient = mix(vec3<f32>(0.22, 0.21, 0.19), vec3<f32>(0.42, 0.52, 0.68), hemi) * daylight;
 
@@ -150,7 +150,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Night emissive *_LIT texture contribution (cabin windows, logo lights, backlit gauges)
     let night_glow = clamp(1.15 - daylight * 1.15, 0.0, 1.0);
-    let emissive = lit_tex.rgb * (0.12 + night_glow * 1.35);
+    let emissive = lit_tex.rgb * (0.12 + night_glow * 1.45);
+
+    // Subtle warm amber cockpit glareshield/dome floodlight near pilot camera at night
+    let cam_dist = length(in.world_pos - camera.camera_pos.xyz);
+    let cockpit_flood_atten = clamp(1.0 - cam_dist / 1.85, 0.0, 1.0);
+    let cockpit_flood = vec3<f32>(1.0, 0.62, 0.28)
+        * (cockpit_flood_atten * cockpit_flood_atten * night_glow * 0.22);
 
     // Real-time Aircraft Landing / Taxi Spotlight Cone on runway & terrain
     var spot = vec3<f32>(0.0);
@@ -167,7 +173,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    let lit = base.rgb * (ambient + camera.sun_color.rgb * ndotl * 0.92 * shadow + spot)
+    let lit = base.rgb * (ambient + cockpit_flood + camera.sun_color.rgb * ndotl * 0.92 * shadow + spot)
         + camera.sun_color.rgb * vec3<f32>(spec)
         + emissive;
 

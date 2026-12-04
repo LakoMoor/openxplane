@@ -114,11 +114,14 @@ pub struct SceneryInstance {
     pub transform: Mat4,
 }
 
+const MSAA_SAMPLES: u32 = 4;
+
 pub struct SceneRenderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub config: wgpu::SurfaceConfiguration,
     depth_view: wgpu::TextureView,
+    msaa_view: wgpu::TextureView,
     shadow_view: wgpu::TextureView,
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
@@ -420,7 +423,11 @@ impl SceneRenderer {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: wgpu::MultisampleState {
+                count: MSAA_SAMPLES,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
             multiview: None,
             cache: None,
         });
@@ -529,6 +536,7 @@ impl SceneRenderer {
         ));
 
         let depth_view = create_depth_view(&device, config.width.max(1), config.height.max(1));
+        let msaa_view = create_msaa_view(&device, config.width.max(1), config.height.max(1), config.format);
         let egui_renderer = egui_wgpu::Renderer::new(&device, config.format, None, 1, false);
 
         Self {
@@ -536,6 +544,7 @@ impl SceneRenderer {
             queue,
             config,
             depth_view,
+            msaa_view,
             shadow_view,
             shadow_pipeline,
             sky_pipeline,
@@ -573,6 +582,7 @@ impl SceneRenderer {
         self.config.width = width;
         self.config.height = height;
         self.depth_view = create_depth_view(&self.device, width, height);
+        self.msaa_view = create_msaa_view(&self.device, width, height, self.config.format);
     }
 
     pub fn load_runway_scene(&mut self, scene: &RunwayScene) {
@@ -1912,11 +1922,11 @@ impl SceneRenderer {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: output_view,
-                    resolve_target: None,
+                    view: &self.msaa_view,
+                    resolve_target: Some(output_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(clear_col),
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -2283,7 +2293,11 @@ fn create_pipeline(
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
-        multisample: wgpu::MultisampleState::default(),
+        multisample: wgpu::MultisampleState {
+            count: MSAA_SAMPLES,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
         multiview: None,
         cache: None,
     })
@@ -2298,9 +2312,32 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
-        sample_count: 1,
+        sample_count: MSAA_SAMPLES,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_msaa_view(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("msaa_color_texture"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: MSAA_SAMPLES,
+        dimension: wgpu::TextureDimension::D2,
+        format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
@@ -2702,7 +2739,11 @@ fn create_line_pipeline(
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
-        multisample: wgpu::MultisampleState::default(),
+        multisample: wgpu::MultisampleState {
+            count: MSAA_SAMPLES,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
         multiview: None,
         cache: None,
     })
@@ -2908,10 +2949,12 @@ pub fn append_runway_lighting_lines(
     let star_r = if is_dusk_or_night { 1.35 } else { 0.85 };
 
     let add_light = |lines: &mut Vec<(Vec3, Vec3, [f32; 4])>, p: Vec3, r: f32, c: [f32; 4]| {
-        lines.push((p - Vec3::X * r, p + Vec3::X * r, c));
-        lines.push((p - Vec3::Y * r, p + Vec3::Y * r, c));
-        lines.push((p - Vec3::Z * r, p + Vec3::Z * r, c));
-        let d = r * 0.72;
+        let d_ac = (p - aircraft_pos).length();
+        let eff_r = r * (d_ac / 180.0).clamp(0.14, 1.0);
+        lines.push((p - Vec3::X * eff_r, p + Vec3::X * eff_r, c));
+        lines.push((p - Vec3::Y * eff_r, p + Vec3::Y * eff_r, c));
+        lines.push((p - Vec3::Z * eff_r, p + Vec3::Z * eff_r, c));
+        let d = eff_r * 0.72;
         lines.push((
             p + Vec3::new(-d, -d, 0.0),
             p + Vec3::new(d, d, 0.0),

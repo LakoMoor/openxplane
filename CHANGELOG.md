@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.8.0] - 2026-12-04
+
+### Added & Improved
+- **4× Hardware MSAA Anti-Aliasing (`xpl-render/src/lib.rs`)**:
+  - Enabled `MSAA_SAMPLES = 4` across `sky_pipeline`, `opaque_pipeline`, `alpha_pipeline`, `line_pipeline`, and `depth_view` with automatic `msaa_view` → `output_view` resolve on both interactive windows and headless Metal GPU captures — eliminating aliasing on cockpit bezels, switches, MCP knobs, overhead panels, and yokes.
+- **True Night Cockpit Atmosphere & Warm Amber Glareshield Floodlight (`xpl-render/src/shader.wgsl`)**:
+  - Lowered night ambient floor (`0.045`) and added a soft warm amber cockpit floodlight around the pilot camera at night so backlit instruments (`*_LIT`), CRT displays, and glareshield controls glow naturally against deep cockpit shadows.
+- **Distance-Scaled Compact Runway Lights (`xpl-render/src/lib.rs`) & Wide Zibo 737 Flight Deck Framing (`xpl-app/src/main.rs`)**:
+  - Scaled close-up runway/taxiway light markers cleanly by distance from the aircraft and framed the Zibo 737-800X cockpit to showcase the EFB tablet, throttle quadrant, overhead panel, and all 6 glass displays.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added & Fixed

@@ -4149,9 +4149,9 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 .expect("save zibo_737_ksea.png");
             log::info!("Saved zibo_737_ksea.png (Zibo Boeing 737-800X at KSEA with PBR normal maps)");
 
-            // 18b. Zibo 737-800X 3D Flight Deck
+            // 18b. Zibo 737-800X 3D Flight Deck (pull slightly back to frame 3D yoke, 6 displays & overhead)
             let z_eye = zibo_acf.pilot_eye_m - zibo_acf.cg_m;
-            let cam_z_cp = pz + rz * (z_eye + Vec3::new(0.24, -0.02, 0.18));
+            let cam_z_cp = pz + rz * (z_eye + Vec3::new(0.24, -0.02, 0.34));
             let fwd_z_cp = rz * Vec3::new(0.04, -0.22, -1.0).normalize();
             renderer
                 .render_to_png(
