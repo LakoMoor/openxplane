@@ -2,6 +2,19 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.5.0] - 2026-12-04
+
+### Added & Fixed
+- **Conditional Panel Visibility (`SHOW_EQUAL`, `SHOW_NOT_EQUAL`, `SHOW_LESS`, `SHOW_GREATER`) (`xpl-formats`, `xpl-render`)**:
+  - Parsed all `.acf` `SHOW_*` conditions into `AcfPanelInstrument::show_conditions` (`PanelShowCondition` / `PanelShowOp`, new test `parse_zibo_panel_show_conditions` — **45/45 workspace tests passing**).
+  - Evaluated conditional visibility against powered-on avionics baselines in `DynamicCockpitPanel::load`, filtering out ~2,000 inactive Zibo 737-800X failure flags and mutually exclusive EFIS mode layers.
+- **Stowed Zibo 737 HUD Visibility (`xpl-xplm`)**:
+  - Pre-initialized `laminar/B738/hud_disable`, `hud_displ_disable`, `hud_displ_vr_disable`, and `HUD/HUD_stow` in `discover_aircraft_xlua_scripts` so stowed HUD projection quads (`ANIM_hide`) no longer float in the forward windshield.
+- **X-Plane `.dds` ↔ `.png` Livery Texture Fallback (`xpl-render/src/lib.rs`)**:
+  - Added `find_texture_with_ext_fallback` across `livery/objects` → `livery` → `objects` → `aircraft_dir` so Zibo 737-800X liveries (e.g. **Royal Dutch Airlines KLM PH-BXW**) render in full blue livery with CFM56 engine cowling logos.
+- **ACES Filmic Tone Mapping (`xpl-render/src/shader.wgsl`)**:
+  - Added soft ACES Filmic tone mapping in `fs_main` for authentic X-Plane 10/11 cockpit charcoal depth and glare-free exterior highlights.
+
 ## [1.4.0] - 2026-12-04
 
 ### Added

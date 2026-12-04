@@ -458,6 +458,18 @@ pub fn discover_aircraft_xlua_scripts(
         scan_xlua_dir(&xlua_dir, datarefs, &mut dr_count, &mut cmd_count);
     }
 
+    // 3) Sane default flight-ready state for Zibo 737-800X stowed HUD & powered avionics
+    if dr_count > 0 {
+        datarefs.set("laminar/B738/hud_disable", 1.0);
+        datarefs.set("laminar/B738/hud_displ_disable", 1.0);
+        datarefs.set("laminar/B738/hud_displ_vr_disable", 1.0);
+        datarefs.set("laminar/B738/HUD/HUD_stow", 1.0);
+        datarefs.set("laminar/B738/electric/dc_bus1_status", 1.0);
+        datarefs.set("laminar/B738/electric/dc_bus2_status", 1.0);
+        datarefs.set("laminar/B738/electric/ac_bus1_status", 1.0);
+        datarefs.set("laminar/B738/electric/ac_bus2_status", 1.0);
+    }
+
     (dr_count, cmd_count)
 }
 

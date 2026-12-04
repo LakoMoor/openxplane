@@ -65,6 +65,34 @@ pub struct AcfAttachedObj {
     pub psi_deg: f32,
 }
 
+/// Conditional visibility rule (`SHOW_EQUAL`, `SHOW_LESS`, `SHOW_GREATER`, `SHOW_NOT_EQUAL`)
+/// on a panel instrument in `.acf`.
+#[derive(Debug, Clone)]
+pub enum PanelShowOp {
+    Equal,
+    NotEqual,
+    Less,
+    Greater,
+}
+
+#[derive(Debug, Clone)]
+pub struct PanelShowCondition {
+    pub op: PanelShowOp,
+    pub value: f32,
+    pub dataref: String,
+}
+
+impl PanelShowCondition {
+    pub fn is_satisfied(&self, current_val: f32) -> bool {
+        match self.op {
+            PanelShowOp::Equal => (current_val - self.value).abs() < 0.01,
+            PanelShowOp::NotEqual => (current_val - self.value).abs() >= 0.01,
+            PanelShowOp::Less => current_val < self.value,
+            PanelShowOp::Greater => current_val > self.value,
+        }
+    }
+}
+
 /// Instrument placement parsed from `PANEL_3D_BEGIN` or `PANEL_2D_BEGIN` in an `.acf` file.
 #[derive(Debug, Clone)]
 pub struct AcfPanelInstrument {
@@ -75,6 +103,7 @@ pub struct AcfPanelInstrument {
     pub pos_y: f32,
     pub size: f32,
     pub dataref: String,
+    pub show_conditions: Vec<PanelShowCondition>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -431,11 +460,30 @@ fn parse_panel_section(
 
         // Group / property keywords inside a panel block
         match first {
-            "GROUP" | "END_GROUP" | "GROUP_OPEN" | "LOCKED" | "SHOW_LESS" | "SHOW_EQUAL"
-            | "SHOW_GREATER" | "LIGHT_MODE" | "LIGHT_RHEOSTAT" | "BUS_SRC" | "KEY_FRAME"
-            | "DIGITS" | "DECIMALS" | "PERIOD_WIDTH" | "LED_ROWS" | "CLIP" | "NO_CLIP"
-            | "OFFSET" | "ROTATE" | "SWEEP" | "STEP" | "CLICK_RADIUS" | "CURSOR"
-            | "TOOLTIP" | "COMMAND" | "WRAP" | "CLAMP" | "MOMENTARY" | "SPRING" => {
+            "GROUP" | "END_GROUP" | "GROUP_OPEN" | "LOCKED" | "LIGHT_MODE" | "LIGHT_RHEOSTAT"
+            | "BUS_SRC" | "KEY_FRAME" | "DIGITS" | "DECIMALS" | "PERIOD_WIDTH" | "LED_ROWS"
+            | "CLIP" | "NO_CLIP" | "OFFSET" | "ROTATE" | "SWEEP" | "STEP" | "CLICK_RADIUS"
+            | "CURSOR" | "TOOLTIP" | "COMMAND" | "WRAP" | "CLAMP" | "MOMENTARY" | "SPRING" => {
+                continue;
+            }
+            "SHOW_EQUAL" | "SHOW_NOT_EQUAL" | "SHOW_LESS" | "SHOW_GREATER" => {
+                if let Some(inst) = current.as_mut() {
+                    if let (Some(vs), Some(dr)) = (parts.next(), parts.next()) {
+                        if let Ok(value) = vs.parse::<f32>() {
+                            let op = match first {
+                                "SHOW_EQUAL" => PanelShowOp::Equal,
+                                "SHOW_NOT_EQUAL" => PanelShowOp::NotEqual,
+                                "SHOW_LESS" => PanelShowOp::Less,
+                                _ => PanelShowOp::Greater,
+                            };
+                            inst.show_conditions.push(PanelShowCondition {
+                                op,
+                                value,
+                                dataref: dr.to_string(),
+                            });
+                        }
+                    }
+                }
                 continue;
             }
             "POS" => {
@@ -495,6 +543,7 @@ fn parse_panel_section(
                 pos_y: 0.0,
                 size: 1.0,
                 dataref: String::new(),
+                show_conditions: Vec::new(),
             });
         }
     }

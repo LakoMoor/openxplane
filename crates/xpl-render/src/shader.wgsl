@@ -175,7 +175,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let dist = length(in.world_pos - camera.camera_pos.xyz);
     let fog_density = max(camera.fog_color.w, 0.00003);
     let fog = 1.0 - exp(-dist * fog_density);
-    let final_rgb = mix(lit, camera.fog_color.rgb, clamp(fog, 0.0, 0.92));
+    let hdr_rgb = mix(lit, camera.fog_color.rgb, clamp(fog, 0.0, 0.92));
+    // Soft ACES Filmic tone mapping for rich X-Plane 10/11 cockpit & exterior dynamic range
+    let x = hdr_rgb * 0.95;
+    let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    let final_rgb = mix(hdr_rgb, mapped, 0.45);
 
     return vec4<f32>(final_rgb, base.a);
 }

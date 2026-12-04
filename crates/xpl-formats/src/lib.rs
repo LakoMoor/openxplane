@@ -9,7 +9,10 @@ pub mod nav_dat;
 pub mod obj8;
 pub mod scenery_defs;
 
-pub use acf::{AcfAircraft, AcfAttachedObj, AcfError, AcfGear, AcfPanelInstrument, AcfWing, EngineKind};
+pub use acf::{
+    AcfAircraft, AcfAttachedObj, AcfError, AcfGear, AcfPanelInstrument, AcfWing, EngineKind,
+    PanelShowCondition, PanelShowOp,
+};
 pub use afl::{AflError, Airfoil, AirfoilSample};
 pub use apt_dat::{
     find_airport, search_airports, Airport, AirportGate, AptDatError, Runway, TaxiwayPoly,
@@ -392,6 +395,24 @@ mod tests {
                 tile.polygon_placements.len()
             );
         }
+    }
+
+    #[test]
+    fn parse_zibo_panel_show_conditions() {
+        let zibo_path = xplane_root().join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+        if !zibo_path.is_file() {
+            return;
+        }
+        let zibo = AcfAircraft::from_file(&zibo_path).expect("parse Zibo b738.acf");
+        let cond_count = zibo
+            .panel_instruments
+            .iter()
+            .filter(|i| !i.show_conditions.is_empty())
+            .count();
+        assert!(
+            cond_count > 1000,
+            "Zibo 737-800X should parse >1000 conditional SHOW_* instruments (got {cond_count})"
+        );
     }
 
     #[test]

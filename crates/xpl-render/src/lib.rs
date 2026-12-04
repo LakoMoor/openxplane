@@ -1434,37 +1434,24 @@ impl SceneRenderer {
                 .texture
                 .as_deref()
                 .and_then(|tex_name| {
-                    let mut candidates = Vec::new();
+                    let mut search_dirs = Vec::new();
                     if let Some(ref ld) = livery_dir {
-                        candidates.push(ld.join("objects").join(tex_name));
-                        candidates.push(ld.join(tex_name));
+                        search_dirs.push(ld.join("objects"));
+                        search_dirs.push(ld.clone());
                     }
-                    candidates.push(obj_parent.join(tex_name));
-                    candidates.push(objects_dir.join(tex_name));
-                    candidates.push(aircraft_dir.join(tex_name));
-                    let candidate = candidates.into_iter().find(|p| p.is_file())?;
-                    let lit_candidate = model.texture_lit.as_deref().and_then(|lit_name| {
-                        let mut lc = Vec::new();
-                        if let Some(ref ld) = livery_dir {
-                            lc.push(ld.join("objects").join(lit_name));
-                            lc.push(ld.join(lit_name));
-                        }
-                        lc.push(obj_parent.join(lit_name));
-                        lc.push(objects_dir.join(lit_name));
-                        lc.push(aircraft_dir.join(lit_name));
-                        lc.into_iter().find(|p| p.is_file())
-                    });
-                    let nml_candidate = model.texture_normal.as_deref().and_then(|nml_name| {
-                        let mut nc = Vec::new();
-                        if let Some(ref ld) = livery_dir {
-                            nc.push(ld.join("objects").join(nml_name));
-                            nc.push(ld.join(nml_name));
-                        }
-                        nc.push(obj_parent.join(nml_name));
-                        nc.push(objects_dir.join(nml_name));
-                        nc.push(aircraft_dir.join(nml_name));
-                        nc.into_iter().find(|p| p.is_file())
-                    });
+                    search_dirs.push(obj_parent.to_path_buf());
+                    search_dirs.push(objects_dir.clone());
+                    search_dirs.push(aircraft_dir.to_path_buf());
+
+                    let candidate = find_texture_with_ext_fallback(&search_dirs, tex_name)?;
+                    let lit_candidate = model
+                        .texture_lit
+                        .as_deref()
+                        .and_then(|ln| find_texture_with_ext_fallback(&search_dirs, ln));
+                    let nml_candidate = model
+                        .texture_normal
+                        .as_deref()
+                        .and_then(|nn| find_texture_with_ext_fallback(&search_dirs, nn));
                     load_image_texture_bg(
                         &self.device,
                         &self.queue,
@@ -2436,6 +2423,30 @@ fn create_rgba_texture_bg(
             },
         ],
     })
+}
+
+/// Resolve an X-Plane texture path across priority directories (`livery/objects`, `livery`,
+/// `objects`, `aircraft_dir`) with automatic `.dds` ↔ `.png` extension fallback.
+fn find_texture_with_ext_fallback(dirs: &[std::path::PathBuf], tex_name: &str) -> Option<std::path::PathBuf> {
+    let base_path = Path::new(tex_name);
+    let stem_with_dir = base_path.with_extension("");
+    let alt_dds = stem_with_dir.with_extension("dds");
+    let alt_png = stem_with_dir.with_extension("png");
+    for dir in dirs {
+        let exact = dir.join(tex_name);
+        if exact.is_file() {
+            return Some(exact);
+        }
+        let dds = dir.join(&alt_dds);
+        if dds.is_file() {
+            return Some(dds);
+        }
+        let png = dir.join(&alt_png);
+        if png.is_file() {
+            return Some(png);
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]

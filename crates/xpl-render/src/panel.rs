@@ -152,10 +152,31 @@ impl DynamicCockpitPanel {
             if is_skipped_generic_sheet(inst) {
                 continue;
             }
+            // Evaluate X-Plane SHOW_EQUAL / SHOW_LESS / SHOW_GREATER conditional visibility rules
+            // against a powered-on flight-ready baseline so failure flags (`NO`, red X) and
+            // mutually exclusive EFIS modes do not stack on top of each other.
+            if !inst.show_conditions.is_empty()
+                && !inst
+                    .show_conditions
+                    .iter()
+                    .all(|c| c.is_satisfied(default_panel_dataref(&c.dataref)))
+            {
+                continue;
+            }
 
             let Some(stem) = resolve_sprite_stem(&catalog, inst) else {
                 continue;
             };
+            // Skip explicit failure/NO-flag annunciator overlays when avionics are healthy
+            if (stem.contains("_fail")
+                || stem.contains("_err")
+                || stem.ends_with("_no")
+                || stem.contains("_no_")
+                || (stem.contains("flag") && !stem.contains("horizon")))
+                && !stem.starts_with("rad_")
+            {
+                continue;
+            }
             resolved_count += 1;
 
             let role = classify_instrument(&inst.kind, &stem);
@@ -850,6 +871,29 @@ fn index_pngs_recursive(dir: &Path, map: &mut HashMap<String, PathBuf>) {
                 map.insert(stem.to_ascii_lowercase(), p);
             }
         }
+    }
+}
+
+fn default_panel_dataref(dr: &str) -> f32 {
+    let l = dr.to_ascii_lowercase();
+    if l.contains("bus_volts") || l.contains("battery_volts") {
+        28.0
+    } else if l.contains("avionics_on")
+        || l.contains("battery_on")
+        || l.contains("dc_bus")
+        || l.contains("ac_bus")
+        || l.contains("power_on")
+        || l.contains("irs_aligned")
+        || l.contains("pfd_on")
+        || l.contains("nd_on")
+    {
+        1.0
+    } else if l.contains("n1_percent") || l.contains("engn_n1") {
+        65.0
+    } else if l.contains("hud_disable") || l.contains("hud_displ") || l.contains("hud_stow") {
+        1.0
+    } else {
+        0.0
     }
 }
 
