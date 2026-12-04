@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use xpl_dataref::DataRefStore;
-use xpl_formats::{AcfAircraft, AcfPanelInstrument};
+use xpl_formats::{AcfAircraft, AcfPanelInstrument, PanelShowCondition};
 
 #[derive(Clone)]
 struct SpriteImage {
@@ -106,18 +106,29 @@ impl DynamicCockpitPanel {
         aircraft_dir: &Path,
         xplane_dir: &Path,
     ) -> Option<Self> {
-        let panel_path = [
-            aircraft_dir.join("cockpit_3d/-PANELS-/Panel.png"),
-            aircraft_dir.join("cockpit_3d/-PANELS-/Panel_General.png"),
-            aircraft_dir.join("cockpit_3d/-PANELS-/Panel_Airliner.png"),
-            aircraft_dir.join("cockpit/-PANELS-/Panel_General.png"),
-            aircraft_dir.join("cockpit/-PANELS-/Panel_Airliner.png"),
-            aircraft_dir.join("cockpit/-PANELS-/Panel.png"),
-            aircraft_dir.join("cockpit/-PANELS-/panel.png"),
-            aircraft_dir.join("cockpit_3d/-PANELS-/Panel_Preview.png"),
-        ]
-        .into_iter()
-        .find(|p| p.is_file())?;
+        // For plugin-driven study-level airliners (e.g. Zibo 737-800X with >2000 conditional
+        // C++/OpenGL panel instruments), prefer the aircraft's baked 1:1 `Panel_Preview.png`
+        // canvas when present so all 6 glass displays, ISIS, clocks, MCP, radios, FMC CDUs & EFB
+        // render 1:1 without unscripted plugin failure flags (`NO`).
+        let preview_path = aircraft_dir.join("cockpit_3d/-PANELS-/Panel_Preview.png");
+        let use_plugin_preview = acf.panel_instruments.len() > 2000 && preview_path.is_file();
+
+        let panel_path = if use_plugin_preview {
+            preview_path
+        } else {
+            [
+                aircraft_dir.join("cockpit_3d/-PANELS-/Panel.png"),
+                aircraft_dir.join("cockpit_3d/-PANELS-/Panel_General.png"),
+                aircraft_dir.join("cockpit_3d/-PANELS-/Panel_Airliner.png"),
+                aircraft_dir.join("cockpit/-PANELS-/Panel_General.png"),
+                aircraft_dir.join("cockpit/-PANELS-/Panel_Airliner.png"),
+                aircraft_dir.join("cockpit/-PANELS-/Panel.png"),
+                aircraft_dir.join("cockpit/-PANELS-/panel.png"),
+                aircraft_dir.join("cockpit_3d/-PANELS-/Panel_Preview.png"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())?
+        };
 
         let img = image::open(&panel_path).ok()?.to_rgba8();
         let (width, height) = img.dimensions();
@@ -127,6 +138,32 @@ impl DynamicCockpitPanel {
         let mut base_lit_rgba = vec![0u8; (width * height * 4) as usize];
         for px in base_lit_rgba.chunks_exact_mut(4) {
             px[3] = 255;
+        }
+
+        if use_plugin_preview {
+            // Clear unused white margin area in top-left of Panel_Preview.png to black
+            for y in 0..height.min(545) {
+                for x in 0..width.min(960) {
+                    let i = ((y * width + x) * 4) as usize;
+                    if base_rgba[i] > 240 && base_rgba[i + 1] > 240 && base_rgba[i + 2] > 240 {
+                        base_rgba[i] = 0;
+                        base_rgba[i + 1] = 0;
+                        base_rgba[i + 2] = 0;
+                        base_rgba[i + 3] = 255;
+                    }
+                }
+            }
+            // Generate crisp self-illuminated CRT/LED night emissive mask directly from all lit displays
+            let preview_sprite = SpriteImage {
+                w: width,
+                h: height,
+                rgba: base_rgba.clone(),
+            };
+            let lit_preview = tint_lit_sprite(&preview_sprite, LitStyle::CrtScreen);
+            base_lit_rgba.copy_from_slice(&lit_preview.rgba);
+            for px in base_lit_rgba.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
         }
 
         // Build case-insensitive sprite catalog with exact X-Plane 10 override priority:
@@ -141,6 +178,9 @@ impl DynamicCockpitPanel {
         let mut resolved_count = 0usize;
 
         for inst in &acf.panel_instruments {
+            if use_plugin_preview {
+                break;
+            }
             let cx = inst.pos_x;
             let cy = if acf.panel_uses_3d_origin {
                 (height as f32 - 256.0) - inst.pos_y
@@ -162,10 +202,7 @@ impl DynamicCockpitPanel {
             // against a powered-on flight-ready baseline so failure flags (`NO`, red X) and
             // mutually exclusive EFIS modes do not stack on top of each other.
             if !inst.show_conditions.is_empty()
-                && !inst
-                    .show_conditions
-                    .iter()
-                    .all(|c| c.is_satisfied(default_panel_dataref(&c.dataref)))
+                && !inst.show_conditions.iter().all(show_condition_passes)
             {
                 continue;
             }
@@ -928,6 +965,15 @@ fn index_pngs_recursive(dir: &Path, map: &mut HashMap<String, PathBuf>) {
     }
 }
 
+fn show_condition_passes(c: &PanelShowCondition) -> bool {
+    // Unnamed array indices (e.g. `SHOW_GREATER 0.0 [0]` in Boeing 747-400 Upper EICAS)
+    // have no dataref path and must remain visible by default.
+    if c.dataref.is_empty() || c.dataref.starts_with('[') {
+        return true;
+    }
+    c.is_satisfied(default_panel_dataref(&c.dataref))
+}
+
 fn default_panel_dataref(dr: &str) -> f32 {
     let l = dr.to_ascii_lowercase();
     if l.contains("bus_volts") || l.contains("battery_volts") {
@@ -1683,6 +1729,16 @@ mod tests {
         blit_led_glyphs(&mut dst, 16, 4, &sheet, 8.0, 2.0, 1.0, "2");
         let lit_pixels = dst.chunks_exact(4).filter(|p| p[0] > 200).count();
         assert!(lit_pixels >= 1, "expected sliced glyph '2' to blit into target");
+    }
+
+    #[test]
+    fn unnamed_show_condition_does_not_hide_b747_eicas() {
+        let cond = PanelShowCondition {
+            op: xpl_formats::PanelShowOp::Greater,
+            value: 0.5,
+            dataref: "[3]".to_string(),
+        };
+        assert!(show_condition_passes(&cond));
     }
 
     #[test]

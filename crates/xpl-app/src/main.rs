@@ -4166,6 +4166,23 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
                 )
                 .expect("save zibo_737_cockpit.png");
             log::info!("Saved zibo_737_cockpit.png (Zibo Boeing 737-800X 3D cockpit)");
+
+            // 18c. Zibo 737-800X Night 3D Flight Deck (glowing 6 displays, MCP, ISIS, clocks & KSEA runway lights)
+            let mut zibo_night_lines = Vec::new();
+            append_runway_lighting_lines(&mut zibo_night_lines, &app.runway_scene, pz, 21.5);
+            renderer
+                .render_to_png(
+                    cam_z_cp,
+                    cam_z_cp + fwd_z_cp * 25.0,
+                    pz,
+                    rz,
+                    &zibo_dr,
+                    21.5,
+                    &zibo_night_lines,
+                    &out_dir.join("zibo_737_cockpit_night.png"),
+                )
+                .expect("save zibo_737_cockpit_night.png");
+            log::info!("Saved zibo_737_cockpit_night.png (Zibo Boeing 737-800X night flight deck)");
         }
     }
 }

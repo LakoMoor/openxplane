@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-46%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-47%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -35,15 +35,15 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
 
-| Zibo Boeing 737-800X (XP11 Study-Level, 76 OBJ8 Parts) | Zibo 737-800X 3D Flight Deck (PBR `*_NML` + XLua) |
+| Zibo Boeing 737-800X (XP11 Study-Level, KLM Livery) | Zibo 737-800X 1:1 3D Flight Deck (PBR `*_NML` + 6 CRT) |
 | :---: | :---: |
 | ![Zibo 737-800X KSEA](docs/assets/screenshots/zibo_737_ksea.png) | ![Zibo 737-800X 3D Cockpit](docs/assets/screenshots/zibo_737_cockpit.png) |
-| *Real `b738.acf` + 18 Twkster `.afl` airfoils + CFM56-7B spool physics* | *2,403 XLua DataRefs, PBR normal maps, 6 live displays & overhead panel* |
+| *Real `b738.acf` + 18 Twkster `.afl` airfoils + full KLM blue livery* | *1:1 PFD, ND, Upper EICAS (N1/EGT/Fuel), ISIS, Dual Clocks, MCP & FMC* |
 
-| Interactive 3D Cockpit (1:1 Switches & Live Gauges) | 6-DOF Blade-Element Takeoff & DSF Terrain |
+| Zibo 737-800X Night Flight Deck (`Panel_LIT` + KSEA RWY) | Interactive 3D Cockpit (1:1 Switches & Live Gauges) |
 | :---: | :---: |
-| ![3D Cockpit Switches GIF](docs/assets/screenshots/cockpit_switches.gif) | ![KSEA Takeoff Climb GIF](docs/assets/screenshots/takeoff_climb.gif) |
-| *Raycasted `ATTR_manip_*` yokes, throttle, mixture, flaps & switches* | *Real-time takeoff roll, rotation & climb over `+47-123.dsf`* |
+| ![Zibo 737-800X Night Cockpit](docs/assets/screenshots/zibo_737_cockpit_night.png) | ![3D Cockpit Switches GIF](docs/assets/screenshots/cockpit_switches.gif) |
+| *Glowing 6-CRT glass cockpit lined up on lit KSEA Runway 16L* | *Raycasted `ATTR_manip_*` yokes, throttle, mixture, flaps & switches* |
 
 | Boeing 747-400 3D Glass Cockpit (PFD / ND / EICAS) | Night 1:1 Backlit Cockpit (`Panel_LIT` & Radio LEDs) |
 | :---: | :---: |

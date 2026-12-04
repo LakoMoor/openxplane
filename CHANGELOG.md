@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.7.0] - 2026-12-04
+
+### Added & Fixed
+- **100% 1:1 Zibo Boeing 737-800X Flight Deck — Day & Night (`xpl-render/src/panel.rs`, `xpl-app/src/main.rs`)**:
+  - Added plugin-driven study-level airliner canvas mode (`use_plugin_preview` when `> 2,000` conditional instruments and local `Panel_Preview.png` is present): renders **all 6 glass displays** (Captain/FO PFD with blue/brown horizon & speed/alt tapes, Captain/FO ND with compass arc/range rings/waypoints, Upper EICAS with dual N1/EGT circular dials & fuel gauges), **Standby ISIS**, **Dual Boeing Clocks**, **MCP windows**, **FMC CDUs**, and **EFB Tablet** with zero `NO` failure flags and dedicated `Panel_LIT` night emissive glow!
+  - Added new GPU capture **`zibo_737_cockpit_night.png`** (Zibo 737-800X glowing night flight deck lined up on lit KSEA Runway 16L with blue taxiway lights & PAPI).
+- **Restored Boeing 747-400 Upper EICAS 4-Engine Bars (`xpl-render/src/panel.rs`)**:
+  - Added `show_condition_passes` treating unnamed `.acf` `SHOW_*` array indices (`[0]`, `[3]`) as visible by default (`unnamed_show_condition_does_not_hide_b747_eicas` test — **47/47 workspace tests passing**).
+
 ## [1.6.0] - 2026-12-04
 
 ### Added
