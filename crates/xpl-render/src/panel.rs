@@ -52,6 +52,8 @@ enum AnimRole {
     EfisHsi,
     EfisAirspeed,
     EfisAltitude,
+    GenLed,
+    GenNeedle,
 }
 
 struct PlacedInstrument {
@@ -60,6 +62,10 @@ struct PlacedInstrument {
     scale: f32,
     role: AnimRole,
     is_self_lit: bool,
+    dataref: String,
+    digits: u8,
+    decimals: u8,
+    keyframes: Vec<(f32, f32)>,
     base: Option<SpriteImage>,
     l1: Option<SpriteImage>,
     l2: Option<SpriteImage>,
@@ -171,7 +177,11 @@ impl DynamicCockpitPanel {
             if (stem.contains("_fail")
                 || stem.contains("_err")
                 || stem.ends_with("_no")
+                || stem.starts_with("no_")
                 || stem.contains("_no_")
+                || stem.contains("warn_red")
+                || stem.contains("inop")
+                || stem.contains("red_x")
                 || (stem.contains("flag") && !stem.contains("horizon")))
                 && !stem.starts_with("rad_")
             {
@@ -179,7 +189,15 @@ impl DynamicCockpitPanel {
             }
             resolved_count += 1;
 
-            let role = classify_instrument(&inst.kind, &stem);
+            let is_gen_led = inst.kind.eq_ignore_ascii_case("gen_led") && !inst.dataref.is_empty();
+            let is_gen_needle = inst.kind.eq_ignore_ascii_case("gen_needle") && !inst.keyframes.is_empty();
+            let role = if is_gen_led {
+                AnimRole::GenLed
+            } else if is_gen_needle {
+                AnimRole::GenNeedle
+            } else {
+                classify_instrument(&inst.kind, &stem)
+            };
             let is_card_role = matches!(
                 role,
                 AnimRole::Attitude | AnimRole::EfisHorizon | AnimRole::Heading | AnimRole::EfisHsi
@@ -206,6 +224,7 @@ impl DynamicCockpitPanel {
                         | AnimRole::RadioXpdr
                         | AnimRole::AutopilotDisp
                         | AnimRole::ClockOat
+                        | AnimRole::GenLed
                 );
             let is_analog_gauge = stem.starts_with("asi_")
                 || stem.starts_with("horizon_")
@@ -224,8 +243,13 @@ impl DynamicCockpitPanel {
 
             let base = load_layer(&catalog, &mut sprite_cache, &stem)
                 .filter(|img| !is_font_strip(img, None, false));
-            let l1 = load_layer(&catalog, &mut sprite_cache, &format!("{stem}-1"))
-                .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role));
+            // For `gen_LED`, `-1.png` IS the digit glyph sheet we slice per character!
+            let l1 = if is_gen_led {
+                load_layer(&catalog, &mut sprite_cache, &format!("{stem}-1"))
+            } else {
+                load_layer(&catalog, &mut sprite_cache, &format!("{stem}-1"))
+                    .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role))
+            };
             let l2 = load_layer(&catalog, &mut sprite_cache, &format!("{stem}-2"))
                 .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role));
             let l3 = load_layer(&catalog, &mut sprite_cache, &format!("{stem}-3"))
@@ -309,6 +333,10 @@ impl DynamicCockpitPanel {
                     scale: inst.size,
                     role,
                     is_self_lit,
+                    dataref: inst.dataref.clone(),
+                    digits: inst.digits,
+                    decimals: inst.decimals,
+                    keyframes: inst.keyframes.clone(),
                     base,
                     l1,
                     l2,
@@ -815,6 +843,32 @@ impl DynamicCockpitPanel {
                     draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &alt_str, 1, [240, 255, 240, 255]);
                     draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &alt_str, 1, [240, 255, 240, 255]);
                 }
+                AnimRole::GenLed => {
+                    if let Some(ref sheet) = inst.l1 {
+                        let raw_val = dr.get(&inst.dataref);
+                        let val = if raw_val.abs() < 1e-4 {
+                            default_panel_dataref(&inst.dataref)
+                        } else {
+                            raw_val
+                        };
+                        let text = format_led_value(val, inst.digits, inst.decimals);
+                        blit_led_glyphs(&mut self.frame_rgba, w, h, sheet, inst.cx, inst.cy, inst.scale, &text);
+                        blit_led_glyphs(&mut self.frame_lit_rgba, w, h, sheet, inst.cx, inst.cy, inst.scale, &text);
+                    }
+                }
+                AnimRole::GenNeedle => {
+                    if let Some(ref needle) = inst.l1 {
+                        let raw_val = dr.get(&inst.dataref);
+                        let val = if raw_val.abs() < 1e-4 && !inst.dataref.is_empty() {
+                            default_panel_dataref(&inst.dataref)
+                        } else {
+                            raw_val
+                        };
+                        let ang_rad = interp_keyframes(&inst.keyframes, val).to_radians();
+                        blit_sprite(&mut self.frame_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang_rad, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang_rad, 0.0, 0.0, None, lit_tint);
+                    }
+                }
                 AnimRole::Static => {}
             }
         }
@@ -886,10 +940,36 @@ fn default_panel_dataref(dr: &str) -> f32 {
         || l.contains("irs_aligned")
         || l.contains("pfd_on")
         || l.contains("nd_on")
+        || l.contains("eicas")
+        || l.contains("elec")
+        || l.contains("gen_on")
+        || l.contains("engine_running")
     {
         1.0
-    } else if l.contains("n1_percent") || l.contains("engn_n1") {
-        65.0
+    } else if l.contains("n1_percent") || l.contains("engn_n1") || l.contains("_n1") {
+        68.5
+    } else if l.contains("n2_percent") || l.contains("engn_n2") || l.contains("_n2") {
+        81.0
+    } else if l.contains("egt") {
+        545.0
+    } else if l.contains("epr") {
+        1.42
+    } else if l.contains("fuel_flow") || l.contains("_ff") {
+        0.95
+    } else if l.contains("oil_press") {
+        48.0
+    } else if l.contains("oil_temp") {
+        78.0
+    } else if l.contains("hyd") {
+        3000.0
+    } else if l.contains("airspeed") || l.contains("_ias") {
+        145.0
+    } else if l.contains("altitude") {
+        430.0
+    } else if l.contains("heading") || l.contains("mag_psi") {
+        164.0
+    } else if l.contains("tat") || l.contains("oat") {
+        15.0
     } else if l.contains("hud_disable") || l.contains("hud_displ") || l.contains("hud_stow") {
         1.0
     } else {
@@ -900,8 +980,10 @@ fn default_panel_dataref(dr: &str) -> f32 {
 fn is_skipped_generic_sheet(inst: &AcfPanelInstrument) -> bool {
     let k = inst.kind.to_ascii_lowercase();
     let img = inst.image.to_ascii_lowercase();
-    // Skip raw X-Plane font/glyph sprite sheets and multi-frame generic digit strips
-    // (`gen_LED`, `gen_text`, `gen_rolling`, `NumVerde`, `EFIS_*` text-only strips).
+    // `gen_LED` with a valid dataref is now rendered via our real glyph-sheet slicer (`AnimRole::GenLed`)!
+    if k == "gen_led" && !inst.dataref.is_empty() {
+        return false;
+    }
     matches!(
         k.as_str(),
         "gen_led"
@@ -919,9 +1001,7 @@ fn is_skipped_generic_sheet(inst: &AcfPanelInstrument) -> bool {
             | "efis_wind"
             | "efis_clock"
     ) || k.starts_with("dig_")
-        || img.contains("num")
         || img.contains("font")
-        || img.contains("led")
 }
 
 fn is_font_strip(img: &SpriteImage, base: Option<&SpriteImage>, allow_large_card: bool) -> bool {
@@ -1460,9 +1540,150 @@ fn draw_arc(
     }
 }
 
+fn format_led_value(val: f32, digits: u8, decimals: u8) -> String {
+    let d = digits.clamp(1, 7) as usize;
+    let dec = (decimals as usize).min(d.saturating_sub(1));
+    if dec > 0 {
+        format!("{:0width$.prec$}", val.abs(), width = d + 1, prec = dec)
+    } else {
+        format!("{:0width$}", val.abs().round() as i64, width = d)
+    }
+}
+
+/// Slice individual digit glyphs from an X-Plane `gen_LED` `-1.png` font strip
+/// (`0 1 2 3 4 5 6 7 8 9 - . <space> <blank>`) and blit them centered at `(cx, cy)`.
+#[allow(clippy::too_many_arguments)]
+fn blit_led_glyphs(
+    dst: &mut [u8],
+    dst_w: u32,
+    dst_h: u32,
+    sheet: &SpriteImage,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    text: &str,
+) {
+    if sheet.w < 10 || sheet.h < 2 {
+        return;
+    }
+    let cols: u32 = if sheet.w >= sheet.h.saturating_mul(11) {
+        14
+    } else if sheet.w >= sheet.h.saturating_mul(7) {
+        10
+    } else {
+        return;
+    };
+    let gw = (sheet.w / cols).max(1);
+    let gh = sheet.h;
+    let draw_w = gw as f32 * scale;
+    let draw_h = gh as f32 * scale;
+    let total_w = draw_w * (text.len() as f32);
+    let start_x = cx - total_w * 0.5;
+    let start_y = cy - draw_h * 0.5;
+    let inv_scale = 1.0 / scale.max(0.05);
+
+    for (ci, ch) in text.chars().enumerate() {
+        let glyph_idx: u32 = match ch {
+            '0'..='9' => (ch as u32) - ('0' as u32),
+            '-' if cols >= 11 => 10,
+            '.' if cols >= 12 => 11,
+            _ => continue,
+        };
+        if glyph_idx >= cols {
+            continue;
+        }
+        let gx0 = start_x + ci as f32 * draw_w;
+        let x0 = (gx0.floor() as i32).max(0);
+        let x1 = ((gx0 + draw_w).ceil() as i32).min(dst_w as i32 - 1);
+        let y0 = (start_y.floor() as i32).max(0);
+        let y1 = ((start_y + draw_h).ceil() as i32).min(dst_h as i32 - 1);
+        let src_x_base = glyph_idx * gw;
+
+        for py in y0..=y1 {
+            let sy = ((py as f32 - start_y) * inv_scale).floor() as i32;
+            if sy < 0 || sy >= gh as i32 {
+                continue;
+            }
+            for px in x0..=x1 {
+                let lx = ((px as f32 - gx0) * inv_scale).floor() as i32;
+                if lx < 0 || lx >= gw as i32 {
+                    continue;
+                }
+                let sx = src_x_base + lx as u32;
+                let si = ((sy as u32 * sheet.w + sx) * 4) as usize;
+                let a = sheet.rgba[si + 3] as u32;
+                if a < 16 {
+                    continue;
+                }
+                let di = ((py as u32 * dst_w + px as u32) * 4) as usize;
+                let inv_a = 255 - a;
+                dst[di] = ((sheet.rgba[si] as u32 * a + dst[di] as u32 * inv_a) / 255) as u8;
+                dst[di + 1] = ((sheet.rgba[si + 1] as u32 * a + dst[di + 1] as u32 * inv_a) / 255) as u8;
+                dst[di + 2] = ((sheet.rgba[si + 2] as u32 * a + dst[di + 2] as u32 * inv_a) / 255) as u8;
+                dst[di + 3] = 255;
+            }
+        }
+    }
+}
+
+fn interp_keyframes(keys: &[(f32, f32)], val: f32) -> f32 {
+    if keys.is_empty() {
+        return 0.0;
+    }
+    if val <= keys[0].0 {
+        return keys[0].1;
+    }
+    let last = keys[keys.len() - 1];
+    if val >= last.0 {
+        return last.1;
+    }
+    for win in keys.windows(2) {
+        let (x0, y0) = win[0];
+        let (x1, y1) = win[1];
+        if val >= x0 && val <= x1 {
+            let span = (x1 - x0).abs();
+            if span < 1e-6 {
+                return y0;
+            }
+            let t = (val - x0) / (x1 - x0);
+            return y0 + (y1 - y0) * t;
+        }
+    }
+    last.1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gen_led_glyph_slicer_and_keyframe_interp() {
+        assert_eq!(format_led_value(68.5, 3, 1), "68.5");
+        assert_eq!(format_led_value(164.0, 3, 0), "164");
+        assert_eq!(format_led_value(430.0, 5, 0), "00430");
+
+        let keys = vec![(0.0, -120.0), (50.0, 0.0), (100.0, 120.0)];
+        assert!((interp_keyframes(&keys, 25.0) - (-60.0)).abs() < 1e-3);
+        assert!((interp_keyframes(&keys, 75.0) - 60.0).abs() < 1e-3);
+
+        // 14-column synthetic glyph sheet (28x2 pixels, 2x2 per glyph, bright at column 2)
+        let mut sheet_rgba = vec![0u8; 28 * 2 * 4];
+        for y in 0..2 {
+            for x in 4..6 {
+                let i = (y * 28 + x) * 4;
+                sheet_rgba[i..i + 4].copy_from_slice(&[255, 200, 80, 255]);
+            }
+        }
+        let sheet = SpriteImage {
+            w: 28,
+            h: 2,
+            rgba: sheet_rgba,
+        };
+        let mut dst = vec![0u8; 16 * 4 * 4];
+        blit_led_glyphs(&mut dst, 16, 4, &sheet, 8.0, 2.0, 1.0, "2");
+        let lit_pixels = dst.chunks_exact(4).filter(|p| p[0] > 200).count();
+        assert!(lit_pixels >= 1, "expected sliced glyph '2' to blit into target");
+    }
 
     #[test]
     fn panel_lit_emissive_mask_and_radio_formatting() {

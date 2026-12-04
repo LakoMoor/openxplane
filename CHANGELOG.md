@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.6.0] - 2026-12-04
+
+### Added
+- **Real X-Plane Generic Instrument Engine (`gen_LED` Glyph-Sheet Slicer & `gen_needle` `KEY_FRAME` Rotator) (`xpl-formats`, `xpl-render`)**:
+  - Parsed `DIGITS`, `DECIMALS`, and `KEY_FRAME <val> <angle>` tables directly from `.acf` `PANEL_3D` / `PANEL_2D` sections into `AcfPanelInstrument`.
+  - Implemented `blit_led_glyphs` (`AnimRole::GenLed`) to slice individual live digit glyphs directly from each aircraft's original `-1.png` font strip (0..9, `-`, `.`) rather than skipping `gen_LED` or blitting raw character strips (`gen_led_glyph_slicer_and_keyframe_interp` test — **46/46 workspace tests passing**).
+  - Implemented `interp_keyframes` (`AnimRole::GenNeedle`) for keyframe-interpolated rotating generic needles (enabling **369 live animated instruments** in Zibo Boeing 737-800X).
+- **Zibo 737-800X Cockpit Polish (`xpl-render/src/lib.rs`, `xpl-render/src/panel.rs`)**:
+  - Hid interior `cockpit_pilots` / `jdcopilot` meshes so no disembodied FO hand intrudes into the captain's cockpit view.
+  - Expanded failure-flag filtering (`no_*`, `warn_red`, `inop`, `red_x`) and powered-on avionics DataRef baselines (`EGT`, `N1`, `N2`, `FF`, `HYD`, `OIL`, `TAT`).
+
 ## [1.5.0] - 2026-12-04
 
 ### Added & Fixed

@@ -1423,6 +1423,8 @@ impl SceneRenderer {
             if lower_obj.contains("display_tint")
                 || lower_obj.contains("screen_dirt")
                 || lower_obj.contains("_hud")
+                || lower_obj.contains("cockpit_pilots")
+                || lower_obj.contains("jdcopilot")
             {
                 continue;
             }

@@ -103,6 +103,9 @@ pub struct AcfPanelInstrument {
     pub pos_y: f32,
     pub size: f32,
     pub dataref: String,
+    pub digits: u8,
+    pub decimals: u8,
+    pub keyframes: Vec<(f32, f32)>,
     pub show_conditions: Vec<PanelShowCondition>,
 }
 
@@ -461,9 +464,39 @@ fn parse_panel_section(
         // Group / property keywords inside a panel block
         match first {
             "GROUP" | "END_GROUP" | "GROUP_OPEN" | "LOCKED" | "LIGHT_MODE" | "LIGHT_RHEOSTAT"
-            | "BUS_SRC" | "KEY_FRAME" | "DIGITS" | "DECIMALS" | "PERIOD_WIDTH" | "LED_ROWS"
-            | "CLIP" | "NO_CLIP" | "OFFSET" | "ROTATE" | "SWEEP" | "STEP" | "CLICK_RADIUS"
-            | "CURSOR" | "TOOLTIP" | "COMMAND" | "WRAP" | "CLAMP" | "MOMENTARY" | "SPRING" => {
+            | "BUS_SRC" | "PERIOD_WIDTH" | "LED_ROWS" | "CLIP" | "NO_CLIP" | "OFFSET"
+            | "ROTATE" | "SWEEP" | "STEP" | "CLICK_RADIUS" | "CURSOR" | "TOOLTIP" | "COMMAND"
+            | "WRAP" | "CLAMP" | "MOMENTARY" | "SPRING" => {
+                continue;
+            }
+            "DIGITS" => {
+                if let Some(inst) = current.as_mut() {
+                    if let Some(ds) = parts.next() {
+                        if let Ok(d) = ds.parse::<u8>() {
+                            inst.digits = d.clamp(1, 8);
+                        }
+                    }
+                }
+                continue;
+            }
+            "DECIMALS" => {
+                if let Some(inst) = current.as_mut() {
+                    if let Some(ds) = parts.next() {
+                        if let Ok(d) = ds.parse::<u8>() {
+                            inst.decimals = d.min(4);
+                        }
+                    }
+                }
+                continue;
+            }
+            "KEY_FRAME" => {
+                if let Some(inst) = current.as_mut() {
+                    if let (Some(vs), Some(os)) = (parts.next(), parts.next()) {
+                        if let (Ok(v), Ok(o)) = (vs.parse::<f32>(), os.parse::<f32>()) {
+                            inst.keyframes.push((v, o));
+                        }
+                    }
+                }
                 continue;
             }
             "SHOW_EQUAL" | "SHOW_NOT_EQUAL" | "SHOW_LESS" | "SHOW_GREATER" => {
@@ -543,6 +576,9 @@ fn parse_panel_section(
                 pos_y: 0.0,
                 size: 1.0,
                 dataref: String::new(),
+                digits: 3,
+                decimals: 0,
+                keyframes: Vec::new(),
                 show_conditions: Vec::new(),
             });
         }
