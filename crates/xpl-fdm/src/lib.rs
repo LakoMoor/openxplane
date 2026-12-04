@@ -363,6 +363,41 @@ pub enum FuelSelector {
     Right,
 }
 
+/// Airliner Autobrake selector (B737-800X / B747-400).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutobrakeMode {
+    Off,
+    Rto,
+    Level1,
+    Level2,
+    Level3,
+    Max,
+}
+
+impl AutobrakeMode {
+    pub fn brake_ratio(self) -> f32 {
+        match self {
+            Self::Off => 0.0,
+            Self::Level1 => 0.28,
+            Self::Level2 => 0.48,
+            Self::Level3 => 0.68,
+            Self::Max => 0.90,
+            Self::Rto => 0.95,
+        }
+    }
+
+    pub fn dataref_level(self) -> f32 {
+        match self {
+            Self::Rto => 0.0,
+            Self::Off => 1.0,
+            Self::Level1 => 2.0,
+            Self::Level2 => 3.0,
+            Self::Level3 => 4.0,
+            Self::Max => 5.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AircraftSystems {
     pub battery_on: bool,
@@ -376,6 +411,9 @@ pub struct AircraftSystems {
     pub bus_volts: f32,
     pub hydraulic_psi: f32,
     pub fuel_selector: FuelSelector,
+    pub autobrake: AutobrakeMode,
+    pub auto_spoilers_armed: bool,
+    pub auto_spoilers_deployed: bool,
 }
 
 impl Default for AircraftSystems {
@@ -392,6 +430,9 @@ impl Default for AircraftSystems {
             bus_volts: 28.0,
             hydraulic_psi: 3000.0,
             fuel_selector: FuelSelector::Both,
+            autobrake: AutobrakeMode::Off,
+            auto_spoilers_armed: false,
+            auto_spoilers_deployed: false,
         }
     }
 }
@@ -1068,10 +1109,31 @@ impl BladeElementFdm {
 
         // 1. Blade-element aerodynamic forces & moments
         let pitch_cmd = (controls.pitch + controls.pitch_trim).clamp(-1.0, 1.0);
+        // Propeller slipstream / propwash induced velocity over inner wing & empennage
+        let is_prop_ac = matches!(
+            self.engine_kind,
+            EngineKind::Piston | EngineKind::Turboprop | EngineKind::Electric
+        ) && !self.is_glider
+            && !self.is_helicopter;
+        let propwash_mps = if is_prop_ac && self.state.prop_rpm > 400.0 {
+            let rpm_frac = (self.state.prop_rpm / self.design_prop_rpm.max(1200.0)).clamp(0.0, 1.2);
+            let p_scale = (self.max_power_watts / 135_000.0).clamp(0.4, 3.0).sqrt();
+            11.5 * rpm_frac * p_scale * (0.35 + 0.65 * controls.throttle.clamp(0.0, 1.0))
+        } else {
+            0.0
+        };
         for el in &self.elements {
             let v_local = v_body + omega.cross(el.pos_rel_cg);
-            // Forward airspeed component along -Z
-            let v_fwd = -v_local.z;
+            // Forward airspeed component along -Z (boosted by propwash on tail & inner wing)
+            let wash = if propwash_mps > 0.1
+                && el.pos_rel_cg.x.abs() < 2.4
+                && el.pos_rel_cg.z > -1.0
+            {
+                propwash_mps
+            } else {
+                0.0
+            };
+            let v_fwd = -v_local.z + wash;
             let v_norm = v_local.dot(el.normal_body);
             let v_2d_sq = v_fwd * v_fwd + v_norm * v_norm;
             if v_2d_sq < 0.05 {
@@ -1198,7 +1260,23 @@ impl BladeElementFdm {
         } else {
             0.0
         };
-        let sb_cd = 1.8 * controls.speedbrakes.clamp(0.0, 1.0);
+        // Auto-spoilers deployment on landing touchdown (armed + on_ground + >30 kt + low throttle)
+        if self.systems.auto_spoilers_armed
+            && self.state.on_ground
+            && speed > 15.0
+            && controls.throttle < 0.15
+        {
+            self.systems.auto_spoilers_deployed = true;
+        } else if !self.state.on_ground || controls.throttle > 0.35 {
+            self.systems.auto_spoilers_deployed = false;
+        }
+        let eff_speedbrakes = if self.systems.auto_spoilers_deployed {
+            controls.speedbrakes.max(1.0)
+        } else {
+            controls.speedbrakes
+        }
+        .clamp(0.0, 1.0);
+        let sb_cd = 1.8 * eff_speedbrakes;
         let chute_cd = if controls.drag_chute_deployed { 18.0 } else { 0.0 };
         let base_cd = if self.has_afterburner || self.is_glider {
             0.08
@@ -1217,6 +1295,17 @@ impl BladeElementFdm {
             * Vec3::new(1400.0, 1600.0, 1200.0)
             * damp_scale
             * (0.25 + (speed / 50.0).min(2.0));
+        // Aerodynamic Stall Buffet & Asymmetric Wing-Drop beyond critical AoA (16.5 deg)
+        if !self.state.on_ground && !self.is_helicopter && self.state.aoa_deg > 16.5 && speed > 15.0 {
+            let excess = ((self.state.aoa_deg - 16.5) / 10.0).clamp(0.0, 1.5);
+            let buffet_phase = self.turb_phase * 28.0;
+            let wing_drop_sign = if self.state.beta_deg >= 0.0 { 1.0 } else { -1.0 };
+            torque_body.x += buffet_phase.sin() * 420.0 * excess * damp_scale
+                - 320.0 * excess * damp_scale; // nose-down stall recovery tendency + pitch buffet
+            torque_body.z += (wing_drop_sign * 540.0 + (buffet_phase * 1.37).cos() * 280.0)
+                * excess
+                * damp_scale; // asymmetric wing drop + roll buffet
+        }
         // 5th-gen Fly-By-Wire (FBW) Stability Augmentation for relaxed-stability supersonic fighters
         if self.has_afterburner && !self.state.on_ground && speed > 40.0 {
             let v_fwd = (-v_body.z).max(10.0);
@@ -1344,6 +1433,13 @@ impl BladeElementFdm {
                     let prop_eff = 0.78;
                     let v_eff = (-v_body.z).max(16.0);
                     let t_n = (prop_eff * power_avail) / v_eff;
+                    // Propeller reactive torque roll & P-factor yaw on single-engine piston/turboprop
+                    if self.num_engines == 1 && self.state.prop_rpm > 500.0 {
+                        let omega_prop = (self.state.prop_rpm * std::f32::consts::TAU / 60.0).max(50.0);
+                        let prop_torque = (power_avail / omega_prop) * 0.28;
+                        torque_body.z += prop_torque; // left-roll reaction to clockwise prop
+                        torque_body.y += prop_torque * 0.18; // mild left-yaw slipstream spiral
+                    }
                     let idle_burn = if has_fuel {
                         0.0012 * (self.num_engines as f32)
                     } else {
@@ -1467,7 +1563,16 @@ impl BladeElementFdm {
                     let mu_lat = 0.85;
                     let f_lat = (-v_lat * 2.5 * fn_up).clamp(-mu_lat * fn_up, mu_lat * fn_up);
 
-                    let mu_roll = 0.025 + if gear.has_brakes { controls.brakes * 0.55 } else { 0.0 };
+                    let autobrake_active = self.systems.autobrake != AutobrakeMode::Off
+                        && controls.throttle < 0.15
+                        && v_lon.abs() > 2.0
+                        && (self.systems.autobrake != AutobrakeMode::Rto || v_lon.abs() > 35.0);
+                    let eff_brakes = if autobrake_active {
+                        controls.brakes.max(self.systems.autobrake.brake_ratio())
+                    } else {
+                        controls.brakes
+                    };
+                    let mu_roll = 0.025 + if gear.has_brakes { eff_brakes * 0.55 } else { 0.0 };
                     let f_lon = (-v_lon * 3.0 * fn_up).clamp(-mu_roll * fn_up, mu_roll * fn_up);
 
                     let f_horiz_body = right_dir * f_lat + fwd_dir * f_lon;
@@ -1590,6 +1695,10 @@ impl BladeElementFdm {
         dr.set("sim/cockpit2/controls/elevator_trim", controls.pitch_trim);
         dr.set("sim/cockpit2/controls/left_brake_ratio", controls.brakes);
         dr.set("sim/cockpit2/controls/right_brake_ratio", controls.brakes);
+        dr.set(
+            "sim/cockpit2/switches/auto_brake_level",
+            self.systems.autobrake.dataref_level(),
+        );
         dr.set("sim/cockpit2/controls/yoke_pitch_ratio", controls.pitch);
         dr.set("sim/cockpit2/controls/yoke_roll_ratio", controls.roll);
         dr.set("sim/cockpit2/controls/yoke_heading_ratio", controls.yaw);
@@ -1655,10 +1764,12 @@ impl BladeElementFdm {
                 self.gear_deploy_ratio,
             );
         }
-        dr.set(
-            "sim/flightmodel2/controls/speedbrake_ratio",
-            controls.speedbrakes,
-        );
+        let eff_sb = if self.systems.auto_spoilers_deployed {
+            controls.speedbrakes.max(1.0)
+        } else {
+            controls.speedbrakes
+        };
+        dr.set("sim/flightmodel2/controls/speedbrake_ratio", eff_sb);
         dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", self.n1_pct);
 
         dr.set("sim/flightmodel/position/indicated_airspeed", self.state.ias_kts);
@@ -2456,6 +2567,70 @@ mod tests {
             fdm.state.ias_kts,
             fdm.state.altitude_agl_m(),
             fdm.n1_pct
+        );
+    }
+
+    #[test]
+    fn airliner_autobrake_and_stall_buffet_physics() {
+        let xp = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10");
+        let acf_path = xp.join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Zibo 737-800X");
+        let dir = acf_path.parent().unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, xp, dir);
+        let mut dr = DataRefStore::new();
+
+        // 1) Landing touchdown rollout at 135 kt with Autobrake Level 3 + Armed Auto-Spoilers
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 130.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -70.0); // ~136 kt
+        fdm.state.on_ground = true;
+        fdm.systems.autobrake = AutobrakeMode::Level3;
+        fdm.systems.auto_spoilers_armed = true;
+
+        let rollout_ctrl = FlightControls {
+            throttle: 0.0,
+            brakes: 0.0, // zero manual brakes -> Autobrake must decelerate!
+            speedbrakes: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..(8 * 60) {
+            fdm.step(1.0 / 60.0, &rollout_ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.systems.auto_spoilers_deployed,
+            "Auto-spoilers should deploy automatically on touchdown rollout"
+        );
+        assert!(
+            fdm.state.ias_kts < 85.0,
+            "Autobrake Level 3 + Auto-Spoilers should decelerate 737-800X from 136 kt (got {:.1} kt)",
+            fdm.state.ias_kts
+        );
+        assert!(
+            (dr.get("sim/flightmodel2/controls/speedbrake_ratio") - 1.0).abs() < 0.01,
+            "Speedbrake DataRef should reflect auto-deployed spoilers"
+        );
+
+        // 2) High-AoA aerodynamic stall buffet & wing-drop in flight
+        fdm.state.position_m = Vec3::new(0.0, 2500.0, 0.0);
+        fdm.state.orientation = Quat::from_rotation_x(24.0_f32.to_radians());
+        fdm.state.velocity_world = Vec3::new(0.0, -5.0, -58.0); // >22 deg AoA
+        fdm.state.omega_body = Vec3::ZERO;
+        fdm.state.on_ground = false;
+        let stall_ctrl = FlightControls {
+            throttle: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..30 {
+            fdm.step(1.0 / 60.0, &stall_ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.omega_body.z.abs() > 0.01,
+            "Stall buffet should induce asymmetric wing-drop roll rate (got {:.4} rad/s)",
+            fdm.state.omega_body.z
         );
     }
 }

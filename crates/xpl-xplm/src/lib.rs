@@ -458,8 +458,10 @@ pub fn discover_aircraft_xlua_scripts(
         scan_xlua_dir(&xlua_dir, datarefs, &mut dr_count, &mut cmd_count);
     }
 
-    // 3) Sane default flight-ready state for Zibo 737-800X stowed HUD & powered avionics
+    // 3) Sane default flight-ready state for Zibo 737-800X stowed HUD, visible 3D yokes & powered avionics
     if dr_count > 0 {
+        // In Zibo 738_cockpit_yokes.obj: ANIM_hide 0.0 0.5 / ANIM_show 0.5 1.0 sim/graphics/view/hide_yoke
+        datarefs.set("sim/graphics/view/hide_yoke", 1.0);
         datarefs.set("laminar/B738/hud_disable", 1.0);
         datarefs.set("laminar/B738/hud_displ_disable", 1.0);
         datarefs.set("laminar/B738/hud_displ_vr_disable", 1.0);

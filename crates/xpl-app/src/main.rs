@@ -2524,6 +2524,16 @@ impl ApplicationHandler for OpenXPlaneApp {
                                     KeyCode::KeyV => {
                                         self.show_force_vectors = !self.show_force_vectors;
                                     }
+                                    KeyCode::KeyY => {
+                                        let cur = self.datarefs.get("sim/graphics/view/hide_yoke");
+                                        let next = if cur > 0.5 { 0.0 } else { 1.0 };
+                                        self.datarefs.set("sim/graphics/view/hide_yoke", next);
+                                        self.status_msg = if next > 0.5 {
+                                            "3D Yoke: Visible (Y)".to_string()
+                                        } else {
+                                            "3D Yoke: Hidden (Y)".to_string()
+                                        };
+                                    }
                                     KeyCode::KeyR => {
                                         let (xz, hdg) = self.runway_scene.primary_spawn();
                                         self.fdm.reset_on_runway(xz, hdg, 0.0);

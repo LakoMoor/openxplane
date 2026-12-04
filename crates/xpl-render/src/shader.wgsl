@@ -79,18 +79,18 @@ fn sample_shadow_pcf(world_pos: vec3<f32>, ndotl: f32) -> f32 {
     let ndc = light_clip.xyz / max(light_clip.w, 0.0001);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let in_bounds = uv.x > 0.01 && uv.x < 0.99 && uv.y > 0.01 && uv.y < 0.99 && ndc.z > 0.0 && ndc.z < 1.0;
-    let bias = max(0.0012 * (1.0 - ndotl), 0.0004);
+    let bias = max(0.0008 * (1.0 - ndotl), 0.00025);
     let depth = ndc.z - bias;
-    let texel = 1.0 / 2048.0;
+    let texel = 1.0 / 4096.0;
     var sum = 0.0;
-    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
-        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-            let off = vec2<f32>(f32(dx), f32(dy)) * texel;
+    for (var dy: i32 = -1; dy <= 2; dy = dy + 1) {
+        for (var dx: i32 = -1; dx <= 2; dx = dx + 1) {
+            let off = vec2<f32>(f32(dx) - 0.5, f32(dy) - 0.5) * texel * 1.35;
             sum = sum + textureSampleCompare(t_shadow, s_shadow, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), depth);
         }
     }
-    let pcf = sum / 9.0;
-    return select(1.0, mix(0.42, 1.0, pcf), in_bounds);
+    let pcf = sum / 16.0;
+    return select(1.0, mix(0.32, 1.0, pcf), in_bounds);
 }
 
 @fragment
@@ -135,18 +135,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ndotl = max(dot(n, l), 0.0);
     let shadow = sample_shadow_pcf(in.world_pos, ndotl);
 
-    // Hemisphere ambient scaled by daylight level (deep realistic night darkness at 0.045)
+    // Hemisphere ambient scaled by daylight level (deep realistic night darkness at 0.045) + subtle AO
     let daylight = clamp(camera.sun_color.w, 0.045, 1.0);
     let hemi = n.y * 0.5 + 0.5;
-    let ambient = mix(vec3<f32>(0.22, 0.21, 0.19), vec3<f32>(0.42, 0.52, 0.68), hemi) * daylight;
+    let hemi_ao = mix(0.76, 1.0, hemi);
+    let ambient = mix(vec3<f32>(0.22, 0.21, 0.19), vec3<f32>(0.42, 0.52, 0.68), hemi) * daylight * hemi_ao;
 
-    // Specular highlight modulated by X-Plane NML alpha glossiness (or boosted on water)
+    // Specular highlight & PBR Fresnel Schlick sky reflection modulated by X-Plane NML alpha glossiness
     let v = normalize(camera.camera_pos.xyz - in.world_pos);
     let h = normalize(l + v);
     let gloss = clamp(nml_tex.a, 0.15, 1.0);
     let spec_pow = select(mix(16.0, 96.0, gloss), 84.0, is_water);
     let spec_str = select(mix(0.10, 0.55, gloss), 0.95, is_water);
     let spec = pow(max(dot(n, h), 0.0), spec_pow) * spec_str * daylight * shadow;
+    let ndotv = clamp(dot(n, v), 0.0, 1.0);
+    let fresnel = mix(0.03, 0.32, pow(1.0 - ndotv, 4.0)) * gloss;
+    let sky_refl = mix(vec3<f32>(0.30, 0.34, 0.40), vec3<f32>(0.55, 0.72, 0.95), hemi) * fresnel * daylight * (0.45 + 0.55 * shadow);
 
     // Night emissive *_LIT texture contribution (cabin windows, logo lights, backlit gauges)
     let night_glow = clamp(1.15 - daylight * 1.15, 0.0, 1.0);
@@ -175,6 +179,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let lit = base.rgb * (ambient + cockpit_flood + camera.sun_color.rgb * ndotl * 0.92 * shadow + spot)
         + camera.sun_color.rgb * vec3<f32>(spec)
+        + sky_refl
         + emissive;
 
     // Exponential atmospheric haze toward horizon sky color (w = dynamic fog density from visibility_m)

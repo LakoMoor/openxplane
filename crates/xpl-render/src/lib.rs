@@ -313,10 +313,10 @@ impl SceneRenderer {
         );
 
         let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("shadow_map_2048"),
+            label: Some("shadow_map_4096"),
             size: wgpu::Extent3d {
-                width: 2048,
-                height: 2048,
+                width: 4096,
+                height: 4096,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -1736,11 +1736,27 @@ impl SceneRenderer {
         fog_color[3] = 1.3 / self.visibility_m.clamp(400.0, 45_000.0);
         self.frame_time_sec += 1.0 / 60.0;
 
-        // Compute directional sun orthographic matrix centered on aircraft (±220m shadow box)
-        let light_target = Vec3::new(aircraft_pos.x, aircraft_pos.y.min(200.0), aircraft_pos.z);
-        let light_pos = light_target + sun_dir * 380.0;
+        // Dynamic 4096x4096 directional sun shadow frustum:
+        // - Inside 3D cockpit (<22m from CG): tight ±5.5m box around pilot camera (~2.7 mm/texel!)
+        // - Close exterior (<65m): ±48m box around aircraft (~2.3 cm/texel)
+        // - Far exterior: ±220m box for terminal & scenery shadows
+        let cam_to_ac = (camera_pos - aircraft_pos).length();
+        let (light_target, shadow_dist, half_ext, z_near, z_far) = if cam_to_ac < 22.0 {
+            (camera_pos, 40.0, 5.5, 1.0, 95.0)
+        } else if cam_to_ac < 65.0 {
+            (aircraft_pos, 160.0, 48.0, 5.0, 360.0)
+        } else {
+            (
+                Vec3::new(aircraft_pos.x, aircraft_pos.y.min(200.0), aircraft_pos.z),
+                380.0,
+                220.0,
+                10.0,
+                900.0,
+            )
+        };
+        let light_pos = light_target + sun_dir * shadow_dist;
         let light_view = Mat4::look_at_rh(light_pos, light_target, Vec3::Y);
-        let light_proj = Mat4::orthographic_rh(-220.0, 220.0, -220.0, 220.0, 10.0, 900.0);
+        let light_proj = Mat4::orthographic_rh(-half_ext, half_ext, -half_ext, half_ext, z_near, z_far);
         let light_view_proj = light_proj * light_view;
 
         let l_pos = aircraft_pos + aircraft_rot * Vec3::new(0.0, -0.4, -3.5);

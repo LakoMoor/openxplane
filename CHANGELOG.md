@@ -2,6 +2,22 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [1.9.0] - 2026-12-04
+
+### Added & Improved
+- **Visible 3D Boeing 737-800X Yokes + `Y` Key Toggle (`xpl-xplm`, `xpl-app`)**:
+  - Initialized `sim/graphics/view/hide_yoke = 1.0` in `discover_aircraft_xlua_scripts` (`738_cockpit_yokes.obj` uses `ANIM_hide 0.0 0.5` / `ANIM_show 0.5 1.0`), revealing both Captain & First Officer 3D Boeing 737-800X yokes with checklist clipboards and PBR normal maps.
+  - Added the X-Plane standard **`Y`** hotkey in `xpl-app` to toggle 3D yoke visibility live in the cockpit.
+- **4096×4096 Dynamic Shadow Frustum & 16-Tap PCF Cockpit Shadows (`xpl-render`)**:
+  - Upgraded the directional sun shadow map from `2048×2048` to **`4096×4096`** with adaptive frustum tightening: `±5.5 m` around the pilot camera inside 3D cockpits (`~2.7 mm/texel`!), `±48 m` on close exterior views (`~2.3 cm/texel`), and `±220 m` for far scenery.
+  - Upgraded `sample_shadow_pcf` in `shader.wgsl` to **4×4 (16-tap) PCF** with deeper shadow contrast (`mix(0.32, 1.0, pcf)`), casting crisp glareshield, windshield pillar, and wing/engine shadows.
+- **PBR Fresnel Sky Reflections & Hemisphere AO (`xpl-render/src/shader.wgsl`)**:
+  - Added Schlick Fresnel sky reflections (`mix(0.03, 0.32, pow(1 - N·V, 4)) * gloss`) and subtle hemisphere ambient occlusion (`mix(0.76, 1.0, hemi)`) for metallic cockpit bezels, yokes, and glossy fuselages.
+- **1:1 Flight Physics Refinements (`xpl-fdm`)**:
+  - **Propwash / Slipstream & Propeller Torque Roll**: Added propeller-induced slipstream velocity over inner wing/tail blade elements plus single-engine reactive torque roll & P-factor yaw.
+  - **Stall Buffet & Asymmetric Wing-Drop**: Added high-AoA (`> 16.5°`) aerodynamic pitch/roll buffet and wing-drop tendency in flight.
+  - **Airliner `AutobrakeMode` (`Off / Rto / Level1 / Level2 / Level3 / Max`) & Touchdown Auto-Spoilers**: Automatically deploys speedbrakes and applies selected autobrake deceleration on touchdown rollout (`airliner_autobrake_and_stall_buffet_physics` test — **48/48 workspace tests passing**).
+
 ## [1.8.0] - 2026-12-04
 
 ### Added & Improved
