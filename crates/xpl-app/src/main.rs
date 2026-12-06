@@ -1,5 +1,8 @@
+mod joystick;
+
 use clap::Parser;
 use glam::{Quat, Vec3};
+use joystick::JoystickManager;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,7 +13,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
-use xpl_audio::AudioEngine;
+use xpl_audio::{AudioEngine, SpatialAudioParams};
 use xpl_config::{
     discover_liveries, export_fdr_file, load_scenery_packs, FdrSample, FlightSituation,
     SceneryPackEntry, UserProfile,
@@ -114,6 +117,7 @@ struct OpenXPlaneApp {
     show_radio_atc: bool,
     show_aircraft_systems: bool,
     show_plugins_dialog: bool,
+    show_joystick_dialog: bool,
     show_rendering_options: bool,
     show_logbook: bool,
     show_ground_services: bool,
@@ -149,6 +153,7 @@ struct OpenXPlaneApp {
     cockpit_yaw_deg: f32,
     cockpit_pitch_deg: f32,
     audio: Option<AudioEngine>,
+    joystick: JoystickManager,
     camera_mode: CameraMode,
     orbit_angle: f32,
     keys: HashSet<KeyCode>,
@@ -333,6 +338,7 @@ impl OpenXPlaneApp {
             show_radio_atc: false,
             show_aircraft_systems: false,
             show_plugins_dialog: false,
+            show_joystick_dialog: false,
             show_rendering_options: false,
             show_logbook: false,
             show_ground_services: false,
@@ -373,6 +379,7 @@ impl OpenXPlaneApp {
             cockpit_yaw_deg: 0.0,
             cockpit_pitch_deg: -10.0,
             audio: None,
+            joystick: JoystickManager::new(),
             camera_mode: CameraMode::Chase,
             orbit_angle: 0.4,
             keys: HashSet::new(),
@@ -987,6 +994,7 @@ impl OpenXPlaneApp {
                 });
                 ui.menu_button("Settings", |ui| {
                     ui.checkbox(&mut self.show_rendering_options, "Rendering Options...");
+                    ui.checkbox(&mut self.show_joystick_dialog, "Joystick & Equipment...");
                     ui.checkbox(&mut self.mouse_yoke_enabled, "Mouse-Yoke Crosshair Box");
                 });
                 ui.menu_button("View", |ui| {
@@ -2038,6 +2046,56 @@ impl OpenXPlaneApp {
             self.show_plugins_dialog = open;
         }
 
+        // X-Plane 10 Joystick & Equipment (Native USB HID HOTAS) Dialog
+        if self.show_joystick_dialog {
+            let mut open = self.show_joystick_dialog;
+            egui::Window::new("Joystick & Equipment (USB HID)")
+                .open(&mut open)
+                .default_pos([380.0, 260.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.profile.joystick.enabled, "Enable USB Joystick / HOTAS");
+                        if ui.button("Rescan USB").clicked() {
+                            self.joystick.refresh();
+                        }
+                    });
+                    if self.joystick.devices().is_empty() {
+                        ui.small("No USB HID Joystick / Gamepad detected (plug in HOTAS and click Rescan USB).");
+                    } else {
+                        for d in self.joystick.devices() {
+                            ui.monospace(format!("• {} (VID:{:04X} PID:{:04X})", d.name, d.vendor_id, d.product_id));
+                        }
+                    }
+                    ui.separator();
+                    let ax = &self.joystick.last_axes;
+                    ui.monospace(format!(
+                        "Roll: {:+.2} | Pitch: {:+.2} | Yaw: {:+.2} | Thr: {:.0}%",
+                        ax.roll,
+                        ax.pitch,
+                        ax.yaw,
+                        ax.throttle.unwrap_or(self.controls.throttle) * 100.0
+                    ));
+                    ui.add(
+                        egui::Slider::new(&mut self.profile.joystick.deadzone, 0.0..=0.25)
+                            .text("Center Deadzone"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut self.profile.joystick.response_curve, 0.0..=2.0)
+                            .text("Response Curve"),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.profile.joystick.invert_pitch, "Invert Pitch");
+                        ui.checkbox(&mut self.profile.joystick.invert_throttle, "Invert Throttle");
+                    });
+                    if ui.button("Save Calibration to Profile").clicked() {
+                        let _ = self.profile.save(&self.profile_path);
+                        self.status_msg = "Saved Joystick calibration to openxplane.toml".to_string();
+                    }
+                });
+            self.show_joystick_dialog = open;
+        }
+
         // X-Plane 10 Rendering Options Dialog
         if self.show_rendering_options {
             let mut open = self.show_rendering_options;
@@ -2597,6 +2655,9 @@ impl ApplicationHandler for OpenXPlaneApp {
                                         );
                                     }
                                     Obj8Manipulator::Command { command, .. } => {
+                                        if let Some(audio) = self.audio.as_mut() {
+                                            audio.play_switch_click();
+                                        }
                                         // Execute embedded XLua command handler if registered, otherwise toggle fallback
                                         let handled = self.xlua.invoke_command(command, &mut self.datarefs);
                                         if !handled {
@@ -2860,12 +2921,39 @@ impl ApplicationHandler for OpenXPlaneApp {
                     );
                     mp.poll(&self.profile.callsign);
                 }
+                let joy = self.joystick.poll(&self.profile.joystick);
+                if joy.active {
+                    self.controls.roll = joy.roll;
+                    self.controls.pitch = joy.pitch;
+                    self.controls.yaw = joy.yaw;
+                    if let Some(thr) = joy.throttle {
+                        self.controls.throttle = thr;
+                    }
+                }
                 if let Some(audio) = self.audio.as_mut() {
-                    audio.update(
-                        self.fdm.state.prop_rpm,
-                        self.fdm.design_prop_rpm,
-                        self.controls.throttle,
-                    );
+                    let is_ext = self.camera_mode != CameraMode::Cockpit;
+                    let gs_kts = Vec3::new(
+                        self.fdm.state.velocity_world.x,
+                        0.0,
+                        self.fdm.state.velocity_world.z,
+                    )
+                    .length()
+                        * 1.943_844;
+                    audio.update_spatial(&SpatialAudioParams {
+                        rpm: self.fdm.state.prop_rpm,
+                        design_rpm: self.fdm.design_prop_rpm,
+                        throttle: self.controls.throttle,
+                        ias_kts: self.fdm.state.ias_kts,
+                        ground_speed_kts: gs_kts,
+                        on_ground: self.fdm.state.on_ground,
+                        precipitation: self.fdm.weather.precipitation,
+                        gear_ratio: self.fdm.gear_deploy_ratio,
+                        flaps_ratio: self.controls.flaps,
+                        is_exterior: is_ext,
+                        camera_dist_m: if is_ext { 18.0 } else { 0.8 },
+                        radial_vel_mps: 0.0,
+                        reverse_thrust: self.controls.reverse_thrust,
+                    });
                 }
 
                 let (raw_input, scale_factor, width, height) = {

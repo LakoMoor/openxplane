@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.9.0] - 2026-12-06 (Phase 6 of 1:1 Master Plan)
+
+### Added & Improved
+- **Multi-Channel 3D Spatial Audio Engine (`xpl-audio`)**:
+  - Added 3 procedural looping channels (`wind_sink`, `rain_sink`, `roll_sink`) alongside `.wav` engine/prop loops, driven by `SpatialAudioParams` (airspeed, gear/flaps drag, precipitation, ground speed, reverse thrust, exterior distance attenuation, cockpit enclosure damping, and Doppler pitch shift).
+  - Added cockpit avionic audio cues: `play_switch_click()`, `play_ap_disconnect()`, `play_overspeed_clacker()` + new test `audio_spatial_doppler_and_multichannel_mixing`.
+- **Native USB HID Joystick / HOTAS Support (`xpl-app/src/joystick.rs`, `xpl-config`)**:
+  - Added zero-dependency macOS `IOKit.framework` (`IOHIDManager`) USB HID flight controller discovery and live axis polling (Roll, Pitch, Yaw, Throttle).
+  - Added `JoystickConfig` (`deadzone`, exponential `response_curve`, `invert_pitch`, `invert_throttle`) persisted in `openxplane.toml` + **Settings → Joystick & Equipment...** UI dialog + new test `joystick_curve_and_profile_roundtrip` (**64/64 workspace tests passing**).
+
 ## [2.8.0] - 2026-12-06 (Phase 5 of 1:1 Master Plan)
 
 ### Added & Improved

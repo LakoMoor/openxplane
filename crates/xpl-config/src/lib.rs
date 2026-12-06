@@ -13,6 +13,44 @@ pub struct PilotLogbook {
     pub aircraft_flown: u32,
 }
 
+/// USB HID Joystick / HOTAS calibration & response curve configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct JoystickConfig {
+    pub enabled: bool,
+    pub deadzone: f32,
+    /// Exponential response curve (0.0 linear .. 2.0 smooth center)
+    pub response_curve: f32,
+    pub invert_pitch: bool,
+    pub invert_throttle: bool,
+}
+
+impl Default for JoystickConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            deadzone: 0.04,
+            response_curve: 0.35,
+            invert_pitch: false,
+            invert_throttle: false,
+        }
+    }
+}
+
+impl JoystickConfig {
+    /// Apply deadzone & smooth exponential response curve to a raw axis in `[-1.0, 1.0]`.
+    pub fn apply_axis(&self, raw: f32) -> f32 {
+        let clamped = raw.clamp(-1.0, 1.0);
+        let dz = self.deadzone.clamp(0.0, 0.35);
+        let mag = clamped.abs();
+        if mag <= dz {
+            return 0.0;
+        }
+        let norm = ((mag - dz) / (1.0 - dz).max(0.01)).clamp(0.0, 1.0);
+        let exp = 1.0 + self.response_curve.clamp(0.0, 2.5);
+        clamped.signum() * norm.powf(exp)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UserProfile {
     pub profile_name: String,
@@ -29,6 +67,7 @@ pub struct UserProfile {
     pub mp_bind_addr: String,
     pub mp_peer_addr: String,
     pub logbook: PilotLogbook,
+    pub joystick: JoystickConfig,
 }
 
 impl Default for UserProfile {
@@ -48,6 +87,7 @@ impl Default for UserProfile {
             mp_bind_addr: "0.0.0.0:49050".to_string(),
             mp_peer_addr: "127.0.0.1:49051".to_string(),
             logbook: PilotLogbook::default(),
+            joystick: JoystickConfig::default(),
         }
     }
 }
@@ -119,6 +159,19 @@ impl UserProfile {
                         p.logbook.aircraft_flown = n;
                     }
                 }
+                "joy_enabled" => p.joystick.enabled = val == "true",
+                "joy_deadzone" => {
+                    if let Ok(f) = val.parse::<f32>() {
+                        p.joystick.deadzone = f.clamp(0.0, 0.35);
+                    }
+                }
+                "joy_response_curve" => {
+                    if let Ok(f) = val.parse::<f32>() {
+                        p.joystick.response_curve = f.clamp(0.0, 2.5);
+                    }
+                }
+                "joy_invert_pitch" => p.joystick.invert_pitch = val == "true",
+                "joy_invert_throttle" => p.joystick.invert_throttle = val == "true",
                 _ => {}
             }
         }
@@ -148,7 +201,14 @@ impl UserProfile {
              total_landings = {}\n\
              max_mach = {:.2}\n\
              max_altitude_ft = {:.0}\n\
-             aircraft_flown = {}\n",
+             aircraft_flown = {}\n\
+             \n\
+             [joystick]\n\
+             joy_enabled = {}\n\
+             joy_deadzone = {:.3}\n\
+             joy_response_curve = {:.3}\n\
+             joy_invert_pitch = {}\n\
+             joy_invert_throttle = {}\n",
             self.profile_name,
             self.callsign,
             self.xplane_dir.display(),
@@ -167,6 +227,11 @@ impl UserProfile {
             self.logbook.max_mach,
             self.logbook.max_altitude_ft,
             self.logbook.aircraft_flown,
+            self.joystick.enabled,
+            self.joystick.deadzone,
+            self.joystick.response_curve,
+            self.joystick.invert_pitch,
+            self.joystick.invert_throttle,
         );
         fs::write(path, content)
     }
@@ -458,5 +523,32 @@ mod tests {
             let livs = discover_liveries(&c172);
             assert!(livs.len() >= 2, "expected liveries for Cessna 172SP, got {:?}", livs);
         }
+    }
+
+    #[test]
+    fn joystick_curve_and_profile_roundtrip() {
+        let cfg = JoystickConfig {
+            enabled: true,
+            deadzone: 0.08,
+            response_curve: 0.5,
+            invert_pitch: true,
+            invert_throttle: false,
+        };
+        assert_eq!(cfg.apply_axis(0.05), 0.0, "inside deadzone must be 0");
+        assert!(
+            cfg.apply_axis(0.5) < 0.5 && cfg.apply_axis(0.5) > 0.2,
+            "exponential curve should soften mid-stick response"
+        );
+        assert!((cfg.apply_axis(-1.0) + 1.0).abs() < 1e-4);
+
+        let tmp = std::env::temp_dir().join("openxplane_test_joystick_profile.toml");
+        let mut p = UserProfile::default();
+        p.joystick = cfg;
+        p.save(&tmp).expect("save joystick profile");
+        let loaded = UserProfile::load_or_default(&tmp);
+        assert!((loaded.joystick.deadzone - 0.08).abs() < 1e-3);
+        assert!((loaded.joystick.response_curve - 0.5).abs() < 1e-3);
+        assert!(loaded.joystick.invert_pitch);
+        let _ = fs::remove_file(&tmp);
     }
 }
