@@ -161,6 +161,12 @@ pub struct SceneRenderer {
     pub scenery_meshes: Vec<GpuMesh>,
     pub scenery_instances: Vec<SceneryInstance>,
     pub aircraft: Option<AircraftRenderable>,
+    /// Glowing green 3D ATC taxi-route guidance ribbon (`Show Taxi Route`)
+    pub active_taxi_route_mesh: Option<GpuMesh>,
+    /// World positions of airport `apt.dat` windsocks for dynamic wind orientation
+    pub windsock_positions: Vec<Vec3>,
+    /// Dynamically oriented orange 3D windsock cones
+    pub windsock_mesh: Option<GpuMesh>,
 }
 
 impl SceneRenderer {
@@ -661,6 +667,9 @@ impl SceneRenderer {
             scenery_meshes: Vec::new(),
             scenery_instances: Vec::new(),
             aircraft: None,
+            active_taxi_route_mesh: None,
+            windsock_positions: Vec::new(),
+            windsock_mesh: None,
         }
     }
 
@@ -810,9 +819,11 @@ impl SceneRenderer {
                     );
                 }
             }
-            // 3D Windsocks (orange/white striped mast & wind cone)
+            // 3D Windsocks (static white mast here; dynamic wind-oriented orange cones updated via `update_windsocks`)
+            self.windsock_positions.clear();
             for ws in &scene.windsocks {
                 let p = Vec3::new(ws.position.x, scene.sample_ground_y_local(ws.position.x, ws.position.z), ws.position.z);
+                self.windsock_positions.push(p);
                 let pole_ring = [
                     p + Vec3::new(-0.08, 0.0, -0.08),
                     p + Vec3::new(0.08, 0.0, -0.08),
@@ -823,17 +834,6 @@ impl SceneRenderer {
                 append_extruded_facade(&mut rwy_mark_verts, &mut rwy_mark_idxs, &pole_ring, 4.8, 0);
                 for v in &mut rwy_mark_verts[start_v..] {
                     v.color = [0.85, 0.86, 0.88, 1.0];
-                }
-                let sock_ring = [
-                    p + Vec3::new(0.0, 4.3, -0.35),
-                    p + Vec3::new(2.6, 4.3, -0.22),
-                    p + Vec3::new(2.6, 4.3, 0.22),
-                    p + Vec3::new(0.0, 4.3, 0.35),
-                ];
-                let sock_v = rwy_mark_verts.len();
-                append_extruded_facade(&mut rwy_mark_verts, &mut rwy_mark_idxs, &sock_ring, 0.55, 0);
-                for v in &mut rwy_mark_verts[sock_v..] {
-                    v.color = [0.98, 0.38, 0.06, 1.0];
                 }
             }
             // 3D Taxiway Signs (yellow/black airport guidance signs along taxiways)
@@ -926,6 +926,86 @@ impl SceneRenderer {
         self.world_meshes.push(self.upload_mesh(
             &carrier_verts,
             &carrier_idxs,
+            self.white_texture_bg.clone(),
+            false,
+        ));
+        self.update_windsocks(210.0, 5.0);
+    }
+
+    /// Build or clear the glowing green 3D ATC taxi-route guidance ribbon (`Show Taxi Route`).
+    pub fn set_active_taxi_route(&mut self, pts: &[Vec3]) {
+        if pts.len() < 2 {
+            self.active_taxi_route_mesh = None;
+            return;
+        }
+        let mut verts = Vec::new();
+        let mut idxs = Vec::new();
+        let green = [0.10, 0.96, 0.28, 1.0];
+        let half_w = 0.85;
+        for seg in pts.windows(2) {
+            let a = seg[0] + Vec3::Y * 0.14;
+            let b = seg[1] + Vec3::Y * 0.14;
+            let d = Vec3::new(b.x - a.x, 0.0, b.z - a.z);
+            let len = d.length();
+            if len < 0.2 {
+                continue;
+            }
+            let right = Vec3::new(-d.z / len, 0.0, d.x / len) * half_w;
+            push_quad(
+                &mut verts,
+                &mut idxs,
+                a - right,
+                a + right,
+                b + right,
+                b - right,
+                green,
+            );
+        }
+        if verts.is_empty() {
+            self.active_taxi_route_mesh = None;
+        } else {
+            self.active_taxi_route_mesh = Some(self.upload_mesh(
+                &verts,
+                &idxs,
+                self.white_texture_bg.clone(),
+                false,
+            ));
+        }
+    }
+
+    /// Reorient & inflate all airport 3D windsocks according to live wind direction & speed.
+    pub fn update_windsocks(&mut self, wind_from_deg: f32, wind_speed_mps: f32) {
+        if self.windsock_positions.is_empty() {
+            self.windsock_mesh = None;
+            return;
+        }
+        let to_rad = (wind_from_deg + 180.0).to_radians();
+        let dir = Vec3::new(to_rad.sin(), 0.0, -to_rad.cos()).normalize_or_zero();
+        let right = Vec3::new(-dir.z, 0.0, dir.x);
+        let inflation = (wind_speed_mps / 7.5).clamp(0.15, 1.0);
+        let sock_len = 2.6 * (0.55 + 0.45 * inflation);
+        let droop_y = (1.0 - inflation) * 1.1;
+
+        let mut verts = Vec::new();
+        let mut idxs = Vec::new();
+        for &p in &self.windsock_positions {
+            let base = p + Vec3::Y * 4.35;
+            let tip = base + dir * sock_len - Vec3::Y * droop_y;
+            let ring = [
+                base - right * 0.34,
+                tip - right * 0.20,
+                tip + right * 0.20,
+                base + right * 0.34,
+            ];
+            let v0 = verts.len();
+            append_extruded_facade(&mut verts, &mut idxs, &ring, 0.52 * inflation.max(0.45), 0);
+            for v in &mut verts[v0..] {
+                v.color = [0.98, 0.38, 0.06, 1.0];
+            }
+        }
+        self.windsock_mesh = Some(self.upload_mesh(
+            &verts,
+            &idxs,
             self.white_texture_bg.clone(),
             false,
         ));
@@ -2470,6 +2550,18 @@ impl SceneRenderer {
                             color: col,
                         });
                         idx += 1;
+                    }
+                }
+                // Draw glowing green 3D ATC taxi-route guidance ribbon & dynamic wind-oriented 3D windsocks
+                for opt_mesh in [&self.active_taxi_route_mesh, &self.windsock_mesh] {
+                    if let Some(m) = opt_mesh.as_ref() {
+                        rpass.set_pipeline(&self.opaque_pipeline);
+                        rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+                        rpass.set_bind_group(1, &self.model_bind_group, &[0]);
+                        rpass.set_bind_group(2, &m.texture_bind_group, &[]);
+                        rpass.set_vertex_buffer(0, m.vertex_buffer.slice(..));
+                        rpass.set_index_buffer(m.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                        rpass.draw_indexed(0..m.num_indices, 0, 0..1);
                     }
                 }
                 if !line_verts.is_empty() {

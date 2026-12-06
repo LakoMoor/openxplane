@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.2.0] - 2026-12-06 (3D ATC Taxi-Route Ribbon, Dynamic Windsocks & Avionic Audio Hooks)
+
+### Added & Improved
+- **Glowing Green 3D ATC Taxi-Route Guidance Ribbon (`xpl-render`, `xpl-app`)**:
+  - Added `SceneRenderer::set_active_taxi_route(&[Vec3])` rendering a live glowing green 3D guidance ribbon along A\* `apt.dat` taxiway nodes whenever ATC issues `Taxi Out (A*)` or `Taxi Gate (A*)` (1:1 X-Plane `Show Taxi Route`), automatically cleared upon Takeoff clearance.
+- **Dynamic Wind-Oriented 3D Windsocks (`xpl-render`, `xpl-app`)**:
+  - Added `SceneRenderer::update_windsocks(wind_from_deg, wind_speed_mps)` dynamically rotating and inflating/drooping all `apt.dat` airport windsocks with live weather changes.
+- **Live Avionic Audio & Telemetry Hooks (`xpl-app`)**:
+  - Wired `play_overspeed_clacker()` on `Vne`/`Mmo` overspeed, `play_gpws_beep()` + `"WINDSHEAR! WINDSHEAR!"` alert on microburst wind shear, `play_ap_disconnect()` on AP Master disengage, plus `Brake Temp °C`, `CG (X, Z)`, and **Microburst / Shear** slider in UI (**71/71 workspace tests passing**).
+
 ## [3.1.0] - 2026-12-06 (Deep 1:1 Fidelity — True `.acf` Geometry & Physics)
 
 ### Added & Improved

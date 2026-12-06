@@ -1319,7 +1319,13 @@ impl OpenXPlaneApp {
             .show(&self.egui_ctx, |ui| {
                 ui.strong("Autopilot");
                 ui.horizontal(|ui| {
+                    let was_ap = self.fdm.autopilot.engaged;
                     ui.checkbox(&mut self.fdm.autopilot.engaged, "AP Master");
+                    if was_ap && !self.fdm.autopilot.engaged {
+                        if let Some(audio) = self.audio.as_mut() {
+                            audio.play_ap_disconnect();
+                        }
+                    }
                     ui.checkbox(&mut self.fdm.autopilot.hdg_hold, "HDG");
                     ui.checkbox(&mut self.fdm.autopilot.nav_track, "NAV");
                     ui.checkbox(&mut self.fdm.autopilot.alt_hold, "ALT");
@@ -1361,14 +1367,22 @@ impl OpenXPlaneApp {
                     egui::Slider::new(&mut self.fdm.weather.time_of_day_hours, 5.0..=20.0)
                         .text("Time (hr)"),
                 );
-                ui.add(
+                let wind_spd_r = ui.add(
                     egui::Slider::new(&mut self.fdm.weather.wind_speed_mps, 0.0..=25.0)
                         .text("Wind m/s"),
                 );
-                ui.add(
+                let wind_dir_r = ui.add(
                     egui::Slider::new(&mut self.fdm.weather.wind_from_deg, 0.0..=360.0)
                         .text("Wind From°"),
                 );
+                if wind_spd_r.changed() || wind_dir_r.changed() {
+                    if let Some(renderer) = self.renderer.as_mut() {
+                        renderer.update_windsocks(
+                            self.fdm.weather.wind_from_deg,
+                            self.fdm.weather.wind_speed_mps,
+                        );
+                    }
+                }
                 ui.add(
                     egui::Slider::new(&mut self.fdm.weather.precipitation, 0.0..=1.0)
                         .text("Rain / Snow"),
@@ -1376,6 +1390,10 @@ impl OpenXPlaneApp {
                 ui.add(
                     egui::Slider::new(&mut self.fdm.weather.turbulence, 0.0..=1.0)
                         .text("Turbulence"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.fdm.weather.microburst_intensity, 0.0..=1.0)
+                        .text("Microburst / Shear"),
                 );
                 ui.add(
                     egui::Slider::new(&mut self.fdm.weather.visibility_m, 400.0..=35_000.0)
@@ -1898,13 +1916,22 @@ impl OpenXPlaneApp {
                                 .first()
                                 .map(|r| r.end1)
                                 .unwrap_or(Vec3::ZERO);
-                            let route = self
+                            let res = self
                                 .runway_scene
-                                .compute_taxi_route_local(self.fdm.state.position_m, goal)
-                                .map(|(r, _)| r);
-                            self.atc.request_taxi_out(route);
+                                .compute_taxi_route_local(self.fdm.state.position_m, goal);
+                            if let Some((route, pts)) = res {
+                                if let Some(renderer) = self.renderer.as_mut() {
+                                    renderer.set_active_taxi_route(&pts);
+                                }
+                                self.atc.request_taxi_out(Some(route));
+                            } else {
+                                self.atc.request_taxi_out(None);
+                            }
                         }
                         if ui.button("Takeoff").clicked() {
+                            if let Some(renderer) = self.renderer.as_mut() {
+                                renderer.set_active_taxi_route(&[]);
+                            }
                             self.atc.request_takeoff();
                         }
                         if ui.button("Departure").clicked() {
@@ -1923,11 +1950,17 @@ impl OpenXPlaneApp {
                                 .first()
                                 .map(|g| g.position)
                                 .unwrap_or(Vec3::ZERO);
-                            let route = self
+                            let res = self
                                 .runway_scene
-                                .compute_taxi_route_local(self.fdm.state.position_m, goal)
-                                .map(|(r, _)| r);
-                            self.atc.request_taxi_in(route);
+                                .compute_taxi_route_local(self.fdm.state.position_m, goal);
+                            if let Some((route, pts)) = res {
+                                if let Some(renderer) = self.renderer.as_mut() {
+                                    renderer.set_active_taxi_route(&pts);
+                                }
+                                self.atc.request_taxi_in(Some(route));
+                            } else {
+                                self.atc.request_taxi_in(None);
+                            }
                         }
                     });
                     egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
@@ -1999,11 +2032,12 @@ impl OpenXPlaneApp {
                     });
                     ui.separator();
                     ui.monospace(format!(
-                        "Bus: {:.1} V | Hyd: {:.0} PSI | N2: {:.0}% | EGT: {:.0}°C | {}",
+                        "Bus: {:.1} V | Hyd: {:.0} PSI | Brk: {:.0}°C | CG: ({:+.2}, {:+.2})m | {}",
                         self.fdm.systems.bus_volts,
                         self.fdm.systems.hydraulic_psi,
-                        self.fdm.state.n2_pct,
-                        self.fdm.state.egt_c,
+                        self.fdm.state.brake_temp_c,
+                        self.fdm.state.cg_shift_x_m,
+                        self.fdm.state.cg_shift_z_m,
                         if self.fdm.systems.engine_running { "RUNNING" } else { "STOPPED" }
                     ));
                     ui.separator();
@@ -2998,6 +3032,13 @@ impl ApplicationHandler for OpenXPlaneApp {
                         radial_vel_mps: 0.0,
                         reverse_thrust: self.controls.reverse_thrust,
                     });
+                    if self.fdm.state.overspeed_warning {
+                        audio.play_overspeed_clacker();
+                    }
+                    if self.fdm.state.windshear_warning {
+                        audio.play_gpws_beep();
+                        self.gpws_callout = "WINDSHEAR! WINDSHEAR!".to_string();
+                    }
                 }
 
                 let (raw_input, scale_factor, width, height) = {
