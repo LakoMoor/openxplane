@@ -31,7 +31,7 @@ use xpl_formats::{
 use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan, XplaneUdpBridge};
 use xpl_render::{
     append_runway_lighting_lines, carrier_deck_y_at, save_animated_gif, SceneRenderer,
-    CARRIER_DECK_POS,
+    TrafficAircraftInstance, CARRIER_DECK_POS,
 };
 use xpl_world::RunwayScene;
 use xpl_xplm::{inspect_xpl_plugins, LoadedPluginInfo, PluginStatus, XluaRuntime, XplmCatalog};
@@ -3482,6 +3482,10 @@ impl ApplicationHandler for OpenXPlaneApp {
                             }
                             _ => {}
                         }
+                    } else if !self.egui_ctx.is_pointer_over_area() {
+                        if let Some(renderer) = self.renderer.as_mut() {
+                            renderer.fov_deg = (renderer.fov_deg - scroll_y * 3.0).clamp(28.0, 95.0);
+                        }
                     }
                 }
             }
@@ -3953,31 +3957,28 @@ impl ApplicationHandler for OpenXPlaneApp {
                     debug_lines.push((w.0 .0, w.1 .0, col));
                     debug_lines.push((w.0 .1, w.1 .1, col));
                 }
-                // Render remote multiplayer peers & live AI Traffic aircraft in 3D space
+                // Build shaded 3D airliner & GA traffic instances for AI, Multiplayer, VATSIM & XPLM 3.0
+                let mut traffic_3d: Vec<TrafficAircraftInstance> = Vec::new();
                 if self.ai_traffic.enabled {
                     for ai in &self.ai_traffic.aircraft {
-                        let p = ai.position_m;
-                        let r = ai.orientation;
-                        let span = if ai.is_heavy { 24.0 } else { 6.0 };
-                        let len = if ai.is_heavy { 26.0 } else { 4.5 };
-                        let col = [0.98, 0.92, 0.72, 1.0];
-                        debug_lines.push((p + r * Vec3::new(-span, 0.0, 0.0), p + r * Vec3::new(span, 0.0, 0.0), col));
-                        debug_lines.push((p + r * Vec3::new(0.0, 0.0, -len), p + r * Vec3::new(0.0, 0.0, len), col));
-                        debug_lines.push((p + r * Vec3::new(-span, 0.0, 0.0), p + r * Vec3::new(-span, 2.0, 0.0), [1.0, 0.15, 0.15, 1.0]));
-                        debug_lines.push((p + r * Vec3::new(span, 0.0, 0.0), p + r * Vec3::new(span, 2.0, 0.0), [0.15, 1.0, 0.35, 1.0]));
+                        traffic_3d.push(TrafficAircraftInstance {
+                            position: ai.position_m,
+                            orientation: ai.orientation,
+                            is_heavy: ai.is_heavy,
+                            livery_color: [0.14, 0.44, 0.82, 1.0],
+                        });
                     }
                 }
                 if let Some(mp) = self.mp_client.as_ref() {
                     for peer in mp.peers.values() {
-                        let p = peer.position_m;
-                        let r = peer.orientation;
-                        let col = [0.22, 0.78, 1.0, 1.0];
-                        debug_lines.push((p + r * Vec3::new(-5.5, 0.0, 0.0), p + r * Vec3::new(5.5, 0.0, 0.0), col));
-                        debug_lines.push((p + r * Vec3::new(0.0, 0.0, -3.5), p + r * Vec3::new(0.0, 0.0, 4.5), col));
-                        debug_lines.push((p + r * Vec3::new(0.0, 0.0, 4.2), p + r * Vec3::new(0.0, 1.8, 4.5), col));
+                        traffic_3d.push(TrafficAircraftInstance {
+                            position: peer.position_m,
+                            orientation: peer.orientation,
+                            is_heavy: false,
+                            livery_color: [0.22, 0.78, 1.0, 1.0],
+                        });
                     }
                 }
-                // Render live VATSIM online pilots within 40 NM in 3D space
                 if let Some(v) = self.vatsim.as_ref() {
                     for pilot in v.pilots.values() {
                         let p = self.runway_scene.projection.latlon_to_local(
@@ -3991,27 +3992,31 @@ impl ApplicationHandler for OpenXPlaneApp {
                         let r = Quat::from_rotation_y(-pilot.heading_deg.to_radians())
                             * Quat::from_rotation_x(pilot.pitch_deg.to_radians())
                             * Quat::from_rotation_z(-pilot.bank_deg.to_radians());
-                        let col = [0.35, 0.92, 1.0, 1.0];
-                        debug_lines.push((p + r * Vec3::new(-18.0, 0.0, 0.0), p + r * Vec3::new(18.0, 0.0, 0.0), col));
-                        debug_lines.push((p + r * Vec3::new(0.0, 0.0, -18.0), p + r * Vec3::new(0.0, 0.0, 20.0), col));
-                        debug_lines.push((p + r * Vec3::new(-18.0, 0.0, 0.0), p + r * Vec3::new(-18.0, 1.8, 0.0), [1.0, 0.15, 0.15, 1.0]));
-                        debug_lines.push((p + r * Vec3::new(18.0, 0.0, 0.0), p + r * Vec3::new(18.0, 1.8, 0.0), [0.15, 1.0, 0.35, 1.0]));
+                        traffic_3d.push(TrafficAircraftInstance {
+                            position: p,
+                            orientation: r,
+                            is_heavy: true,
+                            livery_color: [0.16, 0.72, 0.94, 1.0],
+                        });
                     }
                 }
-                // Render active XPLM 3.0 plugin 3D object instances (xPilot / Swift / BetterPushback)
                 for inst in xpl_xplm::list_plugin_instances() {
                     let p = Vec3::new(inst.pos.x, inst.pos.y, inst.pos.z);
                     let r = Quat::from_rotation_y(-inst.pos.heading.to_radians())
                         * Quat::from_rotation_x(inst.pos.pitch.to_radians())
                         * Quat::from_rotation_z(-inst.pos.roll.to_radians());
-                    let col = [0.98, 0.72, 0.25, 1.0];
-                    debug_lines.push((p + r * Vec3::new(-14.0, 0.0, 0.0), p + r * Vec3::new(14.0, 0.0, 0.0), col));
-                    debug_lines.push((p + r * Vec3::new(0.0, 0.0, -14.0), p + r * Vec3::new(0.0, 0.0, 16.0), col));
+                    traffic_3d.push(TrafficAircraftInstance {
+                        position: p,
+                        orientation: r,
+                        is_heavy: true,
+                        livery_color: [0.96, 0.62, 0.16, 1.0],
+                    });
                 }
 
                 if let (Some(surface), Some(renderer)) =
                     (self.surface.as_ref(), self.renderer.as_mut())
                 {
+                    renderer.set_traffic_aircraft(&traffic_3d);
                     // Live GPWS altitude & sink-rate callouts + Procedural Audio Alerts + Logbook tracking
                     let agl_ft = self.fdm.state.altitude_agl_m() / 0.3048;
                     let alt_msl_ft = self.fdm.state.altitude_msl_ft(self.runway_scene.elevation_m);

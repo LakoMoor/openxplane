@@ -2,6 +2,14 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [4.1.0] - 2026-12-06 (Shaded 3D Traffic Aircraft Meshes & Scroll-Wheel FOV Zoom)
+
+### Added & Improved
+- **Real Shaded 3D Airliner & GA Traffic Meshes (`xpl-render`, `xpl-app`)**:
+  - Replaced stick-wireframe AI / Multiplayer / VATSIM / XPLM 3.0 aircraft with batched 3D shaded airliner & GA meshes (`TrafficAircraftInstance`, fuselage, swept wings, tailfin, underwing nacelles) + HDR wingtip nav & beacon lights (+1 test `traffic_3d_meshes_build_valid_geometry`).
+- **Scroll-Wheel Camera FOV Zoom (`28°..95°`) Synced with 3D Cockpit Raycasting (`xpl-render`, `xpl-app`)**:
+  - Added `SceneRenderer::fov_deg` synchronized across both perspective rendering and `pick_cockpit_manipulator` so 3D cockpit clicks remain pixel-accurate at every zoom level (**82/82 workspace tests passing**).
+
 ## [4.0.0] - 2026-12-06 (SimBrief `.fms` Flight Plans, Live X-Plane UDP :49000 / ForeFlight :49002 & XPLM Geo C-ABI)
 
 ### Added & Improved

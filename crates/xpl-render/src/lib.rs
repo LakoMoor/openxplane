@@ -169,6 +169,21 @@ pub struct SceneRenderer {
     pub windsock_mesh: Option<GpuMesh>,
     /// Live 3D particle system (touchdown tire smoke, FL280 contrails, wingtip vortices)
     pub particles: ParticleSystem,
+    /// Dynamic vertical camera FOV in degrees (28°..95°, synced with 3D cockpit raycasting)
+    pub fov_deg: f32,
+    /// Batched shaded 3D meshes for AI, VATSIM, Multiplayer & XPLM 3.0 traffic aircraft
+    traffic_mesh: Option<GpuMesh>,
+    /// HDR nav & beacon light halos for active 3D traffic aircraft
+    traffic_lights: Vec<(Vec3, f32, [f32; 4])>,
+}
+
+/// Live 3D traffic aircraft pose (AI, VATSIM online pilots, Multiplayer, XPLM 3.0 instances).
+#[derive(Debug, Clone, Copy)]
+pub struct TrafficAircraftInstance {
+    pub position: Vec3,
+    pub orientation: Quat,
+    pub is_heavy: bool,
+    pub livery_color: [f32; 4],
 }
 
 #[derive(Debug, Clone)]
@@ -748,6 +763,9 @@ impl SceneRenderer {
             windsock_positions: Vec::new(),
             windsock_mesh: None,
             particles: ParticleSystem::default(),
+            fov_deg: 58.0,
+            traffic_mesh: None,
+            traffic_lights: Vec::new(),
         }
     }
 
@@ -1087,6 +1105,27 @@ impl SceneRenderer {
             self.white_texture_bg.clone(),
             false,
         ));
+    }
+
+    /// Update batched 3D shaded airliner/GA meshes & HDR nav/beacon lights for AI, VATSIM & XPLM traffic.
+    pub fn set_traffic_aircraft(&mut self, list: &[TrafficAircraftInstance]) {
+        if list.is_empty() {
+            self.traffic_mesh = None;
+            self.traffic_lights.clear();
+            return;
+        }
+        let (verts, idxs, lights) = build_traffic_aircraft_geometry(list);
+        self.traffic_lights = lights;
+        if verts.is_empty() {
+            self.traffic_mesh = None;
+        } else {
+            self.traffic_mesh = Some(self.upload_mesh(
+                &verts,
+                &idxs,
+                self.white_texture_bg.clone(),
+                false,
+            ));
+        }
     }
 
     /// Rebuild only the DSF terrain mesh (`world_meshes[0]`) centered around `(center_x, center_z)`
@@ -1997,7 +2036,12 @@ impl SceneRenderer {
         let ndc_x = (2.0 * px / w) - 1.0;
         let ndc_y = 1.0 - (2.0 * py / h);
 
-        let proj = Mat4::perspective_rh(58.0_f32.to_radians(), w / h, 0.25, 45_000.0);
+        let proj = Mat4::perspective_rh(
+            self.fov_deg.clamp(28.0, 95.0).to_radians(),
+            w / h,
+            0.25,
+            45_000.0,
+        );
         let view = Mat4::look_at_rh(camera_pos, camera_target, Vec3::Y);
         let inv_vp = (proj * view).inverse();
 
@@ -2146,7 +2190,12 @@ impl SceneRenderer {
         screen_descriptor: &egui_wgpu::ScreenDescriptor,
     ) {
         let aspect = (self.config.width as f32) / (self.config.height.max(1) as f32);
-        let proj = Mat4::perspective_rh(58.0_f32.to_radians(), aspect, 0.25, 45_000.0);
+        let proj = Mat4::perspective_rh(
+            self.fov_deg.clamp(28.0, 95.0).to_radians(),
+            aspect,
+            0.25,
+            45_000.0,
+        );
         let view = Mat4::look_at_rh(camera_pos, camera_target, Vec3::Y);
         let view_proj = proj * view;
 
@@ -2641,8 +2690,12 @@ impl SceneRenderer {
                     ];
                     push_glow_quad(&mut glow_verts, p.pos, p.size_m, col);
                 }
-                // Draw glowing green 3D ATC taxi-route guidance ribbon & dynamic wind-oriented 3D windsocks
-                for opt_mesh in [&self.active_taxi_route_mesh, &self.windsock_mesh] {
+                // 3D Traffic HDR nav & beacon lights
+                for &(pos, rad, col) in &self.traffic_lights {
+                    push_glow_quad(&mut glow_verts, pos, rad, col);
+                }
+                // Draw glowing green 3D ATC taxi-route guidance ribbon, dynamic windsocks & 3D traffic aircraft
+                for opt_mesh in [&self.active_taxi_route_mesh, &self.windsock_mesh, &self.traffic_mesh] {
                     if let Some(m) = opt_mesh.as_ref() {
                         rpass.set_pipeline(&self.opaque_pipeline);
                         rpass.set_bind_group(0, &self.camera_bind_group, &[]);
@@ -4019,9 +4072,140 @@ fn append_aircraft_carrier_mesh(verts: &mut Vec<Vertex>, idxs: &mut Vec<u32>, ce
     }
 }
 
+type TrafficLight = (Vec3, f32, [f32; 4]);
+
+/// Build shaded 3D airliner & GA meshes + wingtip nav/beacon HDR light positions for traffic aircraft.
+fn build_traffic_aircraft_geometry(
+    list: &[TrafficAircraftInstance],
+) -> (Vec<Vertex>, Vec<u32>, Vec<TrafficLight>) {
+    let mut verts = Vec::with_capacity(list.len() * 144);
+    let mut idxs = Vec::with_capacity(list.len() * 216);
+    let mut lights = Vec::with_capacity(list.len() * 3);
+
+    let mut push_oriented_box = |base: Vec3, rot: Quat, local_c: Vec3, half: Vec3, col: [f32; 4]| {
+        let faces: [([Vec3; 4], Vec3); 6] = [
+            (
+                [
+                    Vec3::new(-half.x, half.y, -half.z),
+                    Vec3::new(half.x, half.y, -half.z),
+                    Vec3::new(half.x, half.y, half.z),
+                    Vec3::new(-half.x, half.y, half.z),
+                ],
+                Vec3::Y,
+            ),
+            (
+                [
+                    Vec3::new(-half.x, -half.y, half.z),
+                    Vec3::new(half.x, -half.y, half.z),
+                    Vec3::new(half.x, -half.y, -half.z),
+                    Vec3::new(-half.x, -half.y, -half.z),
+                ],
+                Vec3::NEG_Y,
+            ),
+            (
+                [
+                    Vec3::new(half.x, -half.y, -half.z),
+                    Vec3::new(half.x, -half.y, half.z),
+                    Vec3::new(half.x, half.y, half.z),
+                    Vec3::new(half.x, half.y, -half.z),
+                ],
+                Vec3::X,
+            ),
+            (
+                [
+                    Vec3::new(-half.x, -half.y, half.z),
+                    Vec3::new(-half.x, -half.y, -half.z),
+                    Vec3::new(-half.x, half.y, -half.z),
+                    Vec3::new(-half.x, half.y, half.z),
+                ],
+                Vec3::NEG_X,
+            ),
+            (
+                [
+                    Vec3::new(-half.x, -half.y, -half.z),
+                    Vec3::new(half.x, -half.y, -half.z),
+                    Vec3::new(half.x, half.y, -half.z),
+                    Vec3::new(-half.x, half.y, -half.z),
+                ],
+                Vec3::NEG_Z,
+            ),
+            (
+                [
+                    Vec3::new(half.x, -half.y, half.z),
+                    Vec3::new(-half.x, -half.y, half.z),
+                    Vec3::new(-half.x, half.y, half.z),
+                    Vec3::new(half.x, half.y, half.z),
+                ],
+                Vec3::Z,
+            ),
+        ];
+        for (corners, n_local) in faces {
+            let v0 = verts.len() as u32;
+            let n_w = (rot * n_local).normalize_or_zero().to_array();
+            for c in corners {
+                let p_w = base + rot * (local_c + c);
+                verts.push(Vertex {
+                    position: p_w.to_array(),
+                    normal: n_w,
+                    uv: [0.5, 0.5],
+                    color: col,
+                });
+            }
+            idxs.extend_from_slice(&[v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3]);
+        }
+    };
+
+    for ac in list {
+        let s = if ac.is_heavy { 1.0 } else { 0.30 };
+        let body_col = [0.92, 0.94, 0.97, 1.0];
+        let wing_col = [0.76, 0.79, 0.84, 1.0];
+        let tail_col = ac.livery_color;
+        // Fuselage
+        push_oriented_box(ac.position, ac.orientation, Vec3::ZERO, Vec3::new(2.0 * s, 2.1 * s, 18.0 * s), body_col);
+        // Main Wings
+        push_oriented_box(ac.position, ac.orientation, Vec3::new(0.0, -0.3 * s, 1.5 * s), Vec3::new(17.5 * s, 0.32 * s, 2.8 * s), wing_col);
+        // Horizontal Stabilizer
+        push_oriented_box(ac.position, ac.orientation, Vec3::new(0.0, 0.5 * s, 16.0 * s), Vec3::new(6.2 * s, 0.22 * s, 1.6 * s), wing_col);
+        // Vertical Tailfin (painted in airline/livery color)
+        push_oriented_box(ac.position, ac.orientation, Vec3::new(0.0, 4.2 * s, 15.6 * s), Vec3::new(0.28 * s, 3.6 * s, 2.4 * s), tail_col);
+        if ac.is_heavy {
+            // Twin underwing turbofan nacelles
+            push_oriented_box(ac.position, ac.orientation, Vec3::new(-6.2, -1.6, 0.2), Vec3::new(1.1, 1.1, 2.4), tail_col);
+            push_oriented_box(ac.position, ac.orientation, Vec3::new(6.2, -1.6, 0.2), Vec3::new(1.1, 1.1, 2.4), tail_col);
+        }
+        // HDR Wingtip Nav Lights (Port Red, Starboard Green) + Top Red Beacon
+        let span = 17.6 * s;
+        lights.push((ac.position + ac.orientation * Vec3::new(-span, 0.0, 1.5 * s), 1.4 * s.max(0.5), [1.0, 0.14, 0.12, 1.0]));
+        lights.push((ac.position + ac.orientation * Vec3::new(span, 0.0, 1.5 * s), 1.4 * s.max(0.5), [0.14, 1.0, 0.32, 1.0]));
+        lights.push((ac.position + ac.orientation * Vec3::new(0.0, 2.4 * s, 0.0), 1.6 * s.max(0.5), [1.0, 0.18, 0.10, 0.9]));
+    }
+    (verts, idxs, lights)
+}
+
 #[cfg(test)]
 mod particle_tests {
     use super::*;
+
+    #[test]
+    fn traffic_3d_meshes_build_valid_geometry() {
+        let list = vec![
+            TrafficAircraftInstance {
+                position: Vec3::new(100.0, 300.0, -500.0),
+                orientation: Quat::IDENTITY,
+                is_heavy: true,
+                livery_color: [0.12, 0.45, 0.85, 1.0],
+            },
+            TrafficAircraftInstance {
+                position: Vec3::new(-80.0, 120.0, 200.0),
+                orientation: Quat::IDENTITY,
+                is_heavy: false,
+                livery_color: [0.85, 0.22, 0.18, 1.0],
+            },
+        ];
+        let (v, i, lights) = build_traffic_aircraft_geometry(&list);
+        assert!(v.len() >= 200 && i.len() >= 300, "expected full 3D aircraft geometry");
+        assert_eq!(lights.len(), 6, "expected 3 nav/beacon lights per traffic aircraft");
+    }
 
     #[test]
     fn particle_system_spawn_decay_and_bounds() {
