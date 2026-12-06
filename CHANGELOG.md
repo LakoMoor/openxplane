@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.8.0] - 2026-12-06 (Playability Polish, Instant Flight Scenarios, Website & README Refresh)
+
+### Added & Improved
+- **Instant 1-Click Flight Scenarios (`xpl-app`)**:
+  - Added **Final ILS (3 NM)** (spawns airborne on 3° glideslope aligned with active runway, gear down, flaps 50%) and **Cruise 5,000 ft** instant presets right in the Launcher Location card alongside **Active RWY**.
+- **True Simulation Pause (`P`) & Landing Rate (FPM) Grades (`xpl-app`)**:
+  - `P` now cleanly pauses/resumes flight physics with a sleek `⏸ PAUSED` banner (`Shift+P` toggles 60-second Flight Replay).
+  - Every touchdown displays a 5.5-second **Landing Rate Grade Banner** (`BUTTER LANDING!`, `SMOOTH`, `FIRM`, `HARD` with exact `fpm`).
+- **Updated GitHub Pages Website (`docs/index.html`) & `README.md`**:
+  - Refreshed hero telemetry, 10-crate architecture summary, `v1.0 → v3.8` roadmap, 1:1 X-Plane keyboard controls table, and Feature Parity Matrix (**78/78 workspace tests passing**).
+
 ## [3.7.0] - 2026-12-06 (XPLM 3.0 SDK for Mods, XLua Arrays & 1:1 Flight-Envelope Validation)
 
 ### Added & Improved

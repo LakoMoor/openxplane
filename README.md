@@ -107,17 +107,17 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix
+## 🧭 Feature & Parity Matrix (`v3.8.0` — 78/78 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
-| **Launcher, Profiles & Mods** | `xpl-config`, `xpl-app` | ✅ Done | openOMSI-style Launcher, `openxplane.toml` profiles, `scenery_packs.ini` catalog, recursive `Aircraft/` & per-aircraft `liveries/` discovery |
-| **Native X-Plane 10 Formats** | `xpl-formats` | ✅ Done | `.afl` v900, `.acf` v1004, OBJ8 (`ANIM_*`, `ATTR_manip_*`, `.dds`, Latin-1/CR safe), `apt.dat` v1050, 7z `.dsf` (DEM + `OBJT` + `POLY` + `NET`), `library.txt` (15,905 assets), `.fac`/`.for`, `earth_nav/fix/awy.dat` |
-| **6-DOF Blade-Element FDM** | `xpl-fdm` | ✅ Done | Real `.afl` Cl/Cd/Cm polars, Piston / Turboprop / Multi-Engine Jet (`B747-400`) / Helicopter (`Bell 206`), Retractable Gear, Speedbrakes, Ground Effect, Electrical/APU/Starter/Hydraulics, Failures, 60s Replay |
-| **Interactive 3D Cockpit** | `xpl-render`, `xpl-app` | ✅ Done | Möller–Trumbore `ATTR_manip_*` raycasting + live dynamic `Panel.png` Six-Pack, Garmin GNS 430 moving-map GPS & red LED radio stack |
-| **3D World & Night Lighting** | `xpl-world`, `xpl-render` | ✅ Done | Multi-tile 1°×1° DSF streaming, `.dds` terrain & `rway_pave.dds` runways, `*_LIT` emissive night shader, 66 `.fac` + 742 autogen buildings, 4,500 `.for` trees, volumetric `cloud_puff0.png` clouds, runway/PAPI lights |
-| **IFR, ATC & X-Plane UI** | `xpl-app` | ✅ Done | X-Plane 10 menu bar, **Local Map (`M`)**, **Coupled ILS LOC+GS Autoland**, **Radio Stack & ATC**, **Weight & Balance**, **Equipment Failures**, **Flight Replay (`P`)**, **Airfoil Polar Inspector** |
-| **Multiplayer, Audio & XPLM** | `xpl-net`, `xpl-audio`, `xpl-xplm` | ✅ Done | Native `OXPL` v1 UDP multiplayer, `rodio` WAV engine audio, XPLM 2.10 C-ABI (`DataRefs.txt` 4,095 + `Commands.txt` 1,307 + POSIX `dlopen` `.xpl` loader) |
+| **openOMSI + XP11 UI & Controls** | `xpl-config`, `xpl-app` | ✅ Done | 4-Card Flight Configuration Launcher (search, liveries, Cold & Dark, RWY/Gate, **Final ILS 3 NM / Cruise 5,000 ft** instant scenarios, live `scenery_packs.ini` toggles), auto-hiding XP11 menu bar, 1:1 XP keyboard (`F1/F2`, `F5/F6`, `1/2`, `3/4`, `[/]`, `Shift+9/4/8/5`, `Ctrl+Numpad 0..9` persistent Quick-Look, `P` Pause), Landing Rate FPM grades |
+| **Native X-Plane 10/11 Formats** | `xpl-formats` | ✅ Done | `.afl` v900, `.acf` v1004 (true `_part/0..7` 3D engine coords, per-element wing twist `_incid_el`, `Vne/Vfe/Mmo`, multi-tank fuel), OBJ8 (`ANIM_*`, `ATTR_manip_*`, `LIGHT_NAMED/CUSTOM`, `.dds`), `apt.dat` v1050 (`120`/`18`/`19`/`20` + `1201/1202` ATC taxi graph & A\*), `lights.txt`, 7z `.dsf`, `library.txt`, `.fac`/`.for`, `earth_nav/fix/awy.dat` |
+| **1:1 6-DOF Blade-Element FDM** | `xpl-fdm` | ✅ Done | Independent per-engine `[0..7]` 3D lever-arm physics, Blade-Element Prop (`J`, $\eta(J)$, P-factor, counter-rotating torque, feathering), multi-tank 3D CG lateral/longitudinal balance, Cabin Pressurization & Hypoxia, Carbon Brake Thermal Fade, `Vne/Mmo/Vfe` limits, Microburst Wind Shear, progressive oleo struts, Helicopters, VTOL, Seaplanes, Gliders & Space Shuttle |
+| **Interactive 3D Cockpit & Glass** | `xpl-render`, `xpl-app` | ✅ Done | 1:1 hover cursors & `ATTR_manip_*` raycasting, live vector PFD (FD crossbars + ILS LOC/GS), ND (HDG bug), B747 3D FMC CDU, Zibo 737-800X 6-display `Panel_LIT` dimming & visible 3D yokes |
+| **3D World, Water & Particles** | `xpl-world`, `xpl-render` | ✅ Done | 2-cascade CSM shadows (`4096×4096` + `2048×2048` 16-tap PCF), 2-octave animated Puget Sound water & sun glitter, HDR light halos, glowing green 3D ATC A\* taxi-route ribbon, wind-oriented 3D windsocks, windshield rain/lightning/wipers, 3D particles (touchdown tire smoke, FL280 contrails, wingtip vortices) |
+| **IFR, VNAV, ATC & Failures** | `xpl-fdm`, `xpl-app` | ✅ Done | Full ATC lifecycle (`Delivery → Ground A* Taxi → Tower → Departure → ILS → Gate`), FMS **VNAV & Top-of-Descent (T/D)**, Coupled ILS Autoland, Per-Tank Weight & Balance, Expanded Equipment Failures (`ENG 1..N`, Packs, Pitot, Flaps) |
+| **VATSIM, Audio, HOTAS & XPLM 3.0** | `xpl-net`, `xpl-audio`, `xpl-xplm` | ✅ Done | Native pure-Rust **VATSIM / IVAO FSD** TCP client (32-bit PBH, `$FP`, `#TM`, Mode C/IDENT), ForeFlight `XGPS/XATT` & X-Plane UDP (`DATA`/`RREF`/`DREF`/`CMND`), 5-channel 3D spatial audio (Doppler/wind/rain/roll), macOS `IOKit` USB HID HOTAS, **XPLM 3.0 C-ABI** (arrays + object instancing) & embedded pure-Rust **XLua** engine (12 Zibo scripts, 487 commands) |
 
 ---
 

@@ -134,6 +134,8 @@ struct OpenXPlaneApp {
     vatsim_mode_c: bool,
     launcher_search: String,
     launcher_cold_dark: bool,
+    sim_paused: bool,
+    landing_banner: Option<(String, Instant)>,
     show_rendering_options: bool,
     show_logbook: bool,
     show_ground_services: bool,
@@ -382,6 +384,8 @@ impl OpenXPlaneApp {
             vatsim_mode_c: true,
             launcher_search: String::new(),
             launcher_cold_dark: false,
+            sim_paused: false,
+            landing_banner: None,
             show_rendering_options: false,
             show_logbook: false,
             show_ground_services: false,
@@ -516,6 +520,64 @@ impl OpenXPlaneApp {
             self.orbit_angle += 0.35 * dt;
         }
         self.controls.canopy_open = approach(self.controls.canopy_open, self.canopy_target, 1.2 * dt);
+    }
+
+    /// Spawn airborne 3 NM on 3° ILS Final Approach aligned with the active runway.
+    fn spawn_final_approach_3nm(&mut self) {
+        let (rwy_end1, hdg_rad) = self.runway_scene.primary_spawn();
+        let fwd = Vec3::new(hdg_rad.sin(), 0.0, -hdg_rad.cos()).normalize_or_zero();
+        let dist_m = 5556.0; // 3.0 NM
+        let alt_agl_m = dist_m * 3.0_f32.to_radians().tan(); // ~291 m (~955 ft)
+        let app_speed = if self.acf.engine_kind == xpl_formats::EngineKind::Jet {
+            72.0 // ~140 kt
+        } else {
+            36.0 // ~70 kt
+        };
+        self.fdm.reset_on_runway(rwy_end1 - fwd * dist_m, hdg_rad, alt_agl_m);
+        self.fdm.state.position_m.y = alt_agl_m;
+        self.fdm.state.velocity_world = fwd * app_speed;
+        self.fdm.state.on_ground = false;
+        self.fdm.n1_pct = 58.0;
+        self.controls.throttle = 0.45;
+        self.controls.flaps = 0.5;
+        self.controls.gear_down = true;
+        self.controls.brakes = 0.0;
+        self.fdm.autopilot.engaged = false;
+        self.in_launcher = false;
+        self.camera_mode = CameraMode::Cockpit;
+        self.status_msg = format!(
+            "Final Approach 3 NM to {} ({:.0} kt, 3° GS)",
+            self.runway_scene.airport_icao,
+            app_speed * 1.943_844
+        );
+    }
+
+    /// Spawn airborne in level cruise at 5,000 ft AGL over the airport.
+    fn spawn_cruise_5000ft(&mut self) {
+        let (rwy_end1, hdg_rad) = self.runway_scene.primary_spawn();
+        let fwd = Vec3::new(hdg_rad.sin(), 0.0, -hdg_rad.cos()).normalize_or_zero();
+        let alt_m = 1524.0; // 5,000 ft
+        let cruise_spd = if self.acf.engine_kind == xpl_formats::EngineKind::Jet {
+            128.0 // ~250 kt
+        } else {
+            58.0 // ~112 kt
+        };
+        self.fdm.reset_on_runway(rwy_end1, hdg_rad, alt_m);
+        self.fdm.state.position_m.y = alt_m;
+        self.fdm.state.velocity_world = fwd * cruise_spd;
+        self.fdm.state.on_ground = false;
+        self.fdm.n1_pct = 78.0;
+        self.controls.throttle = 0.72;
+        self.controls.flaps = 0.0;
+        self.controls.gear_down = false;
+        self.controls.brakes = 0.0;
+        self.in_launcher = false;
+        self.camera_mode = CameraMode::Cockpit;
+        self.status_msg = format!(
+            "Airborne Cruise 5,000 ft over {} ({:.0} kt)",
+            self.runway_scene.airport_icao,
+            cruise_spd * 1.943_844
+        );
     }
 
     fn compute_camera(&self) -> (Vec3, Vec3) {
@@ -675,6 +737,7 @@ impl OpenXPlaneApp {
         // openOMSI + X-Plane 11 4-Card Flight Configuration Launcher
         if self.in_launcher {
             let mut livery_changed = false;
+            let mut quick_scenario: u8 = 0;
             egui::Window::new("OpenXPlane — Flight Configuration")
                 .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .default_width(860.0)
@@ -866,7 +929,14 @@ impl OpenXPlaneApp {
                                         if ui.small_button("Active RWY").clicked() {
                                             let (xz, hdg) = self.runway_scene.primary_spawn();
                                             self.fdm.reset_on_runway(xz, hdg, 0.0);
-                                            self.status_msg = "Spawned on Active Runway".to_string();
+                                            self.controls.brakes = 0.0;
+                                            self.status_msg = "Spawned on Active Runway (Ready for Takeoff)".to_string();
+                                        }
+                                        if ui.small_button("Final ILS (3 NM)").clicked() {
+                                            quick_scenario = 1;
+                                        }
+                                        if ui.small_button("Cruise 5,000 ft").clicked() {
+                                            quick_scenario = 2;
                                         }
                                         for g in self.runway_scene.gates.iter().take(16) {
                                             if ui.small_button(&g.name).clicked() {
@@ -966,6 +1036,11 @@ impl OpenXPlaneApp {
                     ui.small(&self.status_msg);
                 });
 
+            if quick_scenario == 1 {
+                self.spawn_final_approach_3nm();
+            } else if quick_scenario == 2 {
+                self.spawn_cruise_5000ft();
+            }
             if livery_changed {
                 let liv = self
                     .liveries
@@ -2348,6 +2423,47 @@ impl OpenXPlaneApp {
         }
 
         // Hypoxia / High-G Blackout visual vignette overlay
+        if self.sim_paused {
+            egui::Area::new(egui::Id::new("paused_banner"))
+                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 44.0))
+                .show(&self.egui_ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(egui::Color32::from_rgba_unmultiplied(15, 24, 38, 220))
+                        .stroke(egui::Stroke::new(1.5, egui::Color32::from_rgb(56, 189, 248)))
+                        .rounding(egui::Rounding::same(6.0))
+                        .inner_margin(egui::Margin::symmetric(18.0, 6.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new("⏸  PAUSED  —  Press P to Resume")
+                                    .strong()
+                                    .size(15.0)
+                                    .color(egui::Color32::from_rgb(56, 189, 248)),
+                            );
+                        });
+                });
+        }
+        if let Some((ref text, when)) = self.landing_banner {
+            if when.elapsed().as_secs_f32() < 5.5 {
+                let msg = text.clone();
+                egui::Area::new(egui::Id::new("landing_grade_banner"))
+                    .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 82.0))
+                    .show(&self.egui_ctx, |ui| {
+                        egui::Frame::none()
+                            .fill(egui::Color32::from_rgba_unmultiplied(12, 26, 20, 225))
+                            .stroke(egui::Stroke::new(1.5, egui::Color32::from_rgb(52, 211, 153)))
+                            .rounding(egui::Rounding::same(6.0))
+                            .inner_margin(egui::Margin::symmetric(16.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(msg)
+                                        .strong()
+                                        .size(15.0)
+                                        .color(egui::Color32::from_rgb(110, 240, 185)),
+                                );
+                            });
+                    });
+            }
+        }
         let blackout = self.datarefs.get("sim/graphics/misc/blackout_ratio").clamp(0.0, 0.92);
         if blackout > 0.05 {
             let screen = self.egui_ctx.screen_rect();
@@ -3314,10 +3430,18 @@ impl ApplicationHandler for OpenXPlaneApp {
                                             audio.muted = !audio.muted;
                                         }
                                     }
-                                    KeyCode::KeyP => {
+                                    KeyCode::KeyP if shift_held => {
                                         self.replay_active = !self.replay_active;
                                         self.replay_playing = false;
                                         self.replay_index = self.fdm.replay.len().saturating_sub(1);
+                                    }
+                                    KeyCode::KeyP => {
+                                        self.sim_paused = !self.sim_paused;
+                                        self.status_msg = if self.sim_paused {
+                                            "Simulation PAUSED (Press P to Resume)".to_string()
+                                        } else {
+                                            "Simulation Resumed".to_string()
+                                        };
                                     }
                                     KeyCode::KeyV => {
                                         self.show_force_vectors = !self.show_force_vectors;
@@ -3437,12 +3561,14 @@ impl ApplicationHandler for OpenXPlaneApp {
                     if let Some(rwy) = self.runway_scene.runways.first() {
                         self.fdm.update_ils_deviations(rwy.end1, rwy.end2);
                     }
-                    self.fdm.step(
-                        dt,
-                        &self.controls,
-                        self.runway_scene.elevation_m,
-                        &mut self.datarefs,
-                    );
+                    if !self.sim_paused {
+                        self.fdm.step(
+                            dt,
+                            &self.controls,
+                            self.runway_scene.elevation_m,
+                            &mut self.datarefs,
+                        );
+                    }
                 }
                 xpl_xplm::tick_xplm(dt, &mut self.datarefs);
                 self.xlua.tick(dt, &mut self.datarefs);
@@ -3714,6 +3840,17 @@ impl ApplicationHandler for OpenXPlaneApp {
                         let wheel_p = self.fdm.state.position_m
                             - Vec3::Y * self.fdm.gear_rest_height_m;
                         renderer.particles.spawn_touchdown_smoke(wheel_p);
+                        let td_fpm = self.fdm.state.vsi_fpm;
+                        let grade = if td_fpm.abs() < 110.0 {
+                            format!("BUTTER LANDING! ({td_fpm:+.0} fpm)")
+                        } else if td_fpm.abs() < 240.0 {
+                            format!("SMOOTH LANDING ({td_fpm:+.0} fpm)")
+                        } else if td_fpm.abs() < 420.0 {
+                            format!("FIRM LANDING ({td_fpm:+.0} fpm)")
+                        } else {
+                            format!("HARD LANDING! ({td_fpm:+.0} fpm)")
+                        };
+                        self.landing_banner = Some((grade, Instant::now()));
                     }
                     renderer.particles.step(dt);
                     if !self.fdm.state.on_ground {
