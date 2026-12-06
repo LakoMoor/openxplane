@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v4.8.0 &middot; RUST &middot; WGPU &middot; 94/94 TESTS PASSING</div>
+          <div class="pill">v5.0.0 &middot; RUST &middot; WGPU &middot; 97/97 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/zibo_full_glass_fmc_live.png" alt="Zibo 737-800X full 3D flight deck with live PFDs, NDs, Upper EICAS, MCP and FMC CDUs" data-lightbox="OpenXPlane v5.0.0 — Zibo 737-800X full 3D glass flight deck with ALL 8 displays live: 2× PFD, 2× ND (magenta FMS/Airways + TCAS), Upper EICAS (N1/EGT), MCP LEDs & 2× live FMC CDU ACT RTE 1 LEGS." />
+            <figcaption>
+              <strong>Full Live Zibo 737-800X + FMC CDUs (v5.0.0)</strong>
+              <span>All 8 displays live simultaneously: 2× PFD, 2× ND, Upper EICAS, MCP LEDs &amp; 2× FMC CDU LEGS.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/b747_wingflex_sunset_climb.gif" alt="Animated GIF of Boeing 747-400 sunset takeoff with aeroelastic wingflex and retracting gear" data-lightbox="Boeing 747-400 United Sunset Takeoff (24-frame Metal GPU capture) — 2nd-order aeroelastic wingflex, spinning tires, retracting landing gear & golden twilight Mie sun halo." />
+            <figcaption>
+              <strong>B747-400 Wingflex Sunset Climb (GIF)</strong>
+              <span>2nd-order aeroelastic wingflex, spinning tires, gear retraction &amp; volumetric clouds.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/f4_afterburner_sunset_roll.gif" alt="Animated GIF of F-4 Phantom II performing an aileron roll on twin afterburners at sunset" data-lightbox="McDonnell Douglas F-4 Phantom II Sunset Roll (24-frame Metal GPU capture) — 360° aileron roll on twin afterburners over Puget Sound at golden sunset." />
+            <figcaption>
+              <strong>F-4 Phantom II Afterburner Roll (GIF)</strong>
+              <span>360&deg; aileron roll with twin afterburner plumes into golden sunset over Puget Sound.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ksea_runway_skidmarks_approach.png" alt="Short final over KSEA Runway 16L showing 3D touchdown tire skidmarks, PAPI and volumetric clouds" data-lightbox="KSEA Runway 16L Short Final (v5.0.0) — 3D touchdown zone rubber skidmarks, aiming point blocks, PAPI lights, taxi signs & multi-layer 9-puff volumetric clouds." />
+            <figcaption>
+              <strong>KSEA 16L 3D Runway Skidmarks (v5.0.0)</strong>
+              <span>Touchdown rubber skidmarks, threshold piano keys, PAPI lights &amp; 9-puff cumulus clouds.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/volumetric_clouds_climb.gif" alt="Animated GIF of Zibo 737-800X climbing through dense multi-layered 3D volumetric clouds" data-lightbox="Multi-Layer 3D Volumetric Clouds Climb (24-frame Metal GPU capture) — Zibo 737-800X climbing & banking through 9-puff sunlit cumulus towers and high altocumulus cloud decks over KSEA." />
             <figcaption>
@@ -381,8 +409,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v4.8)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>94/94 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v5.0)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>97/97 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -424,7 +452,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 94 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 97 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

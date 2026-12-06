@@ -2,6 +2,20 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [5.0.0] - 2026-12-07 (Aeroelastic Wingflex, Full Live 3D FMC CDUs, 3D Runway Skidmarks & XPLM Terrain Probe/Camera C-ABI)
+
+### Added & Improved
+- **2nd-Order Aeroelastic Wingflex & Speedbrake/Tire DataRefs (`xpl-fdm`)**:
+  - Added damped 2nd-order aeroelastic wingflex oscillator (`wing_flex_deg`, `wing_flex_rate_dps`) responding to G-load & wing fuel weight relief, publishing `sim/flightmodel2/wing/wing_flex_deg` & `sim/flightmodel2/wing/speedbrake1_deg[0..1]` (+1 test `aeroelastic_wingflex_and_tire_spin_physics`).
+- **Live 3D Captain & FO FMC CDUs (`ACT RTE 1 LEGS`) (`xpl-render/src/panel.rs`)**:
+  - Added `draw_zibo_live_fmc_cdu` rendering live active magenta & white FMS/Airways route legs, distances, speed/altitude constraints, and VNAV/LNAV status directly onto both 3D FMC CDU screens (+1 test `zibo_live_fmc_cdu_renders_active_legs`).
+- **3D Runway Touchdown Zone Rubber Skidmarks (`xpl-render`)**:
+  - Added multi-strip rubber tire skidmarks across both touchdown zones of every paved runway in `append_runway_markings`.
+- **XPLM Scenery Terrain Probe & Camera C-ABI (`xpl-xplm`)**:
+  - Exported `XPLMCreateProbe`, `XPLMDestroyProbe`, `XPLMProbeTerrainXYZ`, and `XPLMReadCameraPosition` (+1 test `xplm_terrain_probe_and_camera_position_c_abi` — **97/97 workspace tests passing**).
+- **Landmark `v5.0.0` Metal GPU Visual Showcase (`--capture-showcase-v50`)**:
+  - Captured and published `zibo_full_glass_fmc_live.png`, `ksea_runway_skidmarks_approach.png`, `b747_wingflex_sunset_climb.gif`, and `f4_afterburner_sunset_roll.gif`.
+
 ## [4.8.0] - 2026-12-07 (Multi-Layer 3D Volumetric Clouds, 3D Rain/Downwash, Live Zibo MCP/Radios & XPLM Menus/NavAid C-ABI)
 
 ### Added & Improved

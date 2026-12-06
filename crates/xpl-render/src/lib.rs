@@ -3530,6 +3530,33 @@ fn append_runway_geometry(
                 }
             }
         }
+
+        // 3D Runway Touchdown Zone Rubber Tire Skidmarks (dark charcoal streaks 115m..470m from both ends)
+        let skid_dark = [0.07, 0.07, 0.08, 0.86];
+        let skid_soft = [0.11, 0.11, 0.12, 0.62];
+        for &start_dist in &[125.0_f32, len - 455.0] {
+            let skid_len = 330.0_f32;
+            for &(lat_frac, half_w, col) in &[
+                (-0.11_f32, 1.85_f32, skid_dark),
+                (0.11_f32, 1.85_f32, skid_dark),
+                (-0.17_f32, 1.35_f32, skid_soft),
+                (0.17_f32, 1.35_f32, skid_soft),
+                (0.0_f32, 0.95_f32, skid_soft),
+            ] {
+                let lat = lat_frac * width;
+                let a = end1 + fwd * start_dist + right * lat + Vec3::Y * 0.032;
+                let b = a + fwd * skid_len;
+                push_quad(
+                    mark_verts,
+                    mark_idxs,
+                    a - right * half_w,
+                    a + right * half_w,
+                    b + right * half_w,
+                    b - right * half_w,
+                    col,
+                );
+            }
+        }
     }
 }
 

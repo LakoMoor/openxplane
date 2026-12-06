@@ -1029,6 +1029,7 @@ impl DynamicCockpitPanel {
                     nav1_hz,
                     xpdr,
                 );
+                draw_zibo_live_fmc_cdu(buf, w, h, &self.nd_overlay, ias, alt_ft);
             }
             if !self.nd_overlay.route_pts_nm.is_empty() || !self.nd_overlay.traffic_nm.is_empty() {
                 for (ac_y, min_y, max_y) in [(1945.0_f32, 1555_i32, 2005_i32), (1435.0_f32, 1045_i32, 1495_i32)] {
@@ -1970,6 +1971,65 @@ mod tests {
         draw_zibo_live_mcp_and_radios(&mut buf, 2048, 2048, 250.0, 162.0, 10000.0, 11990.0, 11030.0, 2415.0);
         let amber_px = buf.chunks_exact(4).filter(|p| p[0] > 210 && p[1] > 140 && p[2] < 100).count();
         assert!(amber_px > 400, "MCP & Radio stack must draw warm amber 7-segment LEDs (got {amber_px})");
+    }
+
+    #[test]
+    fn zibo_live_fmc_cdu_renders_active_legs() {
+        let mut buf = vec![0u8; 2048 * 2048 * 4];
+        let overlay = NdOverlay {
+            route_pts_nm: vec![
+                (0.0, 0.0, "KSEA".to_string()),
+                (1.2, 5.5, "SEA".to_string()),
+                (-2.8, 12.2, "OLM".to_string()),
+            ],
+            traffic_nm: Vec::new(),
+            range_nm: 20.0,
+        };
+        draw_zibo_live_fmc_cdu(&mut buf, 2048, 2048, &overlay, 250.0, 10_000.0);
+        let magenta_px = buf.chunks_exact(4).filter(|p| p[0] > 210 && p[2] > 200 && p[1] < 100).count();
+        assert!(magenta_px > 80, "FMC CDU must render active magenta leg ident (got {magenta_px})");
+    }
+}
+
+/// Draw live `ACT RTE 1 LEGS` page directly onto Captain & FO 3D FMC CDU screens on Zibo's 2048x2048 panel.
+fn draw_zibo_live_fmc_cdu(
+    buf: &mut [u8],
+    w: u32,
+    h: u32,
+    overlay: &NdOverlay,
+    ias_kts: f32,
+    alt_ft: f32,
+) {
+    let bg = [8u8, 10, 14, 255];
+    let white = [235u8, 240, 245, 255];
+    let magenta = [250u8, 70, 240, 255];
+    let cyan = [85u8, 225, 250, 255];
+    let green = [70u8, 245, 115, 255];
+
+    for x0 in [14_i32, 568_i32] {
+        fill_rect(buf, w, h, x0, 548, 396, 320, bg);
+        draw_text_5x7(buf, w, h, x0 + 68, 560, "ACT RTE 1 LEGS   1/2", 2, white);
+        if overlay.route_pts_nm.is_empty() {
+            draw_text_5x7(buf, w, h, x0 + 24, 608, "KSEA RWY 16L", 2, magenta);
+            draw_text_5x7(buf, w, h, x0 + 24, 650, "SEA  VOR 116.80", 2, white);
+            draw_text_5x7(buf, w, h, x0 + 24, 692, "OLM  J1  FL180", 2, white);
+        } else {
+            for (idx, (r, f, ident)) in overlay.route_pts_nm.iter().take(4).enumerate() {
+                let y = 602 + idx as i32 * 44;
+                let dist = (r * r + f * f).sqrt();
+                let col = if idx == 0 { magenta } else { white };
+                let row = format!(
+                    "{:<5} {:>4.1}NM  {:03}/{:05}",
+                    ident,
+                    dist.min(99.9),
+                    ias_kts.clamp(120.0, 340.0).round() as i32,
+                    alt_ft.clamp(1000.0, 41_000.0).round() as i32
+                );
+                draw_text_5x7(buf, w, h, x0 + 14, y, &row, 2, col);
+            }
+        }
+        draw_text_5x7(buf, w, h, x0 + 14, 796, "<INDEX        PERF INIT>", 2, cyan);
+        draw_text_5x7(buf, w, h, x0 + 14, 834, "FMC READY  VNAV/LNAV ARM", 2, green);
     }
 }
 

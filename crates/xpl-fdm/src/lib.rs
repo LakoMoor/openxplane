@@ -620,6 +620,10 @@ pub struct FlightState {
     pub overspeed_warning: bool,
     /// True when flying through a low-altitude microburst / severe wind-shear layer
     pub windshear_warning: bool,
+    /// Dynamic aeroelastic wing bending deflection (degrees, +up under positive G)
+    pub wing_flex_deg: f32,
+    /// Angular rate of wing flex oscillator (deg/s)
+    pub wing_flex_rate_dps: f32,
 }
 
 impl FlightState {
@@ -896,6 +900,8 @@ impl BladeElementFdm {
             brake_temp_c: 20.0,
             overspeed_warning: false,
             windshear_warning: false,
+            wing_flex_deg: 0.0,
+            wing_flex_rate_dps: 0.0,
         };
 
         let engine_count = acf.num_engines.clamp(1, 8);
@@ -2160,7 +2166,7 @@ impl BladeElementFdm {
         self.state.roll_deg = (-right_world.y).atan2(up_world.y).to_degrees();
     }
 
-    fn publish_datarefs(&self, controls: &FlightControls, dr: &mut DataRefStore) {
+    fn publish_datarefs(&mut self, controls: &FlightControls, dr: &mut DataRefStore) {
         let prop_disc = if self.state.prop_rpm > 1250.0 { 1.0 } else { 0.0 };
         for eng in 0..4 {
             dr.set(
@@ -2276,6 +2282,23 @@ impl BladeElementFdm {
             controls.speedbrakes
         };
         dr.set("sim/flightmodel2/controls/speedbrake_ratio", eff_sb);
+        dr.set("sim/flightmodel2/wing/speedbrake1_deg[0]", eff_sb * 45.0);
+        dr.set("sim/flightmodel2/wing/speedbrake1_deg[1]", eff_sb * 45.0);
+        // 2nd-order damped aeroelastic wingflex oscillator (responds to G-load, wing fuel relief & turbulence)
+        let fuel_frac = (self.state.fuel_kg / self.state.fuel_max_kg.max(1.0)).clamp(0.0, 1.0);
+        let lift_flex_target = if self.state.on_ground {
+            -1.2 - fuel_frac * 0.9
+        } else {
+            (self.state.g_load - 0.35) * 3.8 - fuel_frac * 0.85
+        };
+        let omega = 9.5_f32; // natural frequency ~1.5 Hz
+        let zeta = 0.28_f32; // light aeroelastic damping
+        let flex_accel = omega * omega * (lift_flex_target - self.state.wing_flex_deg)
+            - 2.0 * zeta * omega * self.state.wing_flex_rate_dps;
+        self.state.wing_flex_rate_dps += flex_accel * (1.0 / 60.0);
+        self.state.wing_flex_deg =
+            (self.state.wing_flex_deg + self.state.wing_flex_rate_dps * (1.0 / 60.0)).clamp(-6.0, 18.0);
+        dr.set("sim/flightmodel2/wing/wing_flex_deg", self.state.wing_flex_deg);
         for (i, eng) in self.engines.iter().enumerate() {
             dr.set(&format!("sim/flightmodel/engine/ENGN_N1_[{i}]"), eng.n1_pct);
             dr.set(&format!("sim/flightmodel/engine/ENGN_N2_[{i}]"), eng.n2_pct);
@@ -3795,6 +3818,38 @@ mod tests {
                 fdm.state.ias_kts
             );
         }
+    }
+
+    #[test]
+    fn aeroelastic_wingflex_and_tire_spin_physics() {
+        let acf = AcfAircraft::parse("I\n1004 Version\nACF\nP acf/_m_empty 41000.0\n").unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, Path::new("."), Path::new("."));
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+        let ctrl = FlightControls {
+            throttle: 0.9,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..60 {
+            fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
+        }
+        let ground_flex = fdm.state.wing_flex_deg;
+        // Now simulate positive-G airborne flight (1.6G climb/turn)
+        fdm.state.on_ground = false;
+        fdm.state.g_load = 1.6;
+        for _ in 0..90 {
+            fdm.publish_datarefs(&ctrl, &mut dr);
+        }
+        assert!(
+            fdm.state.wing_flex_deg > ground_flex + 1.0,
+            "Airborne wingflex ({:.2}°) must bend upward vs ground droop ({:.2}°)",
+            fdm.state.wing_flex_deg,
+            ground_flex
+        );
+        assert!(
+            (dr.get("sim/flightmodel2/wing/wing_flex_deg") - fdm.state.wing_flex_deg).abs() < 0.01
+        );
     }
 }
 

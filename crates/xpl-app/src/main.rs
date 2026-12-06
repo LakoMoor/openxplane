@@ -68,6 +68,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v48: Option<PathBuf>,
 
+    /// Render the v5.0.0 landmark showcase PNGs & animated GIFs headlessly to this directory and exit
+    #[arg(long)]
+    capture_showcase_v50: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -375,7 +379,8 @@ impl OpenXPlaneApp {
             && cli.capture_screenshots.is_none()
             && cli.capture_showcase.is_none()
             && cli.capture_showcase_v46.is_none()
-            && cli.capture_showcase_v48.is_none();
+            && cli.capture_showcase_v48.is_none()
+            && cli.capture_showcase_v50.is_none();
 
         let aircraft_catalog = discover_aircraft(&xplane_dir);
         let selected_aircraft_idx = aircraft_catalog
@@ -6424,6 +6429,209 @@ fn capture_showcase_v48(app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+fn capture_showcase_v50(app: OpenXPlaneApp, out_dir: &Path) {
+    let _ = std::fs::create_dir_all(out_dir);
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v5.0 showcase");
+
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v50"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+
+    let rwy0 = &app.runway_scene.runways[0];
+    let r_delta = Vec3::new(rwy0.end2.x - rwy0.end1.x, 0.0, rwy0.end2.z - rwy0.end1.z);
+    let r_fwd = r_delta.normalize_or_zero();
+    let r_rot = Quat::from_rotation_y((-r_fwd.x).atan2(-r_fwd.z));
+
+    // 1. ksea_runway_skidmarks_approach.png (short final over KSEA 16L showing 3D rubber touchdown skidmarks & PAPI)
+    let dr_empty = DataRefStore::new();
+    let sk_cam = rwy0.end1 - r_fwd * 45.0 + Vec3::Y * 34.0;
+    let sk_tgt = rwy0.end1 + r_fwd * 320.0 + Vec3::Y * 1.0;
+    let mut sk_lines = Vec::new();
+    append_runway_lighting_lines(&mut sk_lines, &app.runway_scene, sk_cam, 16.2);
+    renderer
+        .render_to_png(
+            sk_cam,
+            sk_tgt,
+            rwy0.end1 + r_fwd * 1800.0,
+            r_rot,
+            &dr_empty,
+            16.2,
+            &sk_lines,
+            &out_dir.join("ksea_runway_skidmarks_approach.png"),
+        )
+        .expect("save ksea_runway_skidmarks_approach.png");
+    log::info!("Saved ksea_runway_skidmarks_approach.png");
+
+    // 2. zibo_full_glass_fmc_live.png (ALL 8 Zibo 737-800X displays live: PFD, ND, EICAS, MCP & FMC CDU ACT RTE 1 LEGS!)
+    let zibo_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if zibo_path.is_file() {
+        if let Ok(zibo_acf) = AcfAircraft::from_file(&zibo_path) {
+            let zibo_dir = zibo_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft_with_livery(&zibo_acf, &zibo_dir, Some("AXP KLM PH-BXW 737-800"));
+            let mut zibo_fdm = BladeElementFdm::from_acf(&zibo_acf, &app.xplane_dir, &zibo_dir);
+            let mut zibo_dr = DataRefStore::new();
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            zibo_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+            let z_eye = zibo_acf.pilot_eye_m - zibo_acf.cg_m;
+            let pz = zibo_fdm.state.position_m;
+            let rz = zibo_fdm.state.orientation;
+
+            zibo_dr.set("sim/flightmodel/position/indicated_airspeed", 248.0);
+            zibo_dr.set("sim/flightmodel/position/theta", 5.2);
+            zibo_dr.set("sim/flightmodel/position/phi", -4.0);
+            zibo_dr.set("sim/flightmodel/position/psi", 162.0);
+            zibo_dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", 12_000.0);
+            zibo_dr.set("sim/cockpit2/gauges/indicators/vvi_fpm_pilot", 1450.0);
+            zibo_dr.set("sim/cockpit2/autopilot/airspeed_dial_kts_mach", 250.0);
+            zibo_dr.set("sim/cockpit2/autopilot/heading_dial_deg_mag_pilot", 162.0);
+            zibo_dr.set("sim/cockpit2/autopilot/altitude_dial_ft", 18_000.0);
+            zibo_dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", 91.2);
+            zibo_dr.set("sim/cockpit2/engine/indicators/N1_percent[1]", 91.0);
+            zibo_dr.set("sim/cockpit2/engine/indicators/EGT_deg_C[0]", 672.0);
+            zibo_dr.set("sim/cockpit2/engine/indicators/EGT_deg_C[1]", 668.0);
+            renderer.set_nd_overlay(NdOverlay {
+                route_pts_nm: vec![
+                    (0.0, 0.0, "KSEA".to_string()),
+                    (1.2, 5.4, "SEA".to_string()),
+                    (-2.6, 11.9, "OLM".to_string()),
+                    (2.3, 17.6, "BTG".to_string()),
+                ],
+                traffic_nm: vec![(3.6, 5.9, 5), (-4.6, 9.8, -7)],
+                range_nm: 20.0,
+            });
+            // Pull back slightly & tilt down so Captain & FO FMC CDUs, PFD, ND, EICAS & MCP are ALL clearly framed
+            let cam_fmc = pz + rz * (z_eye + Vec3::new(0.28, -0.02, 0.34));
+            let fwd_fmc = rz * Vec3::new(0.08, -0.34, -1.0).normalize();
+            renderer
+                .render_to_png(
+                    cam_fmc,
+                    cam_fmc + fwd_fmc * 25.0,
+                    pz,
+                    rz,
+                    &zibo_dr,
+                    15.6,
+                    &[],
+                    &out_dir.join("zibo_full_glass_fmc_live.png"),
+                )
+                .expect("save zibo_full_glass_fmc_live.png");
+            log::info!("Saved zibo_full_glass_fmc_live.png");
+        }
+    }
+
+    // 3. b747_wingflex_sunset_climb.gif (24 frames: B747-400 sunset takeoff & climb with live wingflex & gear retract)
+    let b747_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+    if b747_path.is_file() {
+        if let Ok(b747_acf) = AcfAircraft::from_file(&b747_path) {
+            let b747_dir = b747_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b747_acf, &b747_dir);
+            let mut b747_dr = DataRefStore::new();
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            let base_p = Vec3::new(spawn_xz.x, 4.2, spawn_xz.z);
+            let base_r = Quat::from_rotation_y(-heading_rad);
+            let fwd_b = (base_r * Vec3::NEG_Z).normalize_or_zero();
+            let right_b = (base_r * Vec3::X).normalize_or_zero();
+            let mut b747_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                let gear = (1.0 - (t - 0.35).max(0.0) * 2.2).clamp(0.0, 1.0);
+                for i in 0..6 {
+                    b747_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), gear);
+                    b747_dr.set(&format!("sim/flightmodel2/gear/tire_rotation_angle_deg[{i}]"), t * 900.0);
+                }
+                b747_dr.set("sim/flightmodel2/wing/wing_flex_deg", 1.5 + t * 5.2);
+                let climb_y = (t - 0.15).max(0.0).powi(2) * 145.0;
+                let pitch = (t * 0.18).min(0.16);
+                let roll = (t - 0.5).max(0.0) * -0.22;
+                let ac_p = base_p + fwd_b * (t * 580.0) + Vec3::Y * climb_y;
+                let ac_r = base_r * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll);
+                let cam_b = ac_p + fwd_b * 34.0 + right_b * 38.0 + Vec3::Y * 9.0;
+                let rgba = renderer
+                    .render_to_rgba(cam_b, ac_p + Vec3::Y * 2.0, ac_p, ac_r, &b747_dr, 18.2, &[])
+                    .expect("render b747_wingflex_sunset_climb frame");
+                b747_frames.push(rgba);
+            }
+            save_animated_gif(
+                &b747_frames,
+                1600,
+                900,
+                720,
+                405,
+                90,
+                &out_dir.join("b747_wingflex_sunset_climb.gif"),
+            )
+            .expect("save b747_wingflex_sunset_climb.gif");
+            log::info!("Saved b747_wingflex_sunset_climb.gif (24 frames)");
+        }
+    }
+
+    // 4. f4_afterburner_sunset_roll.gif (24 frames: F-4 Phantom II aileron roll on twin afterburners at golden sunset)
+    let f4_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/F-4 Phantom/F-4.acf");
+    if f4_path.is_file() {
+        if let Ok(f4_acf) = AcfAircraft::from_file(&f4_path) {
+            let f4_dir = f4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f4_acf, &f4_dir);
+            let f4_dr = DataRefStore::new();
+            let mut f4_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                let ac_p = Vec3::new(-420.0 + t * 280.0, 520.0 + t * 90.0, -1400.0 - t * 480.0);
+                let ac_r = Quat::from_rotation_y(-0.48)
+                    * Quat::from_rotation_x(0.08)
+                    * Quat::from_rotation_z(t * std::f32::consts::TAU);
+                let af = (ac_r * Vec3::NEG_Z).normalize_or_zero();
+                let cam_f4 = ac_p - af * 18.0 + Vec3::new(10.0, 4.5, 8.0);
+                let mut ab_lines = Vec::new();
+                append_afterburner_plumes(&mut ab_lines, ac_p, ac_r, 2, t * 18.0);
+                let rgba = renderer
+                    .render_to_rgba(cam_f4, ac_p, ac_p, ac_r, &f4_dr, 18.4, &ab_lines)
+                    .expect("render f4_afterburner_sunset_roll frame");
+                f4_frames.push(rgba);
+            }
+            save_animated_gif(
+                &f4_frames,
+                1600,
+                900,
+                720,
+                405,
+                85,
+                &out_dir.join("f4_afterburner_sunset_roll.gif"),
+            )
+            .expect("save f4_afterburner_sunset_roll.gif");
+            log::info!("Saved f4_afterburner_sunset_roll.gif (24 frames)");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -6431,7 +6639,12 @@ fn main() {
     let showcase_dir = cli.capture_showcase.clone();
     let showcase_v46_dir = cli.capture_showcase_v46.clone();
     let showcase_v48_dir = cli.capture_showcase_v48.clone();
+    let showcase_v50_dir = cli.capture_showcase_v50.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v50_dir {
+        capture_showcase_v50(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v48_dir {
         capture_showcase_v48(app, &dir);
         return;

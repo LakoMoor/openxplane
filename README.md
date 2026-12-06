@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-94%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-97%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| Zibo 737-800X Full Live Flight Deck + FMC CDUs (`v5.0.0`) | KSEA 16L Short Final: 3D Skidmarks & Clouds (`v5.0.0`) |
+| :---: | :---: |
+| ![Zibo Full Live Flight Deck & FMC](docs/assets/screenshots/zibo_full_glass_fmc_live.png) | ![KSEA Runway Skidmarks Approach](docs/assets/screenshots/ksea_runway_skidmarks_approach.png) |
+| *ALL 8 displays live: 2× PFD, 2× ND (FMS/TCAS), Upper EICAS, MCP & 2× FMC CDU LEGS* | *3D touchdown rubber skidmarks, aiming points, PAPI, taxi signs & 9-puff cumulus clouds* |
+
+| Boeing 747-400 Wingflex Sunset Takeoff (GIF) | F-4 Phantom II Twin Afterburner Sunset Roll (GIF) |
+| :---: | :---: |
+| ![B747 Wingflex Sunset Climb GIF](docs/assets/screenshots/b747_wingflex_sunset_climb.gif) | ![F-4 Afterburner Sunset Roll GIF](docs/assets/screenshots/f4_afterburner_sunset_roll.gif) |
+| *2nd-order aeroelastic wingflex, spinning tires, gear retraction & sunset halo* | *Supersonic F-4 Phantom II aileron roll with twin afterburners over Puget Sound* |
 
 | Multi-Layer 3D Volumetric Clouds Climb (GIF) | Storm 3D Rain Streaks & Lightning Approach (GIF) |
 | :---: | :---: |
@@ -137,7 +147,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v4.8.0` — 94/94 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v5.0.0` — 97/97 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -204,7 +214,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 94 workspace unit & integration tests
+# Run all 97 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

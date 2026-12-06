@@ -89,6 +89,36 @@ struct XplmRuntime {
     menus: HashMap<usize, PluginMenuState>,
     next_menu_id: usize,
     navaids: Vec<XplmNavEntry>,
+    camera_pos: [f32; 7], // x, y, z, pitch, heading, roll, zoom
+    terrain_base_y: f32,
+}
+
+pub type XPLMProbeRef = *mut c_void;
+
+#[repr(C)]
+pub struct XPLMProbeInfoT {
+    pub struct_size: c_int,
+    pub location_x: f32,
+    pub location_y: f32,
+    pub location_z: f32,
+    pub normal_x: f32,
+    pub normal_y: f32,
+    pub normal_z: f32,
+    pub velocity_x: f32,
+    pub velocity_y: f32,
+    pub velocity_z: f32,
+    pub is_wet: c_int,
+}
+
+#[repr(C)]
+pub struct XPLMCameraPositionT {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub pitch: f32,
+    pub heading: f32,
+    pub roll: f32,
+    pub zoom: f32,
 }
 
 pub type XPLMMenuID = *mut c_void;
@@ -172,8 +202,86 @@ impl XplmRuntime {
             menus: HashMap::new(),
             next_menu_id: 2,
             navaids: Vec::new(),
+            camera_pos: [0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            terrain_base_y: 0.0,
         }
     }
+}
+
+/// Update the active simulator camera pose exposed to plugins via `XPLMReadCameraPosition`.
+pub fn set_xplm_camera_position(x: f32, y: f32, z: f32, pitch: f32, heading: f32, roll: f32, zoom: f32) {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.camera_pos = [x, y, z, pitch, heading, roll, zoom];
+    }
+}
+
+/// Update the local terrain ground elevation reference returned by `XPLMProbeTerrainXYZ`.
+pub fn set_xplm_terrain_elevation(ground_y: f32) {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.terrain_base_y = ground_y;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMCreateProbe(_in_probe_type: c_int) -> XPLMProbeRef {
+    1 as XPLMProbeRef
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMDestroyProbe(_in_probe: XPLMProbeRef) {}
+
+/// XPLM Scenery `XPLMProbeTerrainXYZ`: clamp plugin 3D objects/vehicles to ground elevation.
+///
+/// # Safety
+/// `out_info` must be null or point to a valid writable `XPLMProbeInfoT`.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMProbeTerrainXYZ(
+    _in_probe: XPLMProbeRef,
+    in_x: f32,
+    _in_y: f32,
+    in_z: f32,
+    out_info: *mut XPLMProbeInfoT,
+) -> c_int {
+    if out_info.is_null() {
+        return 1; // xplm_ProbeError
+    }
+    let gy = runtime().lock().map(|rt| rt.terrain_base_y).unwrap_or(0.0);
+    let info = &mut *out_info;
+    info.location_x = in_x;
+    info.location_y = gy;
+    info.location_z = in_z;
+    info.normal_x = 0.0;
+    info.normal_y = 1.0;
+    info.normal_z = 0.0;
+    info.velocity_x = 0.0;
+    info.velocity_y = 0.0;
+    info.velocity_z = 0.0;
+    info.is_wet = 0;
+    0 // xplm_ProbeHitTerrain
+}
+
+/// XPLM Camera `XPLMReadCameraPosition`.
+///
+/// # Safety
+/// `out_camera_position` must be null or point to a valid writable `XPLMCameraPositionT`.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMReadCameraPosition(out_camera_position: *mut XPLMCameraPositionT) {
+    if out_camera_position.is_null() {
+        return;
+    }
+    let c = runtime()
+        .lock()
+        .map(|rt| rt.camera_pos)
+        .unwrap_or([0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    *out_camera_position = XPLMCameraPositionT {
+        x: c[0],
+        y: c[1],
+        z: c[2],
+        pitch: c[3],
+        heading: c[4],
+        roll: c[5],
+        zoom: c[6],
+    };
 }
 
 /// Populate the XPLM Navigation database (`XPLMFindNavAid` / `XPLMGetNavAidInfo`) from `earth_nav.dat`.
@@ -1955,5 +2063,41 @@ mod tests {
         }
         assert!((lat - 47.435).abs() < 1e-3 && freq == 11680);
         assert_eq!(unsafe { CStr::from_ptr(id_buf.as_ptr()).to_str().unwrap() }, "SEA");
+    }
+
+    #[test]
+    fn xplm_terrain_probe_and_camera_position_c_abi() {
+        set_xplm_terrain_elevation(12.5);
+        let probe = XPLMCreateProbe(0);
+        let mut info = XPLMProbeInfoT {
+            struct_size: std::mem::size_of::<XPLMProbeInfoT>() as c_int,
+            location_x: 0.0,
+            location_y: 0.0,
+            location_z: 0.0,
+            normal_x: 0.0,
+            normal_y: 0.0,
+            normal_z: 0.0,
+            velocity_x: 0.0,
+            velocity_y: 0.0,
+            velocity_z: 0.0,
+            is_wet: 0,
+        };
+        let res = unsafe { XPLMProbeTerrainXYZ(probe, 45.0, 200.0, -80.0, &mut info) };
+        assert_eq!(res, 0);
+        assert!((info.location_y - 12.5).abs() < 1e-3 && (info.normal_y - 1.0).abs() < 1e-3);
+        XPLMDestroyProbe(probe);
+
+        set_xplm_camera_position(10.0, 25.0, -30.0, -5.0, 162.0, 2.0, 1.25);
+        let mut cam = XPLMCameraPositionT {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            pitch: 0.0,
+            heading: 0.0,
+            roll: 0.0,
+            zoom: 0.0,
+        };
+        unsafe { XPLMReadCameraPosition(&mut cam) };
+        assert!((cam.y - 25.0).abs() < 1e-3 && (cam.heading - 162.0).abs() < 1e-3 && (cam.zoom - 1.25).abs() < 1e-3);
     }
 }
