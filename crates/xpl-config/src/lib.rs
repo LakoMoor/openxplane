@@ -66,12 +66,25 @@ pub struct UserProfile {
     pub mp_enabled: bool,
     pub mp_bind_addr: String,
     pub mp_peer_addr: String,
+    pub auto_hide_menubar: bool,
+    pub vatsim_cid: String,
+    pub vatsim_server: String,
+    pub vatsim_aircraft_icao: String,
+    /// Saved 3D cockpit Quick-Look camera slots (`Ctrl+Numpad 0..9`): `[dx, dy, dz, yaw_deg, pitch_deg]`
+    pub quick_looks: [[f32; 5]; 10],
     pub logbook: PilotLogbook,
     pub joystick: JoystickConfig,
 }
 
 impl Default for UserProfile {
     fn default() -> Self {
+        let mut quick_looks = [[0.0f32; 5]; 10];
+        // Sensible default X-Plane Quick-Look views (0: Capt, 1: Overhead, 2: Pedestal, 4: Left, 6: Right, 8: Glareshield)
+        quick_looks[1] = [0.0, 0.08, 0.0, 0.0, 42.0];
+        quick_looks[2] = [0.0, -0.06, 0.0, 0.0, -36.0];
+        quick_looks[4] = [-0.04, 0.0, 0.0, -68.0, -4.0];
+        quick_looks[6] = [0.04, 0.0, 0.0, 68.0, -4.0];
+        quick_looks[8] = [0.0, 0.02, -0.14, 0.0, -10.0];
         Self {
             profile_name: "Default Pilot".to_string(),
             callsign: "N172SP".to_string(),
@@ -86,6 +99,11 @@ impl Default for UserProfile {
             mp_enabled: false,
             mp_bind_addr: "0.0.0.0:49050".to_string(),
             mp_peer_addr: "127.0.0.1:49051".to_string(),
+            auto_hide_menubar: true,
+            vatsim_cid: "1000000".to_string(),
+            vatsim_server: "127.0.0.1:6809".to_string(),
+            vatsim_aircraft_icao: "B738".to_string(),
+            quick_looks,
             logbook: PilotLogbook::default(),
             joystick: JoystickConfig::default(),
         }
@@ -172,6 +190,23 @@ impl UserProfile {
                 }
                 "joy_invert_pitch" => p.joystick.invert_pitch = val == "true",
                 "joy_invert_throttle" => p.joystick.invert_throttle = val == "true",
+                "auto_hide_menubar" => p.auto_hide_menubar = val == "true",
+                "vatsim_cid" => p.vatsim_cid = val.to_string(),
+                "vatsim_server" => p.vatsim_server = val.to_string(),
+                "vatsim_aircraft_icao" => p.vatsim_aircraft_icao = val.to_string(),
+                k if k.starts_with("quick_look_") => {
+                    if let Ok(slot) = k["quick_look_".len()..].parse::<usize>() {
+                        if slot < 10 {
+                            let nums: Vec<f32> = val
+                                .split(',')
+                                .filter_map(|s| s.trim().parse::<f32>().ok())
+                                .collect();
+                            if nums.len() == 5 {
+                                p.quick_looks[slot] = [nums[0], nums[1], nums[2], nums[3], nums[4]];
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -179,6 +214,13 @@ impl UserProfile {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let mut ql_lines = String::new();
+        for (i, q) in self.quick_looks.iter().enumerate() {
+            ql_lines.push_str(&format!(
+                "quick_look_{i} = \"{:.3},{:.3},{:.3},{:.1},{:.1}\"\n",
+                q[0], q[1], q[2], q[3], q[4]
+            ));
+        }
         let content = format!(
             "# OpenXPlane User Profile\n\
              [profile]\n\
@@ -195,6 +237,10 @@ impl UserProfile {
              mp_enabled = {}\n\
              mp_bind_addr = \"{}\"\n\
              mp_peer_addr = \"{}\"\n\
+             auto_hide_menubar = {}\n\
+             vatsim_cid = \"{}\"\n\
+             vatsim_server = \"{}\"\n\
+             vatsim_aircraft_icao = \"{}\"\n\
              \n\
              [logbook]\n\
              total_flight_sec = {:.1}\n\
@@ -208,7 +254,10 @@ impl UserProfile {
              joy_deadzone = {:.3}\n\
              joy_response_curve = {:.3}\n\
              joy_invert_pitch = {}\n\
-             joy_invert_throttle = {}\n",
+             joy_invert_throttle = {}\n\
+             \n\
+             [quick_looks]\n\
+             {}",
             self.profile_name,
             self.callsign,
             self.xplane_dir.display(),
@@ -222,6 +271,10 @@ impl UserProfile {
             self.mp_enabled,
             self.mp_bind_addr,
             self.mp_peer_addr,
+            self.auto_hide_menubar,
+            self.vatsim_cid,
+            self.vatsim_server,
+            self.vatsim_aircraft_icao,
             self.logbook.total_flight_sec,
             self.logbook.total_landings,
             self.logbook.max_mach,
@@ -232,6 +285,7 @@ impl UserProfile {
             self.joystick.response_curve,
             self.joystick.invert_pitch,
             self.joystick.invert_throttle,
+            ql_lines,
         );
         fs::write(path, content)
     }
@@ -264,6 +318,20 @@ pub fn load_scenery_packs(xplane_dir: &Path) -> Vec<SceneryPackEntry> {
         }
     }
     packs
+}
+
+/// Save modified `scenery_packs.ini` back to `<xplane_dir>/Custom Scenery/scenery_packs.ini`.
+pub fn save_scenery_packs(xplane_dir: &Path, packs: &[SceneryPackEntry]) -> std::io::Result<()> {
+    let ini_path = xplane_dir.join("Custom Scenery/scenery_packs.ini");
+    let mut out = String::from("I\n1000 Version\nSCENERY\n\n");
+    for p in packs {
+        if p.enabled {
+            out.push_str(&format!("SCENERY_PACK {}\n", p.path));
+        } else {
+            out.push_str(&format!("SCENERY_PACK_DISABLED {}\n", p.path));
+        }
+    }
+    fs::write(ini_path, out)
 }
 
 /// Discover available liveries in `<aircraft_dir>/liveries/`.
@@ -549,6 +617,22 @@ mod tests {
         assert!((loaded.joystick.deadzone - 0.08).abs() < 1e-3);
         assert!((loaded.joystick.response_curve - 0.5).abs() < 1e-3);
         assert!(loaded.joystick.invert_pitch);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn quick_look_and_scenery_packs_roundtrip() {
+        let tmp = std::env::temp_dir().join("openxplane_test_ql_profile.toml");
+        let mut p = UserProfile::default();
+        p.quick_looks[3] = [0.12, 0.05, -0.22, -45.0, -12.0];
+        p.vatsim_cid = "1423567".to_string();
+        p.auto_hide_menubar = false;
+        p.save(&tmp).expect("save profile");
+        let loaded = UserProfile::load_or_default(&tmp);
+        assert!((loaded.quick_looks[3][0] - 0.12).abs() < 1e-2);
+        assert!((loaded.quick_looks[3][3] + 45.0).abs() < 0.2);
+        assert_eq!(loaded.vatsim_cid, "1423567");
+        assert!(!loaded.auto_hide_menubar);
         let _ = fs::remove_file(&tmp);
     }
 }

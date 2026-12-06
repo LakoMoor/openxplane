@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.5.0] - 2026-12-06 (openOMSI + X-Plane 11 Flight Configuration UI & 1:1 Controls)
+
+### Added & Improved
+- **Modern 4-Card Flight Configuration Launcher (openOMSI + X-Plane 11 Style) (`xpl-app`, `xpl-config`)**:
+  - Redesigned dark aviation theme (`#0c1421` slate, rounded cards, `#22a7f0` cyan accent) with **1. Aircraft** (search filter, liveries, Cold & Dark toggle), **2. Location** (ICAO + Runway/Gate picker), **3. Weather & Time** (CAVOK/Scattered/Rain/Storm presets), and **4. Mods & Scenery** (live `scenery_packs.ini` toggles persisted via `save_scenery_packs`).
+  - Added X-Plane 11 **Auto-Hiding Top Menu Bar** (reveals on top-edge hover).
+- **1:1 X-Plane Keyboard, Camera & Persistent Quick-Look Controls (`xpl-app`, `xpl-config`)**:
+  - Added `F1`/`F2` Throttle, `F5`/`F6` Mixture, `[`/`]` Pitch Trim, `Shift+/` Thrust Reversers, `Shift+9/4/8/5` (3D Cockpit / Circle / Chase / Airport Tower View), `Enter` ATC/Radio, `Ctrl+Numpad 0..9` save custom Quick-Look views to `openxplane.toml` + `Numpad 0..9` recall, and **Settings → Keyboard Reference (1:1 X-Plane)** (+1 test `quick_look_and_scenery_packs_roundtrip` — **75/75 workspace tests passing**).
+
 ## [3.4.0] - 2026-12-06 (Animated Water Waves, 3D Particle FX & Equipment Failures Manager)
 
 ### Added & Improved

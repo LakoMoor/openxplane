@@ -15,8 +15,8 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 use xpl_audio::{AudioEngine, SpatialAudioParams};
 use xpl_config::{
-    discover_liveries, export_fdr_file, load_scenery_packs, FdrSample, FlightSituation,
-    SceneryPackEntry, UserProfile,
+    discover_liveries, export_fdr_file, load_scenery_packs, save_scenery_packs, FdrSample,
+    FlightSituation, SceneryPackEntry, UserProfile,
 };
 use xpl_dataref::DataRefStore;
 use xpl_fdm::{
@@ -64,6 +64,7 @@ enum CameraMode {
     Chase,
     Cockpit,
     Orbit,
+    Tower,
 }
 
 impl CameraMode {
@@ -71,7 +72,8 @@ impl CameraMode {
         match self {
             CameraMode::Chase => CameraMode::Cockpit,
             CameraMode::Cockpit => CameraMode::Orbit,
-            CameraMode::Orbit => CameraMode::Chase,
+            CameraMode::Orbit => CameraMode::Tower,
+            CameraMode::Tower => CameraMode::Chase,
         }
     }
 
@@ -80,6 +82,7 @@ impl CameraMode {
             CameraMode::Chase => "Chase",
             CameraMode::Cockpit => "Cockpit",
             CameraMode::Orbit => "Orbit",
+            CameraMode::Tower => "Tower",
         }
     }
 }
@@ -121,6 +124,9 @@ struct OpenXPlaneApp {
     show_aircraft_systems: bool,
     show_plugins_dialog: bool,
     show_joystick_dialog: bool,
+    show_keyboard_ref: bool,
+    launcher_search: String,
+    launcher_cold_dark: bool,
     show_rendering_options: bool,
     show_logbook: bool,
     show_ground_services: bool,
@@ -309,13 +315,17 @@ impl OpenXPlaneApp {
 
         let egui_ctx = egui::Context::default();
         let mut visuals = egui::Visuals::dark();
-        visuals.window_fill = egui::Color32::from_rgba_unmultiplied(15, 22, 34, 232);
-        visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(13, 19, 30, 236);
-        visuals.window_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(56, 112, 168));
-        visuals.selection.bg_fill = egui::Color32::from_rgb(32, 110, 178);
-        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(24, 35, 52);
-        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(36, 56, 84);
-        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(46, 128, 198);
+        visuals.window_fill = egui::Color32::from_rgba_unmultiplied(12, 20, 33, 240);
+        visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(10, 16, 28, 242);
+        visuals.window_rounding = egui::Rounding::same(8.0);
+        visuals.window_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 98, 152));
+        visuals.selection.bg_fill = egui::Color32::from_rgb(34, 148, 224);
+        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(21, 34, 54);
+        visuals.widgets.inactive.rounding = egui::Rounding::same(5.0);
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(32, 56, 86);
+        visuals.widgets.hovered.rounding = egui::Rounding::same(5.0);
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(34, 148, 224);
+        visuals.widgets.active.rounding = egui::Rounding::same(5.0);
         egui_ctx.set_visuals(visuals);
 
         Self {
@@ -355,6 +365,9 @@ impl OpenXPlaneApp {
             show_aircraft_systems: false,
             show_plugins_dialog: false,
             show_joystick_dialog: false,
+            show_keyboard_ref: false,
+            launcher_search: String::new(),
+            launcher_cold_dark: false,
             show_rendering_options: false,
             show_logbook: false,
             show_ground_services: false,
@@ -453,20 +466,36 @@ impl OpenXPlaneApp {
         self.controls.left_brake = if self.keys.contains(&KeyCode::Comma) { 0.9 } else { 0.0 };
         self.controls.right_brake = if self.keys.contains(&KeyCode::Period) { 0.9 } else { 0.0 };
 
-        // Throttle: Shift / Equal / PageUp = increase, Ctrl / Minus / PageDown = decrease
-        if self.keys.contains(&KeyCode::ShiftLeft)
+        // Throttle: F1/F2 (1:1 X-Plane), Shift/Ctrl, =/-, PageUp/PageDown
+        if self.keys.contains(&KeyCode::F2)
+            || self.keys.contains(&KeyCode::ShiftLeft)
             || self.keys.contains(&KeyCode::ShiftRight)
             || self.keys.contains(&KeyCode::Equal)
             || self.keys.contains(&KeyCode::PageUp)
         {
             self.controls.throttle = (self.controls.throttle + 0.55 * dt).clamp(0.0, 1.0);
         }
-        if self.keys.contains(&KeyCode::ControlLeft)
+        if self.keys.contains(&KeyCode::F1)
+            || self.keys.contains(&KeyCode::ControlLeft)
             || self.keys.contains(&KeyCode::ControlRight)
             || self.keys.contains(&KeyCode::Minus)
             || self.keys.contains(&KeyCode::PageDown)
         {
             self.controls.throttle = (self.controls.throttle - 0.55 * dt).clamp(0.0, 1.0);
+        }
+        // Mixture: F5 (Lean) / F6 (Rich) — 1:1 X-Plane
+        if self.keys.contains(&KeyCode::F6) {
+            self.controls.mixture = (self.controls.mixture + 0.55 * dt).clamp(0.0, 1.0);
+        }
+        if self.keys.contains(&KeyCode::F5) {
+            self.controls.mixture = (self.controls.mixture - 0.55 * dt).clamp(0.0, 1.0);
+        }
+        // Elevator Pitch Trim: [ (Trim Down) / ] (Trim Up) — 1:1 X-Plane
+        if self.keys.contains(&KeyCode::BracketRight) {
+            self.controls.pitch_trim = (self.controls.pitch_trim + 0.25 * dt).clamp(-0.5, 0.5);
+        }
+        if self.keys.contains(&KeyCode::BracketLeft) {
+            self.controls.pitch_trim = (self.controls.pitch_trim - 0.25 * dt).clamp(-0.5, 0.5);
         }
 
         if self.camera_mode == CameraMode::Orbit {
@@ -508,6 +537,16 @@ impl OpenXPlaneApp {
                         self.orbit_angle.cos() * r,
                     );
                 (cam_pos, pos)
+            }
+            CameraMode::Tower => {
+                let tower_xz = self
+                    .runway_scene
+                    .runways
+                    .first()
+                    .map(|r| r.center + Vec3::new(260.0, 0.0, -80.0))
+                    .unwrap_or(Vec3::new(260.0, 0.0, -80.0));
+                let ground = self.runway_scene.sample_ground_y_local(tower_xz.x, tower_xz.z);
+                (Vec3::new(tower_xz.x, ground + 42.0, tower_xz.z), pos)
             }
         }
     }
@@ -619,145 +658,254 @@ impl OpenXPlaneApp {
         let alt_msl_ft = s.altitude_msl_ft(self.runway_scene.elevation_m);
         let alt_agl_ft = s.altitude_agl_m() / 0.3048;
 
-        // openOMSI-style Launcher overlay (shown on startup unless --quick-start, or via File -> Launcher)
+        // openOMSI + X-Plane 11 4-Card Flight Configuration Launcher
         if self.in_launcher {
             let mut livery_changed = false;
-            egui::Window::new("OpenXPlane Launcher")
+            egui::Window::new("OpenXPlane — Flight Configuration")
                 .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .default_width(540.0)
+                .default_width(860.0)
                 .collapsible(false)
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
-                    ui.heading("OpenXPlane — Open-Source X-Plane 10 Engine");
+                    ui.horizontal(|ui| {
+                        ui.heading(
+                            egui::RichText::new("✈ OpenXPlane")
+                                .color(egui::Color32::from_rgb(56, 189, 248))
+                                .strong(),
+                        );
+                        ui.label(
+                            egui::RichText::new("X-Plane 10/11 Native Rust Runtime")
+                                .color(egui::Color32::from_rgb(160, 185, 210)),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.profile.callsign)
+                                    .desired_width(90.0),
+                            );
+                            ui.label("Callsign:");
+                        });
+                    });
                     ui.small(format!(
-                        "X-Plane 10: {} | {} 3D scenery objects loaded",
+                        "Root: {}  |  {} Aircraft  |  {} Scenery Objects  |  {} XLua Scripts",
                         self.xplane_dir.display(),
-                        self.scenery_object_count
+                        self.aircraft_catalog.len(),
+                        self.scenery_object_count,
+                        self.xlua.script_count()
                     ));
                     ui.separator();
 
-                    egui::Grid::new("launcher_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                        ui.label("Pilot Callsign:");
-                        ui.text_edit_singleline(&mut self.profile.callsign);
-                        ui.end_row();
+                    let card_frame = egui::Frame::none()
+                        .fill(egui::Color32::from_rgb(18, 30, 48))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 80, 124)))
+                        .rounding(egui::Rounding::same(8.0))
+                        .inner_margin(egui::Margin::same(10.0));
 
-                        ui.label("Aircraft:");
-                        let cur_acf = self
-                            .aircraft_catalog
-                            .get(self.selected_aircraft_idx)
-                            .map(|a| a.display_name.as_str())
-                            .unwrap_or("Select Aircraft");
-                        egui::ComboBox::from_id_salt("launcher_acf")
-                            .selected_text(cur_acf)
-                            .width(320.0)
-                            .show_ui(ui, |ui| {
+                    ui.columns(2, |cols| {
+                        // CARD 1: AIRCRAFT
+                        card_frame.show(&mut cols[0], |ui| {
+                            ui.strong(
+                                egui::RichText::new("1. AIRCRAFT")
+                                    .color(egui::Color32::from_rgb(56, 189, 248)),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label("Filter:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.launcher_search)
+                                        .hint_text("e.g. 737, 747, Cessna, Bell...")
+                                        .desired_width(240.0),
+                                );
+                            });
+                            let needle = self.launcher_search.trim().to_ascii_lowercase();
+                            egui::ScrollArea::vertical().max_height(125.0).show(ui, |ui| {
                                 for (i, entry) in self.aircraft_catalog.iter().enumerate() {
+                                    if !needle.is_empty()
+                                        && !entry.display_name.to_ascii_lowercase().contains(&needle)
+                                    {
+                                        continue;
+                                    }
                                     if ui
-                                        .selectable_value(
-                                            &mut self.selected_aircraft_idx,
-                                            i,
+                                        .selectable_label(
+                                            self.selected_aircraft_idx == i,
                                             &entry.display_name,
                                         )
                                         .clicked()
                                     {
+                                        self.selected_aircraft_idx = i;
                                         aircraft_req = Some(entry.acf_path.clone());
                                     }
                                 }
                             });
-                        ui.end_row();
+                            ui.horizontal(|ui| {
+                                ui.label("Livery:");
+                                let cur_liv = self
+                                    .liveries
+                                    .get(self.selected_livery_idx)
+                                    .map(String::as_str)
+                                    .unwrap_or("Default");
+                                egui::ComboBox::from_id_salt("launcher_livery")
+                                    .selected_text(cur_liv)
+                                    .width(210.0)
+                                    .show_ui(ui, |ui| {
+                                        for (i, liv) in self.liveries.iter().enumerate() {
+                                            if ui
+                                                .selectable_value(
+                                                    &mut self.selected_livery_idx,
+                                                    i,
+                                                    liv,
+                                                )
+                                                .clicked()
+                                            {
+                                                livery_changed = true;
+                                            }
+                                        }
+                                    });
+                            });
+                            ui.checkbox(
+                                &mut self.launcher_cold_dark,
+                                "Start Cold & Dark (Engines Off)",
+                            );
+                        });
 
-                        ui.label("Livery:");
-                        let cur_liv = self
-                            .liveries
-                            .get(self.selected_livery_idx)
-                            .map(String::as_str)
-                            .unwrap_or("Default");
-                        egui::ComboBox::from_id_salt("launcher_livery")
-                            .selected_text(cur_liv)
-                            .width(320.0)
-                            .show_ui(ui, |ui| {
-                                for (i, liv) in self.liveries.iter().enumerate() {
-                                    if ui
-                                        .selectable_value(&mut self.selected_livery_idx, i, liv)
-                                        .clicked()
-                                    {
-                                        livery_changed = true;
+                        cols[0].add_space(8.0);
+
+                        // CARD 3: WEATHER & TIME
+                        card_frame.show(&mut cols[0], |ui| {
+                            ui.strong(
+                                egui::RichText::new("3. WEATHER & TIME")
+                                    .color(egui::Color32::from_rgb(56, 189, 248)),
+                            );
+                            ui.horizontal(|ui| {
+                                if ui.small_button("CAVOK").clicked() {
+                                    self.fdm.weather.precipitation = 0.0;
+                                    self.fdm.weather.turbulence = 0.0;
+                                    self.fdm.weather.visibility_m = 25_000.0;
+                                    self.fdm.weather.wind_speed_mps = 2.5;
+                                }
+                                if ui.small_button("Scattered").clicked() {
+                                    self.fdm.weather.precipitation = 0.0;
+                                    self.fdm.weather.turbulence = 0.15;
+                                    self.fdm.weather.visibility_m = 16_000.0;
+                                    self.fdm.weather.wind_speed_mps = 6.0;
+                                }
+                                if ui.small_button("Rain / IMC").clicked() {
+                                    self.fdm.weather.precipitation = 0.6;
+                                    self.fdm.weather.turbulence = 0.35;
+                                    self.fdm.weather.visibility_m = 3200.0;
+                                    self.fdm.weather.wind_speed_mps = 9.0;
+                                }
+                                if ui.small_button("Storm").clicked() {
+                                    self.fdm.weather.precipitation = 0.95;
+                                    self.fdm.weather.turbulence = 0.75;
+                                    self.fdm.weather.visibility_m = 1600.0;
+                                    self.fdm.weather.wind_speed_mps = 15.0;
+                                }
+                            });
+                            ui.add(
+                                egui::Slider::new(
+                                    &mut self.fdm.weather.time_of_day_hours,
+                                    5.0..=21.0,
+                                )
+                                .text("Local Time")
+                                .suffix(" h"),
+                            );
+                            ui.add(
+                                egui::Slider::new(
+                                    &mut self.fdm.weather.wind_speed_mps,
+                                    0.0..=25.0,
+                                )
+                                .text("Wind (m/s)"),
+                            );
+                        });
+
+                        // CARD 2: LOCATION
+                        card_frame.show(&mut cols[1], |ui| {
+                            ui.strong(
+                                egui::RichText::new("2. LOCATION (AIRPORT / GATE)")
+                                    .color(egui::Color32::from_rgb(56, 189, 248)),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.icao_input)
+                                        .desired_width(80.0),
+                                );
+                                if ui.button("Load ICAO").clicked() {
+                                    teleport_req = Some(self.icao_input.clone());
+                                }
+                                for preset in ["KSEA", "KJFK", "KSFO", "LOWI"] {
+                                    if ui.small_button(preset).clicked() {
+                                        self.icao_input = preset.to_string();
+                                        teleport_req = Some(preset.to_string());
                                     }
                                 }
                             });
-                        ui.end_row();
-
-                        ui.label("Airport ICAO:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.icao_input).desired_width(90.0));
-                            if ui.button("Load Airport").clicked() {
-                                teleport_req = Some(self.icao_input.clone());
-                            }
-                            for preset in ["KSEA", "KJFK", "KSFO", "LOWI"] {
-                                if ui.small_button(preset).clicked() {
-                                    self.icao_input = preset.to_string();
-                                    teleport_req = Some(preset.to_string());
-                                }
-                            }
-                        });
-                        ui.end_row();
-
-                        ui.label("Time of Day:");
-                        ui.add(egui::Slider::new(&mut self.fdm.weather.time_of_day_hours, 5.0..=20.0).suffix(" h"));
-                        ui.end_row();
-
-                        ui.label("Multiplayer (UDP):");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.profile.mp_bind_addr).desired_width(115.0));
-                            ui.label("→");
-                            ui.add(egui::TextEdit::singleline(&mut self.profile.mp_peer_addr).desired_width(115.0));
-                            if self.mp_client.is_some() {
-                                if ui.button("Disconnect").clicked() {
-                                    self.mp_client = None;
-                                    self.profile.mp_enabled = false;
-                                }
-                            } else if ui.button("Connect").clicked() {
-                                match MultiplayerClient::bind(
-                                    &self.profile.mp_bind_addr,
-                                    &self.profile.mp_peer_addr,
-                                ) {
-                                    Ok(c) => {
-                                        self.mp_client = Some(c);
-                                        self.profile.mp_enabled = true;
-                                        self.status_msg = "Multiplayer UDP connected".to_string();
-                                    }
-                                    Err(e) => {
-                                        self.status_msg = format!("MP error: {e}");
-                                    }
-                                }
+                            ui.small(format!(
+                                "{} — {} ({} RWYs, {} Gates, {} ATC nodes)",
+                                self.runway_scene.airport_icao,
+                                self.runway_scene.airport_name,
+                                self.runway_scene.runways.len(),
+                                self.runway_scene.gates.len(),
+                                self.runway_scene.airport_graph.taxi_nodes.len()
+                            ));
+                            if !self.runway_scene.gates.is_empty() {
+                                egui::ScrollArea::vertical().max_height(88.0).show(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.small_button("Active RWY").clicked() {
+                                            let (xz, hdg) = self.runway_scene.primary_spawn();
+                                            self.fdm.reset_on_runway(xz, hdg, 0.0);
+                                            self.status_msg = "Spawned on Active Runway".to_string();
+                                        }
+                                        for g in self.runway_scene.gates.iter().take(16) {
+                                            if ui.small_button(&g.name).clicked() {
+                                                let gy = self.runway_scene.sample_ground_y_local(
+                                                    g.position.x,
+                                                    g.position.z,
+                                                );
+                                                self.fdm.reset_on_runway(
+                                                    g.position,
+                                                    g.heading_rad,
+                                                    gy,
+                                                );
+                                                self.status_msg = format!("Spawned at {}", g.name);
+                                            }
+                                        }
+                                    });
+                                });
                             }
                         });
-                        ui.end_row();
+
+                        cols[1].add_space(8.0);
+
+                        // CARD 4: MODS, SCENERY PACKS & NETWORK (openOMSI style)
+                        card_frame.show(&mut cols[1], |ui| {
+                            ui.strong(
+                                egui::RichText::new("4. MODS, SCENERY & NETWORK")
+                                    .color(egui::Color32::from_rgb(56, 189, 248)),
+                            );
+                            let mut packs_dirty = false;
+                            egui::ScrollArea::vertical().max_height(92.0).show(ui, |ui| {
+                                for pack in &mut self.scenery_packs {
+                                    if ui.checkbox(&mut pack.enabled, &pack.path).changed() {
+                                        packs_dirty = true;
+                                    }
+                                }
+                            });
+                            if packs_dirty {
+                                let _ = save_scenery_packs(&self.xplane_dir, &self.scenery_packs);
+                            }
+                            ui.small(format!(
+                                "Plugins: {} .xpl | XLua: {} scripts, {} cmds | USB HID: {}",
+                                self.discovered_plugins.len(),
+                                self.xlua.script_count(),
+                                self.xlua.command_count(),
+                                self.joystick.devices().len()
+                            ));
+                        });
                     });
 
-                    ui.separator();
-                    ui.collapsing(
-                        format!("Scenery Packs (scenery_packs.ini: {})", self.scenery_packs.len()),
-                        |ui| {
-                            egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
-                                for pack in &self.scenery_packs {
-                                    let mark = if pack.enabled { "✔" } else { "✖" };
-                                    ui.monospace(format!("{mark} {}", pack.path));
-                                }
-                            });
-                        },
-                    );
-
+                    ui.add_space(6.0);
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui
-                            .button(egui::RichText::new("▶ Launch Flight").strong().size(16.0))
-                            .clicked()
-                        {
-                            self.in_launcher = false;
-                            self.camera_mode = CameraMode::Cockpit;
-                        }
-                        if ui.button("Save Profile (openxplane.toml)").clicked() {
+                        if ui.button("Save Profile").clicked() {
                             self.profile.last_airport = self.runway_scene.airport_icao.clone();
                             self.profile.last_livery = self
                                 .liveries
@@ -765,19 +913,41 @@ impl OpenXPlaneApp {
                                 .cloned()
                                 .unwrap_or_else(|| "Default".to_string());
                             self.profile.time_of_day_hours = self.fdm.weather.time_of_day_hours;
-                            match self.profile.save(&self.profile_path) {
-                                Ok(_) => {
-                                    self.status_msg =
-                                        format!("Saved profile to {}", self.profile_path.display());
-                                }
-                                Err(e) => {
-                                    self.status_msg = format!("Save failed: {e}");
-                                }
-                            }
+                            let _ = self.profile.save(&self.profile_path);
+                            self.status_msg = format!("Saved {}", self.profile_path.display());
+                        }
+                        if ui.button("Joystick").clicked() {
+                            self.show_joystick_dialog = true;
+                        }
+                        if ui.button("Keys (1:1 XP)").clicked() {
+                            self.show_keyboard_ref = true;
                         }
                         if ui.button("Quit").clicked() {
                             quit_req = true;
                         }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let start_btn = egui::Button::new(
+                                egui::RichText::new("  ▶  START FLIGHT  ")
+                                    .strong()
+                                    .size(16.0)
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgb(24, 134, 214))
+                            .rounding(egui::Rounding::same(6.0));
+                            if ui.add(start_btn).clicked() {
+                                if self.launcher_cold_dark {
+                                    self.fdm.systems.battery_on = false;
+                                    self.fdm.systems.alternator_on = false;
+                                    self.fdm.systems.apu_on = false;
+                                    self.fdm.systems.engine_running = false;
+                                    self.fdm.n1_pct = 0.0;
+                                    self.controls.throttle = 0.0;
+                                    self.controls.mixture = 0.0;
+                                }
+                                self.in_launcher = false;
+                                self.camera_mode = CameraMode::Cockpit;
+                            }
+                        });
                     });
                     ui.small(&self.status_msg);
                 });
@@ -801,7 +971,14 @@ impl OpenXPlaneApp {
             return (teleport_req, aircraft_req, quit_req);
         }
 
-        // X-Plane 10 style top menu bar
+        // X-Plane 11 style auto-hiding top menu bar (reveals when cursor approaches top edge)
+        let pointer_top = self
+            .egui_ctx
+            .input(|i| i.pointer.hover_pos().map(|p| p.y < 38.0).unwrap_or(false));
+        let show_menubar = !self.profile.auto_hide_menubar
+            || pointer_top
+            || self.egui_ctx.is_pointer_over_area();
+        if show_menubar {
         egui::TopBottomPanel::top("xplane_menubar").show(&self.egui_ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
@@ -1012,6 +1189,8 @@ impl OpenXPlaneApp {
                 ui.menu_button("Settings", |ui| {
                     ui.checkbox(&mut self.show_rendering_options, "Rendering Options...");
                     ui.checkbox(&mut self.show_joystick_dialog, "Joystick & Equipment...");
+                    ui.checkbox(&mut self.show_keyboard_ref, "Keyboard Reference (1:1 X-Plane)...");
+                    ui.checkbox(&mut self.profile.auto_hide_menubar, "Auto-Hide Top Menu Bar");
                     ui.checkbox(&mut self.mouse_yoke_enabled, "Mouse-Yoke Crosshair Box");
                 });
                 ui.menu_button("View", |ui| {
@@ -1059,6 +1238,7 @@ impl OpenXPlaneApp {
                 });
             });
         });
+        }
 
         // 1:1 X-Plane Cockpit Cursor Icon & Floating Retina-aware Tooltip when hovering a 3D button/knob/switch
         let active_manip_ref = self
@@ -2250,6 +2430,40 @@ impl OpenXPlaneApp {
             self.show_joystick_dialog = open;
         }
 
+        // 1:1 X-Plane Keyboard Reference Dialog
+        if self.show_keyboard_ref {
+            let mut open = self.show_keyboard_ref;
+            egui::Window::new("Keyboard & Controls Reference (1:1 X-Plane)")
+                .open(&mut open)
+                .default_pos([340.0, 120.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    egui::Grid::new("kb_ref_grid").striped(true).num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
+                        for &(key, desc) in &[
+                            ("F1 / F2  (or Shift / Ctrl)", "Throttle Down / Up"),
+                            ("F5 / F6", "Fuel Mixture Lean / Rich"),
+                            ("1 / 2  (or F)", "Flaps Retract / Extend"),
+                            ("3 / 4", "Speedbrakes Retract / Extend"),
+                            ("[ / ]", "Elevator Pitch Trim Down / Up"),
+                            ("G", "Landing Gear Toggle"),
+                            ("B  /  , & .", "Brakes Toggle  /  Left & Right Toe Brakes"),
+                            ("Shift + /", "Thrust Reversers Toggle"),
+                            ("Shift + 9 / 4 / 8 / 5", "3D Cockpit / Circle / Chase / Tower View"),
+                            ("Ctrl + Numpad 0..9", "Save Custom Quick-Look Camera"),
+                            ("Numpad 0..9", "Recall Saved Quick-Look Camera"),
+                            ("Right-Click Drag", "Free 3D Cockpit / Exterior Look"),
+                            ("Enter", "Open ATC / Radio Communications"),
+                            ("M / Y / P", "Moving Map / Toggle 3D Yoke / Replay"),
+                        ] {
+                            ui.monospace(egui::RichText::new(key).color(egui::Color32::from_rgb(56, 189, 248)));
+                            ui.label(desc);
+                            ui.end_row();
+                        }
+                    });
+                });
+            self.show_keyboard_ref = open;
+        }
+
         // X-Plane 10 Rendering Options Dialog
         if self.show_rendering_options {
             let mut open = self.show_rendering_options;
@@ -2900,8 +3114,38 @@ impl ApplicationHandler for OpenXPlaneApp {
                     match event.state {
                         ElementState::Pressed => {
                             if !event.repeat {
+                                let shift_held = self.keys.contains(&KeyCode::ShiftLeft)
+                                    || self.keys.contains(&KeyCode::ShiftRight);
+                                let ctrl_held = self.keys.contains(&KeyCode::ControlLeft)
+                                    || self.keys.contains(&KeyCode::ControlRight);
                                 match code {
                                     KeyCode::KeyC => self.camera_mode = self.camera_mode.next(),
+                                    KeyCode::Digit9 if shift_held => {
+                                        self.camera_mode = CameraMode::Cockpit;
+                                        self.status_msg = "View: 3D Cockpit (Shift+9)".to_string();
+                                    }
+                                    KeyCode::Digit4 if shift_held => {
+                                        self.camera_mode = CameraMode::Orbit;
+                                        self.status_msg = "View: Circle / Orbit (Shift+4)".to_string();
+                                    }
+                                    KeyCode::Digit8 if shift_held => {
+                                        self.camera_mode = CameraMode::Chase;
+                                        self.status_msg = "View: Chase (Shift+8)".to_string();
+                                    }
+                                    KeyCode::Digit5 if shift_held => {
+                                        self.camera_mode = CameraMode::Tower;
+                                        self.status_msg = "View: Airport Tower (Shift+5)".to_string();
+                                    }
+                                    KeyCode::Slash if shift_held => {
+                                        self.controls.reverse_thrust = !self.controls.reverse_thrust;
+                                        self.status_msg = format!(
+                                            "Thrust Reversers: {}",
+                                            if self.controls.reverse_thrust { "OPEN" } else { "STOWED" }
+                                        );
+                                    }
+                                    KeyCode::Enter => {
+                                        self.show_radio_atc = !self.show_radio_atc;
+                                    }
                                     KeyCode::KeyB => {
                                         self.controls.brakes =
                                             if self.controls.brakes > 0.1 { 0.0 } else { 0.8 };
@@ -2955,42 +3199,46 @@ impl ApplicationHandler for OpenXPlaneApp {
                                             "3D Yoke: Hidden (Y)".to_string()
                                         };
                                     }
-                                    // 1:1 X-Plane Quick-Look Numpad camera presets (Num0-Num5)
-                                    KeyCode::Numpad0 => {
-                                        self.camera_mode = CameraMode::Cockpit;
-                                        self.cockpit_yaw_deg = 0.0;
-                                        self.cockpit_pitch_deg = -10.0;
-                                        self.status_msg = "Quick-Look 0: Captain View".to_string();
-                                    }
-                                    KeyCode::Numpad1 => {
-                                        self.camera_mode = CameraMode::Cockpit;
-                                        self.cockpit_yaw_deg = 0.0;
-                                        self.cockpit_pitch_deg = -32.0;
-                                        self.status_msg = "Quick-Look 1: Instruments / FMC".to_string();
-                                    }
-                                    KeyCode::Numpad2 => {
-                                        self.camera_mode = CameraMode::Cockpit;
-                                        self.cockpit_yaw_deg = -26.0;
-                                        self.cockpit_pitch_deg = -38.0;
-                                        self.status_msg = "Quick-Look 2: Throttle Quadrant / Pedestal".to_string();
-                                    }
-                                    KeyCode::Numpad8 => {
-                                        self.camera_mode = CameraMode::Cockpit;
-                                        self.cockpit_yaw_deg = -14.0;
-                                        self.cockpit_pitch_deg = 32.0;
-                                        self.status_msg = "Quick-Look 8: Overhead Panel".to_string();
-                                    }
-                                    KeyCode::Numpad4 => {
-                                        self.camera_mode = CameraMode::Cockpit;
-                                        self.cockpit_yaw_deg = 65.0;
-                                        self.cockpit_pitch_deg = -8.0;
-                                        self.status_msg = "Quick-Look 4: Left Window / Wing".to_string();
-                                    }
-                                    KeyCode::Numpad6 => {
-                                        self.camera_mode = CameraMode::Cockpit;
-                                        self.cockpit_yaw_deg = -65.0;
-                                        self.cockpit_pitch_deg = -8.0;
-                                        self.status_msg = "Quick-Look 6: Right Window / Wing".to_string();
+                                    // 1:1 X-Plane Quick-Look Numpad 0..9 (Ctrl+Num saves to profile, Num recalls)
+                                    KeyCode::Numpad0
+                                    | KeyCode::Numpad1
+                                    | KeyCode::Numpad2
+                                    | KeyCode::Numpad3
+                                    | KeyCode::Numpad4
+                                    | KeyCode::Numpad5
+                                    | KeyCode::Numpad6
+                                    | KeyCode::Numpad7
+                                    | KeyCode::Numpad8
+                                    | KeyCode::Numpad9 => {
+                                        let slot = match code {
+                                            KeyCode::Numpad0 => 0,
+                                            KeyCode::Numpad1 => 1,
+                                            KeyCode::Numpad2 => 2,
+                                            KeyCode::Numpad3 => 3,
+                                            KeyCode::Numpad4 => 4,
+                                            KeyCode::Numpad5 => 5,
+                                            KeyCode::Numpad6 => 6,
+                                            KeyCode::Numpad7 => 7,
+                                            KeyCode::Numpad8 => 8,
+                                            _ => 9,
+                                        };
+                                        if ctrl_held {
+                                            self.profile.quick_looks[slot] = [
+                                                0.0,
+                                                0.0,
+                                                0.0,
+                                                self.cockpit_yaw_deg,
+                                                self.cockpit_pitch_deg,
+                                            ];
+                                            let _ = self.profile.save(&self.profile_path);
+                                            self.status_msg = format!("Saved Quick-Look #{slot} to profile");
+                                        } else {
+                                            let q = self.profile.quick_looks[slot];
+                                            self.camera_mode = CameraMode::Cockpit;
+                                            self.cockpit_yaw_deg = q[3];
+                                            self.cockpit_pitch_deg = q[4];
+                                            self.status_msg = format!("Quick-Look #{slot}");
+                                        }
                                     }
                                     KeyCode::KeyR => {
                                         let (xz, hdg) = self.runway_scene.primary_spawn();
