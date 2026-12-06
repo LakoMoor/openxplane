@@ -17,7 +17,7 @@ pub use acf::{
 pub use afl::{AflError, Airfoil, AirfoilSample};
 pub use apt_dat::{
     find_airport, search_airports, Airport, AirportBeacon, AirportGate, AirportWindsock,
-    AptDatError, PaintedLine, Runway, TaxiSign, TaxiwayPoly,
+    AptDatError, PaintedLine, Runway, TaxiEdge, TaxiNode, TaxiRoute, TaxiSign, TaxiwayPoly,
 };
 pub use awy_dat::{find_airways_for_fix, AirwaySegment, AwyDatError};
 pub use dsf::{
@@ -496,6 +496,34 @@ mod tests {
         assert!(
             cat.get("headlight").is_some() || cat.get("airplane_beacon").is_some(),
             "expected standard X-Plane named lights in LightsCatalog"
+        );
+    }
+
+    #[test]
+    fn parse_real_ksea_apt_dat_taxi_network_and_astar() {
+        let apt_path = xplane_root().join("Custom Scenery/KSEA Demo Area/Earth nav data/apt.dat");
+        if !apt_path.is_file() {
+            return;
+        }
+        let ap = find_airport(&apt_path, "KSEA").expect("find KSEA in KSEA Demo Area apt.dat");
+        assert!(
+            ap.taxi_nodes.len() > 100 && ap.taxi_edges.len() > 100,
+            "expected >100 ATC taxi nodes & edges at KSEA (nodes={}, edges={})",
+            ap.taxi_nodes.len(),
+            ap.taxi_edges.len()
+        );
+        // Pick two nodes near opposite ends of KSEA and compute A* shortest taxi route
+        let start = ap.taxi_nodes.first().unwrap().id;
+        let goal = ap.taxi_nodes.last().unwrap().id;
+        let route = ap
+            .find_taxi_route(start, goal)
+            .expect("expected valid A* taxi route across KSEA ATC network");
+        assert!(
+            route.node_ids.len() >= 2 && route.total_dist_m > 10.0,
+            "expected multi-node A* taxi route (nodes={}, dist={:.1}m, names={:?})",
+            route.node_ids.len(),
+            route.total_dist_m,
+            route.taxiway_names
         );
     }
 }

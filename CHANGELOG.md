@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.0.0] - 2026-12-06 (Phase 7 of 1:1 Master Plan — Complete 1:1 Parity Milestone)
+
+### Added & Improved
+- **`apt.dat` v1000 ATC Taxi-Network Parser (`1201`/`1202`) & A\* Shortest-Path Routing (`xpl-formats`, `xpl-world`)**:
+  - Parsed real `1201` taxi nodes and `1202` directed/bidirectional edges (544 records at KSEA, 193,278 worldwide) into `Airport::taxi_nodes` & `Airport::taxi_edges`.
+  - Implemented `Airport::nearest_taxi_node` and A\* `Airport::find_taxi_route` returning ordered waypoints and unique taxiway names (`via A, B, Q`) + `RunwayScene::compute_taxi_route_local` and new unit test `parse_real_ksea_apt_dat_taxi_network_and_astar`.
+- **Full ATC Lifecycle State Machine & Ground-Taxiing 3D AI Traffic (`xpl-fdm/src/atc.rs`, `fms.rs`, `xpl-app`)**:
+  - Added `AtcController` & `AtcPhase` (`ClearanceDelivery` → `GroundTaxiOut` → `TowerClearedTakeoff` → `Departure` → `ApproachVectors` → `TowerClearedLand` → `GroundTaxiIn`) wired into **Radio Stack / ATC / ILS** with real A\* taxiway clearances + new test `atc_state_machine_full_flight_lifecycle`.
+  - Upgraded `AiTrafficSystem` with `assign_ground_taxi_route` so AI aircraft physically taxi along real `apt.dat` airport taxiways (**66/66 workspace tests passing**).
+
 ## [2.9.0] - 2026-12-06 (Phase 6 of 1:1 Master Plan)
 
 ### Added & Improved

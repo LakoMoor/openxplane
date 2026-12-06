@@ -106,6 +106,8 @@ pub struct RunwayScene {
     pub beacons: Vec<LocalBeacon>,
     pub windsocks: Vec<LocalWindsock>,
     pub taxi_signs: Vec<LocalTaxiSign>,
+    /// Underlying `apt.dat` airport graph (`1201`/`1202` ATC taxi network) for A* routing.
+    pub airport_graph: Airport,
     /// Loaded 1°×1° DSF terrain tiles keyed by `(lat.floor() as i32, lon.floor() as i32)`.
     pub dsf_tiles: HashMap<(i32, i32), DsfTile>,
     /// Coordinates already probed on disk so missing ocean/uninstalled tiles are not re-read.
@@ -268,9 +270,29 @@ impl RunwayScene {
             beacons,
             windsocks,
             taxi_signs,
+            airport_graph: airport.clone(),
             dsf_tiles,
             attempted_tiles,
         }
+    }
+
+    /// Compute an A* shortest taxi route in local airport meters between two world positions.
+    pub fn compute_taxi_route_local(
+        &self,
+        from_pos: Vec3,
+        to_pos: Vec3,
+    ) -> Option<(xpl_formats::TaxiRoute, Vec<Vec3>)> {
+        let (lat0, lon0) = self.projection.local_to_latlon(from_pos.x, from_pos.z);
+        let (lat1, lon1) = self.projection.local_to_latlon(to_pos.x, to_pos.z);
+        let n0 = self.airport_graph.nearest_taxi_node(lat0, lon0)?;
+        let n1 = self.airport_graph.nearest_taxi_node(lat1, lon1)?;
+        let route = self.airport_graph.find_taxi_route(n0, n1)?;
+        let pts = route
+            .waypoints
+            .iter()
+            .map(|&(lat, lon)| self.projection.latlon_to_local(lat, lon, self.elevation_m))
+            .collect();
+        Some((route, pts))
     }
 
     /// Returns true if at least one 1°×1° DSF terrain tile is loaded.

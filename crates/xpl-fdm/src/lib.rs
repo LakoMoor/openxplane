@@ -1,4 +1,6 @@
+pub mod atc;
 pub mod fms;
+pub use atc::{AtcController, AtcPhase};
 pub use fms::{AiAircraft, AiTrafficSystem, FmsRoute, FmsWaypoint, TcasAlert};
 
 use glam::{Quat, Vec3};

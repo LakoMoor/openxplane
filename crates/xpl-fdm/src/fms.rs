@@ -59,6 +59,9 @@ pub struct AiAircraft {
     pub altitude_m: f32,
     pub phase_rad: f32,
     pub is_heavy: bool,
+    /// Optional ground taxi route waypoints (local airport meters) from `apt.dat` A*
+    pub taxi_waypoints: Vec<Vec3>,
+    pub taxi_wp_idx: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +98,8 @@ impl AiTrafficSystem {
                 altitude_m: alt,
                 phase_rad: phase,
                 is_heavy: heavy,
+                taxi_waypoints: Vec::new(),
+                taxi_wp_idx: 0,
             };
             update_ai_pose(&mut ac);
             aircraft.push(ac);
@@ -105,11 +110,53 @@ impl AiTrafficSystem {
         }
     }
 
+    /// Assign an `apt.dat` A* ground taxi route to an AI aircraft so it taxis along real airport taxiways.
+    pub fn assign_ground_taxi_route(&mut self, callsign: &str, waypoints: Vec<Vec3>) {
+        if waypoints.len() < 2 {
+            return;
+        }
+        if let Some(ac) = self.aircraft.iter_mut().find(|a| a.callsign == callsign) {
+            ac.position_m = waypoints[0];
+            ac.taxi_waypoints = waypoints;
+            ac.taxi_wp_idx = 1;
+            ac.speed_mps = 8.5;
+        } else {
+            self.aircraft.push(AiAircraft {
+                callsign: callsign.to_string(),
+                position_m: waypoints[0],
+                orientation: Quat::IDENTITY,
+                speed_mps: 8.5,
+                orbit_center: Vec3::ZERO,
+                orbit_radius_m: 1500.0,
+                altitude_m: 0.0,
+                phase_rad: 0.0,
+                is_heavy: true,
+                taxi_waypoints: waypoints,
+                taxi_wp_idx: 1,
+            });
+        }
+    }
+
     pub fn step(&mut self, dt: f32) {
         if !self.enabled {
             return;
         }
         for ac in &mut self.aircraft {
+            if ac.taxi_waypoints.len() >= 2 {
+                let target = ac.taxi_waypoints[ac.taxi_wp_idx % ac.taxi_waypoints.len()];
+                let delta = target - ac.position_m;
+                let flat = Vec3::new(delta.x, 0.0, delta.z);
+                let dist = flat.length();
+                if dist < 4.0 {
+                    ac.taxi_wp_idx = (ac.taxi_wp_idx + 1) % ac.taxi_waypoints.len();
+                } else {
+                    let dir = flat / dist;
+                    ac.position_m += dir * (ac.speed_mps * dt).min(dist);
+                    let heading = dir.x.atan2(-dir.z);
+                    ac.orientation = Quat::from_rotation_y(-heading);
+                }
+                continue;
+            }
             let omega = ac.speed_mps / ac.orbit_radius_m.max(200.0);
             ac.phase_rad = (ac.phase_rad + omega * dt) % std::f32::consts::TAU;
             update_ai_pose(ac);

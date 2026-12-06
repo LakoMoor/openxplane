@@ -19,7 +19,10 @@ use xpl_config::{
     SceneryPackEntry, UserProfile,
 };
 use xpl_dataref::DataRefStore;
-use xpl_fdm::{AiTrafficSystem, BladeElementFdm, FlightControls, FmsRoute, ForceKind, FuelSelector};
+use xpl_fdm::{
+    AiTrafficSystem, AtcController, BladeElementFdm, FlightControls, FmsRoute, ForceKind,
+    FuelSelector,
+};
 use xpl_formats::{
     discover_aircraft, find_airport, find_nearby_fixes, find_nearby_navaids, find_terrain_dsf,
     AcfAircraft, DiscoveredAircraft, NavFix, Navaid, Obj8Manipulator, SceneryLibrary,
@@ -130,6 +133,7 @@ struct OpenXPlaneApp {
     fms_route: FmsRoute,
     fms_waypoint_input: String,
     ai_traffic: AiTrafficSystem,
+    atc: AtcController,
     com1_mhz: f32,
     nav1_mhz: f32,
     nav1_obs_deg: f32,
@@ -270,6 +274,18 @@ impl OpenXPlaneApp {
             xlua.dataref_count(),
             xlua.command_count()
         );
+        let active_rwy = runway_scene
+            .runways
+            .first()
+            .map(|r| r.end1_name.clone())
+            .unwrap_or_else(|| "16L".to_string());
+        let atc = AtcController::new(&runway_scene.airport_icao, &active_rwy, &profile.callsign);
+        let mut ai_traffic = AiTrafficSystem::around_airport();
+        if let (Some(g0), Some(r0)) = (runway_scene.gates.first(), runway_scene.runways.first()) {
+            if let Some((_route, pts)) = runway_scene.compute_taxi_route_local(g0.position, r0.end1) {
+                ai_traffic.assign_ground_taxi_route("ASA204", pts);
+            }
+        }
         let liveries = discover_liveries(&aircraft_dir);
         let selected_livery_idx = liveries
             .iter()
@@ -355,7 +371,8 @@ impl OpenXPlaneApp {
                 r
             },
             fms_waypoint_input: "PAE".to_string(),
-            ai_traffic: AiTrafficSystem::around_airport(),
+            ai_traffic,
+            atc,
             com1_mhz: 119.90,
             nav1_mhz: 116.80,
             nav1_obs_deg: 160.0,
@@ -1865,29 +1882,56 @@ impl OpenXPlaneApp {
                         self.fdm.autopilot.ils_runway_hdg_deg
                     ));
                     ui.separator();
-                    ui.strong("ATC Communications");
-                    ui.horizontal(|ui| {
-                        if ui.button("Request Clearance").clicked() {
-                            self.atc_log.push(format!(
-                                "{} Delivery: {}, cleared IFR direct {} runway heading, climb 5000, squawk {:04}.",
-                                self.runway_scene.airport_icao, self.profile.callsign, self.runway_scene.airport_icao, self.transponder
-                            ));
+                    ui.strong(format!(
+                        "ATC Communications — {} ({} taxi nodes)",
+                        self.atc.phase.label(),
+                        self.runway_scene.airport_graph.taxi_nodes.len()
+                    ));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Clearance").clicked() {
+                            self.atc.request_clearance();
                         }
-                        if ui.button("Request Takeoff").clicked() {
-                            self.atc_log.push(format!(
-                                "{} Tower: {}, wind {:.0} at {:.0} kt, cleared for takeoff.",
-                                self.runway_scene.airport_icao, self.profile.callsign, self.fdm.weather.wind_from_deg, self.fdm.weather.wind_speed_mps * 1.94384
-                            ));
+                        if ui.button("Taxi Out (A*)").clicked() {
+                            let goal = self
+                                .runway_scene
+                                .runways
+                                .first()
+                                .map(|r| r.end1)
+                                .unwrap_or(Vec3::ZERO);
+                            let route = self
+                                .runway_scene
+                                .compute_taxi_route_local(self.fdm.state.position_m, goal)
+                                .map(|(r, _)| r);
+                            self.atc.request_taxi_out(route);
                         }
-                        if ui.button("Request Landing").clicked() {
-                            self.atc_log.push(format!(
-                                "{} Tower: {}, cleared to land ILS RWY, PAPI active.",
-                                self.runway_scene.airport_icao, self.profile.callsign
-                            ));
+                        if ui.button("Takeoff").clicked() {
+                            self.atc.request_takeoff();
+                        }
+                        if ui.button("Departure").clicked() {
+                            self.atc.contact_departure();
+                        }
+                        if ui.button("ILS Approach").clicked() {
+                            self.atc.request_ils_approach();
+                        }
+                        if ui.button("Landing").clicked() {
+                            self.atc.request_landing();
+                        }
+                        if ui.button("Taxi Gate (A*)").clicked() {
+                            let goal = self
+                                .runway_scene
+                                .gates
+                                .first()
+                                .map(|g| g.position)
+                                .unwrap_or(Vec3::ZERO);
+                            let route = self
+                                .runway_scene
+                                .compute_taxi_route_local(self.fdm.state.position_m, goal)
+                                .map(|(r, _)| r);
+                            self.atc.request_taxi_in(route);
                         }
                     });
                     egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
-                        for msg in self.atc_log.iter().rev().take(8) {
+                        for msg in self.atc.log.iter().rev().take(8) {
                             ui.small(msg);
                         }
                     });
