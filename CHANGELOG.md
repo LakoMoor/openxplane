@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.5.0] - 2026-12-06 (Phase 2 of 1:1 Master Plan)
+
+### Added & Improved
+- **X-Plane 10 `Resources/bitmaps/world/lites/lights.txt` Parser (`xpl-formats`)**:
+  - Added `LightsCatalog` & `LightSpec` (`crates/xpl-formats/src/lights.rs`) parsing `A 850 LIGHT_SPECS` (`BILLBOARD_HW`, `BILLBOARD_SW`, `SPILL_HW_DIR`, `SPILL_HW_FLA`, etc.) with new test `parse_real_xplane_lights_txt` (**56/56 workspace tests passing**).
+- **2-Cascade Shadow Maps (CSM) (`xpl-render`, `shader.wgsl`)**:
+  - Added Cascade 1 (`t_shadow_far`, `2048×2048`, `±320 m` around the aircraft/airport) alongside Cascade 0 (`t_shadow`, `4096×4096`, `±5.5 m` cockpit / `±48 m` aircraft) so cockpit/aircraft shadows and far airport building/tree shadows render simultaneously with seamless fallback.
+- **Rotating Civil Airport Green/White Beacon, Windshield Rain & Thunderstorm Lightning (`xpl-render`, `xpl-app`)**:
+  - Added rotating green/white HDR beacon glow on top of every `apt.dat` beacon tower at night.
+  - Added `weather_fx` uniform driving animated raindrop streaks on translucent cockpit glass, thunderstorm lightning flashes during heavy precipitation (`> 0.65`), and live windshield wiper angle animation (`sim/flightmodel2/misc/wiper_angle_deg[0]`).
+
 ## [2.4.0] - 2026-12-06 (Phase 1 of 1:1 Master Plan)
 
 ### Added & Improved

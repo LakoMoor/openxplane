@@ -250,9 +250,11 @@ impl OpenXPlaneApp {
         let scenery_library = SceneryLibrary::load(&xplane_dir);
         let xplm_catalog = XplmCatalog::load_from_xplane(&xplane_dir);
         let discovered_plugins = discover_xpl_plugins(&xplane_dir);
+        let lights_catalog = xpl_formats::LightsCatalog::load_from_xplane(&xplane_dir);
         log::info!(
-            "Indexed {} virtual scenery assets, {} XPLM DataRefs, {} Commands, {} .xpl plugins",
+            "Indexed {} virtual scenery assets, {} lights.txt specs, {} XPLM DataRefs, {} Commands, {} .xpl plugins",
             scenery_library.len(),
+            lights_catalog.len(),
             xplm_catalog.datarefs.len(),
             xplm_catalog.commands.len(),
             discovered_plugins.len()
@@ -3012,6 +3014,24 @@ impl ApplicationHandler for OpenXPlaneApp {
                     renderer.shadows_enabled = self.shadows_enabled;
                     renderer.visibility_m = self.fdm.weather.visibility_m;
                     renderer.landing_light_on = self.controls.landing_light;
+                    renderer.precipitation = self.fdm.weather.precipitation;
+                    // Occasional thunderstorm lightning flash when heavy precipitation is active
+                    let storm_t = self.fdm.state.prop_angle_deg * 0.03 + self.orbit_angle * 4.0;
+                    renderer.lightning_flash = if self.fdm.weather.precipitation > 0.65
+                        && (storm_t.sin() > 0.985)
+                    {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    if self.fdm.weather.precipitation > 0.15 {
+                        let wiper_ang = (self.orbit_angle * 5.0 + self.fdm.state.prop_angle_deg * 0.02)
+                            .sin()
+                            .abs()
+                            * 70.0;
+                        self.datarefs.set("sim/flightmodel2/misc/wiper_angle_deg[0]", wiper_ang);
+                        renderer.wiper_angle_rad = wiper_ang.to_radians();
+                    }
                     match surface.get_current_texture() {
                         Ok(frame) => {
                             let view = frame

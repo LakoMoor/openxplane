@@ -5,6 +5,7 @@ pub mod awy_dat;
 pub mod dsf;
 pub mod fix_dat;
 pub mod library;
+pub mod lights;
 pub mod nav_dat;
 pub mod obj8;
 pub mod scenery_defs;
@@ -25,6 +26,7 @@ pub use dsf::{
 };
 pub use fix_dat::{find_nearby_fixes, FixDatError, NavFix};
 pub use library::SceneryLibrary;
+pub use lights::{LightSpec, LightsCatalog};
 pub use nav_dat::{find_nearby_navaids, haversine_nm_bearing, NavDatError, Navaid, NavaidKind};
 pub use obj8::{Obj8Command, Obj8Error, Obj8Manipulator, Obj8Model, Obj8Vertex};
 pub use scenery_defs::{FacadeDef, ForestDef, ForestTreeSpec, SceneryDefError};
@@ -477,6 +479,23 @@ mod tests {
             ap.taxi_signs.len(),
             ap.windsocks.len(),
             ap.beacons.len()
+        );
+    }
+
+    #[test]
+    fn parse_real_xplane_lights_txt() {
+        let cat = LightsCatalog::load_from_xplane(&xplane_root());
+        if !xplane_root().join("Resources/bitmaps/world/lites/lights.txt").is_file() {
+            return;
+        }
+        assert!(
+            cat.len() > 200,
+            "expected >200 X-Plane 10 lights.txt definitions (got {})",
+            cat.len()
+        );
+        assert!(
+            cat.get("headlight").is_some() || cat.get("airplane_beacon").is_some(),
+            "expected standard X-Plane named lights in LightsCatalog"
         );
     }
 }

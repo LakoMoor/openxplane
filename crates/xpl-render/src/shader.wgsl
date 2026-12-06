@@ -2,6 +2,7 @@ struct CameraUniform {
     view_proj: mat4x4<f32>,
     inv_view_proj: mat4x4<f32>,
     light_view_proj: mat4x4<f32>,
+    light_view_proj_far: mat4x4<f32>,
     sun_dir: vec4<f32>,      // xyz = sun dir, w = time_sec
     camera_pos: vec4<f32>,   // xyz = cam pos, w = shadows_enabled (0 or 1)
     sun_color: vec4<f32>,    // rgb = sun col, w = daylight (0..1)
@@ -11,6 +12,7 @@ struct CameraUniform {
     point_lights_pos: array<vec4<f32>, 4>, // xyz = world pos, w = radius
     point_lights_col: array<vec4<f32>, 4>, // rgb = color, w = intensity
     aircraft_shadow_info: vec4<f32>,       // xyz = aircraft pos, w = contact AO radius
+    weather_fx: vec4<f32>,                 // x = precip, y = lightning, z = wiper_angle, w = unused
 };
 
 struct ModelUniform {
@@ -23,6 +25,8 @@ var<uniform> camera: CameraUniform;
 var t_shadow: texture_depth_2d;
 @group(0) @binding(2)
 var s_shadow: sampler_comparison;
+@group(0) @binding(3)
+var t_shadow_far: texture_depth_2d;
 
 @group(1) @binding(0)
 var<uniform> model_u: ModelUniform;
@@ -74,6 +78,12 @@ fn vs_shadow(in: VertexInput) -> @builtin(position) vec4<f32> {
     return camera.light_view_proj * world_p;
 }
 
+@vertex
+fn vs_shadow_far(in: VertexInput) -> @builtin(position) vec4<f32> {
+    let world_p = model_u.model * vec4<f32>(in.position, 1.0);
+    return camera.light_view_proj_far * world_p;
+}
+
 fn sample_shadow_pcf(world_pos: vec3<f32>, world_n: vec3<f32>, ndotl: f32, frag_xy: vec2<f32>) -> f32 {
     if camera.camera_pos.w < 0.5 {
         return 1.0;
@@ -110,7 +120,24 @@ fn sample_shadow_pcf(world_pos: vec3<f32>, world_n: vec3<f32>, ndotl: f32, frag_
         sum = sum + textureSampleCompare(t_shadow, s_shadow, clamp(uv + rot, vec2<f32>(0.0), vec2<f32>(1.0)), depth);
     }
     let pcf = sum / 16.0;
-    return select(1.0, mix(0.30, 1.0, pcf), in_bounds);
+    let near_shadow = mix(0.30, 1.0, pcf);
+
+    // Cascade 1 (Far 2048x2048 ±320m airport/buildings/mountains) for fragments outside Cascade 0
+    let far_clip = camera.light_view_proj_far * vec4<f32>(biased_pos, 1.0);
+    let far_ndc = far_clip.xyz / max(far_clip.w, 0.0001);
+    let far_uv = vec2<f32>(far_ndc.x * 0.5 + 0.5, 0.5 - far_ndc.y * 0.5);
+    let in_far = far_uv.x > 0.01 && far_uv.x < 0.99 && far_uv.y > 0.01 && far_uv.y < 0.99 && far_ndc.z > 0.0 && far_ndc.z < 1.0;
+    let far_depth = far_ndc.z - max(0.0012 * (1.0 - ndotl), 0.0004);
+    let far_texel = 1.0 / 2048.0;
+    var far_sum = 0.0;
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+            let off = vec2<f32>(f32(dx), f32(dy)) * far_texel * 1.2;
+            far_sum = far_sum + textureSampleCompare(t_shadow_far, s_shadow, clamp(far_uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), far_depth);
+        }
+    }
+    let far_shadow = select(1.0, mix(0.36, 1.0, far_sum / 9.0), in_far);
+    return select(far_shadow, near_shadow, in_bounds);
 }
 
 @fragment
@@ -230,9 +257,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         base_rgb = mix(base_rgb, vec3<f32>(0.90, 0.93, 0.97), snow_blend * 0.85);
     }
 
-    let lit = base_rgb * (ambient + point_lit + camera.sun_color.rgb * ndotl * 0.92 * shadow * contact_ao + spot)
+    // Thunderstorm lightning flash & animated raindrop streaks on translucent cockpit glass
+    let lightning = vec3<f32>(0.62, 0.76, 1.0) * camera.weather_fx.y * 0.9;
+    var rain_glint = vec3<f32>(0.0);
+    if base.a < 0.85 && camera.weather_fx.x > 0.12 && length(in.world_pos - camera.camera_pos.xyz) < 4.5 {
+        let drop_uv = vec2<f32>(in.uv.x * 42.0, in.uv.y * 18.0 + time * 3.8);
+        let drop_cell = fract(drop_uv) - vec2<f32>(0.5, 0.5);
+        let drop_mask = smoothstep(0.18, 0.04, length(drop_cell * vec2<f32>(1.8, 0.75)));
+        rain_glint = vec3<f32>(0.78, 0.86, 0.96) * drop_mask * camera.weather_fx.x * 0.45;
+    }
+
+    let lit = base_rgb * (ambient + lightning + point_lit + camera.sun_color.rgb * ndotl * 0.92 * shadow * contact_ao + spot)
         + camera.sun_color.rgb * vec3<f32>(spec + clearcoat)
         + sky_refl
+        + rain_glint
         + emissive;
 
     // Exponential atmospheric haze toward horizon sky color (w = dynamic fog density from visibility_m)

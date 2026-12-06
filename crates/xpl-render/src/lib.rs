@@ -75,6 +75,7 @@ struct CameraUniform {
     view_proj: [[f32; 4]; 4],
     inv_view_proj: [[f32; 4]; 4],
     light_view_proj: [[f32; 4]; 4],
+    light_view_proj_far: [[f32; 4]; 4],
     sun_dir: [f32; 4],
     camera_pos: [f32; 4],
     sun_color: [f32; 4],
@@ -84,6 +85,7 @@ struct CameraUniform {
     point_lights_pos: [[f32; 4]; 4],
     point_lights_col: [[f32; 4]; 4],
     aircraft_shadow_info: [f32; 4],
+    weather_fx: [f32; 4],
 }
 
 #[repr(C)]
@@ -126,7 +128,9 @@ pub struct SceneRenderer {
     depth_view: wgpu::TextureView,
     msaa_view: wgpu::TextureView,
     shadow_view: wgpu::TextureView,
+    shadow_far_view: wgpu::TextureView,
     shadow_pipeline: wgpu::RenderPipeline,
+    shadow_far_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     opaque_pipeline: wgpu::RenderPipeline,
     alpha_pipeline: wgpu::RenderPipeline,
@@ -138,6 +142,10 @@ pub struct SceneRenderer {
     pub shadows_enabled: bool,
     pub visibility_m: f32,
     pub landing_light_on: bool,
+    pub precipitation: f32,
+    pub lightning_flash: f32,
+    pub wiper_angle_rad: f32,
+    airport_beacons: Vec<Vec3>,
     frame_time_sec: f32,
     model_buffer: wgpu::Buffer,
     model_bind_group: wgpu::BindGroup,
@@ -225,6 +233,16 @@ impl SceneRenderer {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Depth,
+                    },
                     count: None,
                 },
             ],
@@ -337,6 +355,21 @@ impl SceneRenderer {
             view_formats: &[],
         });
         let shadow_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let shadow_far_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow_map_far_2048"),
+            size: wgpu::Extent3d {
+                width: 2048,
+                height: 2048,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_far_view = shadow_far_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow_cmp_sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -372,6 +405,36 @@ impl SceneRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: "vs_shadow",
+                buffers: &[Vertex::layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let shadow_far_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow_far_pipeline"),
+            layout: Some(&shadow_pl_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: "vs_shadow_far",
                 buffers: &[Vertex::layout()],
                 compilation_options: Default::default(),
             },
@@ -448,6 +511,7 @@ impl SceneRenderer {
                 view_proj: Mat4::IDENTITY.to_cols_array_2d(),
                 inv_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
                 light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+                light_view_proj_far: Mat4::IDENTITY.to_cols_array_2d(),
                 sun_dir: [0.45, 0.78, 0.42, 0.0],
                 camera_pos: [0.0, 2.0, 10.0, 1.0],
                 sun_color: [0.98, 0.95, 0.88, 1.0],
@@ -457,6 +521,7 @@ impl SceneRenderer {
                 point_lights_pos: [[0.0; 4]; 4],
                 point_lights_col: [[0.0; 4]; 4],
                 aircraft_shadow_info: [0.0, 0.0, 0.0, 6.0],
+                weather_fx: [0.0; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -485,6 +550,10 @@ impl SceneRenderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&shadow_far_view),
                 },
             ],
         });
@@ -559,7 +628,9 @@ impl SceneRenderer {
             depth_view,
             msaa_view,
             shadow_view,
+            shadow_far_view,
             shadow_pipeline,
+            shadow_far_pipeline,
             sky_pipeline,
             opaque_pipeline,
             alpha_pipeline,
@@ -571,6 +642,10 @@ impl SceneRenderer {
             shadows_enabled: true,
             visibility_m: 20_000.0,
             landing_light_on: true,
+            precipitation: 0.0,
+            lightning_flash: 0.0,
+            wiper_angle_rad: 0.0,
+            airport_beacons: Vec::new(),
             frame_time_sec: 0.0,
             model_buffer,
             model_bind_group,
@@ -785,8 +860,10 @@ impl SceneRenderer {
                 }
             }
             // 3D Airport Rotating Beacon Towers
+            self.airport_beacons.clear();
             for bcn in &scene.beacons {
                 let p = Vec3::new(bcn.position.x, scene.sample_ground_y_local(bcn.position.x, bcn.position.z), bcn.position.z);
+                self.airport_beacons.push(p + Vec3::Y * 14.8);
                 let ring = [
                     p + Vec3::new(-0.45, 0.0, -0.45),
                     p + Vec3::new(0.45, 0.0, -0.45),
@@ -1944,6 +2021,13 @@ impl SceneRenderer {
         let light_proj = Mat4::orthographic_rh(-half_ext, half_ext, -half_ext, half_ext, z_near, z_far);
         let light_view_proj = light_proj * light_view;
 
+        // Cascade 1 (Far 2048x2048 ±320m around aircraft for simultaneous airport buildings & forest shadows)
+        let far_target = Vec3::new(aircraft_pos.x, aircraft_pos.y.min(200.0), aircraft_pos.z);
+        let far_pos = far_target + sun_dir * 480.0;
+        let light_view_proj_far =
+            Mat4::orthographic_rh(-320.0, 320.0, -320.0, 320.0, 10.0, 1100.0)
+                * Mat4::look_at_rh(far_pos, far_target, Vec3::Y);
+
         let l_pos = aircraft_pos + aircraft_rot * Vec3::new(0.0, -0.4, -3.5);
         let l_dir = (aircraft_rot * Vec3::new(0.0, -0.18, -1.0)).normalize_or_zero();
         let l_intensity = if self.landing_light_on {
@@ -1992,6 +2076,7 @@ impl SceneRenderer {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             light_view_proj: light_view_proj.to_cols_array_2d(),
+            light_view_proj_far: light_view_proj_far.to_cols_array_2d(),
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, self.frame_time_sec],
             camera_pos: [
                 camera_pos.x,
@@ -2020,6 +2105,12 @@ impl SceneRenderer {
                 aircraft_pos.y,
                 aircraft_pos.z,
                 contact_radius,
+            ],
+            weather_fx: [
+                self.precipitation,
+                self.lightning_flash,
+                self.wiper_angle_rad,
+                0.0,
             ],
         };
         self.queue
@@ -2171,6 +2262,35 @@ impl SceneRenderer {
                 spass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 spass.draw_indexed(item.offset..item.offset + item.count, 0, 0..1);
             }
+            drop(spass);
+            // Pass 0b: Cascade 1 Far Shadow Map (2048x2048 ±320m for buildings, trees & airport scenery)
+            let mut spass_far = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow_pass_far"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_far_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+            spass_far.set_pipeline(&self.shadow_far_pipeline);
+            spass_far.set_bind_group(0, &self.shadow_camera_bg, &[]);
+            for item in draw_items.iter().filter(|d| !d.transparent) {
+                let mesh = match item.mesh_source {
+                    MeshSource::World(_) => continue,
+                    MeshSource::Scenery(i) => &self.scenery_meshes[i],
+                    MeshSource::Aircraft(i) => &self.aircraft.as_ref().unwrap().parts[i].mesh,
+                };
+                spass_far.set_bind_group(1, &self.model_bind_group, &[item.slot]);
+                spass_far.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                spass_far.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                spass_far.draw_indexed(item.offset..item.offset + item.count, 0, 0..1);
+            }
         }
 
         {
@@ -2280,6 +2400,19 @@ impl SceneRenderer {
                         mk(p_tl, [-1.0, 1.0]),
                     ]);
                 };
+
+                // Rotating civil airport green/white HDR beacon on top of each apt.dat beacon tower
+                if night_factor > 0.15 {
+                    let b_phase = (self.frame_time_sec * 1.4).sin();
+                    let b_col = if b_phase >= 0.0 {
+                        [0.12, 1.0, 0.35, 1.0]
+                    } else {
+                        [1.0, 0.98, 0.90, 1.0]
+                    };
+                    for &b_pos in &self.airport_beacons {
+                        push_glow_quad(&mut glow_verts, b_pos, 1.15, b_col);
+                    }
+                }
 
                 // Native OBJ8 LIGHT_NAMED / LIGHT_CUSTOM from all loaded aircraft parts (exact authored 3D coords!)
                 if cam_to_ac > 3.5 {
