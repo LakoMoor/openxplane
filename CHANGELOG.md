@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.4.0] - 2026-12-06 (Animated Water Waves, 3D Particle FX & Equipment Failures Manager)
+
+### Added & Improved
+- **2-Octave Animated Puget Sound Water Waves & Sun Glitter (`xpl-render/src/shader.wgsl`)**:
+  - Upgraded coastal water shading with 2-octave traveling wave normal perturbation, enhanced Fresnel sky reflection (`0.08..0.72`), and high-gloss sun glitter (`pow(ndoth, 140.0)`).
+- **3D Billboard Particle System (`xpl-render/src/lib.rs`, `xpl-app`)**:
+  - Added `ParticleSystem` (up to 256 expanding, fading camera-facing billboards) driving runway touchdown tire smoke puffs, FL280+ jet contrails (OAT < -35°C), and high-AoA/G-load wingtip condensation vortices (+1 test `particle_system_spawn_decay_and_bounds`).
+- **Expanded Equipment Failures Manager (`xpl-app`)**:
+  - Upgraded **Equipment Failures** dialog with independent per-engine (`ENG 1..N Fail`) switches, Cabin Pressurization / Packs Failure, Pitot Blocked, Flap Jam, Electrical Bus Failure, and one-click **Fix All Systems** (**74/74 workspace tests passing**).
+
 ## [3.3.0] - 2026-12-06 (FMS VNAV, ForeFlight/X-Plane UDP & Per-Tank Weight & Balance)
 
 ### Added & Improved

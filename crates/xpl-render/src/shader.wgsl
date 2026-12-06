@@ -171,12 +171,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let l = normalize(camera.sun_dir.xyz);
     let time = camera.sun_dir.w;
 
-    // Animated water wave ripples on Puget Sound / coastal water
-    let is_water = (in.color.b > in.color.r * 2.0) && (in.color.b > 0.35) && (abs(n.y) > 0.94);
+    // 2-octave animated water wave ripples & swell on Puget Sound / coastal water
+    let is_water = (in.color.b > in.color.r * 1.45) && (in.color.b > 0.30) && (abs(n.y) > 0.94);
     if is_water {
-        let wx = sin(in.world_pos.x * 0.06 + time * 1.3) * cos(in.world_pos.z * 0.05 - time * 0.9) * 0.045;
-        let wz = cos(in.world_pos.z * 0.07 + time * 1.1) * 0.045;
-        n = normalize(vec3<f32>(n.x + wx, n.y, n.z + wz));
+        let wx1 = sin(in.world_pos.x * 0.055 + time * 1.35) * cos(in.world_pos.z * 0.045 - time * 0.95) * 0.055;
+        let wz1 = cos(in.world_pos.z * 0.068 + time * 1.15) * 0.055;
+        let wx2 = sin(in.world_pos.x * 0.21 - time * 2.4 + in.world_pos.z * 0.14) * 0.028;
+        let wz2 = cos(in.world_pos.z * 0.24 + time * 2.1 - in.world_pos.x * 0.12) * 0.028;
+        n = normalize(vec3<f32>(n.x + wx1 + wx2, n.y, n.z + wz1 + wz2));
     }
 
     let ndotl = max(dot(n, l), 0.0);
@@ -199,12 +201,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let v = normalize(camera.camera_pos.xyz - in.world_pos);
     let h = normalize(l + v);
     let gloss = clamp(nml_tex.a, 0.15, 1.0);
-    let spec_pow = select(mix(16.0, 96.0, gloss), 96.0, is_water);
-    let spec_str = select(mix(0.10, 0.55, gloss), 1.15, is_water);
+    let spec_pow = select(mix(16.0, 96.0, gloss), 140.0, is_water);
+    let spec_str = select(mix(0.10, 0.55, gloss), 1.45, is_water);
     let ndoth = max(dot(n, h), 0.0);
     let spec = pow(ndoth, spec_pow) * spec_str * daylight * shadow;
     let ndotv = clamp(dot(n, v), 0.0, 1.0);
-    let fresnel = mix(0.03, 0.34, pow(1.0 - ndotv, 4.0)) * gloss;
+    let fresnel_base = select(mix(0.03, 0.34, pow(1.0 - ndotv, 4.0)) * gloss, mix(0.08, 0.72, pow(1.0 - ndotv, 4.0)), is_water);
+    let fresnel = fresnel_base;
     let clearcoat = pow(ndoth, 160.0) * fresnel * 0.95 * daylight * shadow;
     let sky_refl = mix(vec3<f32>(0.30, 0.34, 0.40), vec3<f32>(0.55, 0.72, 0.95), hemi) * fresnel * daylight * (0.45 + 0.55 * shadow);
 

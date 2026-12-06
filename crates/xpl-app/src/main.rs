@@ -1862,12 +1862,26 @@ impl OpenXPlaneApp {
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.checkbox(&mut self.fdm.failures.engine_fail, "Engine Failure (All Engines Out)");
+                    ui.horizontal_wrapped(|ui| {
+                        for i in 0..self.fdm.engines.len().min(8) {
+                            ui.checkbox(
+                                &mut self.fdm.failures.engine_failed[i],
+                                format!("ENG {} Fail", i + 1),
+                            );
+                        }
+                    });
                     ui.checkbox(&mut self.fdm.failures.electrical_fail, "Electrical Bus Failure");
                     ui.checkbox(&mut self.fdm.failures.pitot_blocked, "Pitot Tube Blocked (Frozen IAS)");
                     ui.checkbox(&mut self.fdm.failures.flaps_jammed, "Flap Actuator Jammed");
+                    let mut packs_fail = !self.fdm.systems.pressurization.pack_bleed_on;
+                    if ui.checkbox(&mut packs_fail, "Cabin Pressurization / Packs Failure").changed() {
+                        self.fdm.systems.pressurization.pack_bleed_on = !packs_fail;
+                    }
                     ui.separator();
                     if ui.button("Fix All Systems").clicked() {
                         self.fdm.failures = Default::default();
+                        self.fdm.systems.pressurization.pack_bleed_on = true;
+                        self.fdm.state.brake_temp_c = self.fdm.state.oat_c.max(15.0);
                     }
                 });
             self.show_failures = open;
@@ -3287,6 +3301,27 @@ impl ApplicationHandler for OpenXPlaneApp {
                         self.profile.logbook.total_landings += 1;
                         if let Some(audio) = self.audio.as_mut() {
                             audio.play_touchdown_chirp();
+                        }
+                        let wheel_p = self.fdm.state.position_m
+                            - Vec3::Y * self.fdm.gear_rest_height_m;
+                        renderer.particles.spawn_touchdown_smoke(wheel_p);
+                    }
+                    renderer.particles.step(dt);
+                    if !self.fdm.state.on_ground {
+                        let alt_msl_m = self.fdm.state.position_m.y + self.runway_scene.elevation_m;
+                        if alt_msl_m > 8500.0 && self.fdm.state.oat_c < -35.0 {
+                            let aft = self.fdm.state.position_m
+                                + self.fdm.state.orientation * Vec3::new(0.0, -0.5, 4.0);
+                            renderer.particles.spawn_contrail(aft);
+                        }
+                        if self.fdm.state.aoa_deg > 12.0 || self.fdm.state.g_load > 2.2 {
+                            let half_b = self.fdm.wingspan_m * 0.48;
+                            let lt = self.fdm.state.position_m
+                                + self.fdm.state.orientation * Vec3::new(-half_b, 0.0, 1.0);
+                            let rt = self.fdm.state.position_m
+                                + self.fdm.state.orientation * Vec3::new(half_b, 0.0, 1.0);
+                            renderer.particles.spawn_wingtip_vortex(lt);
+                            renderer.particles.spawn_wingtip_vortex(rt);
                         }
                     }
                     self.was_on_ground = self.fdm.state.on_ground;

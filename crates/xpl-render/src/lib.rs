@@ -167,6 +167,83 @@ pub struct SceneRenderer {
     pub windsock_positions: Vec<Vec3>,
     /// Dynamically oriented orange 3D windsock cones
     pub windsock_mesh: Option<GpuMesh>,
+    /// Live 3D particle system (touchdown tire smoke, FL280 contrails, wingtip vortices)
+    pub particles: ParticleSystem,
+}
+
+#[derive(Debug, Clone)]
+pub struct Particle {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub size_m: f32,
+    pub growth_mps: f32,
+    pub age: f32,
+    pub max_age: f32,
+    pub color: [f32; 4],
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ParticleSystem {
+    pub items: Vec<Particle>,
+}
+
+impl ParticleSystem {
+    pub const MAX_PARTICLES: usize = 256;
+
+    pub fn spawn_touchdown_smoke(&mut self, pos: Vec3) {
+        for i in 0..8 {
+            let a = (i as f32) * std::f32::consts::TAU / 8.0;
+            self.push(Particle {
+                pos: pos + Vec3::new(a.cos() * 0.4, 0.25, a.sin() * 0.4),
+                vel: Vec3::new(a.cos() * 1.4, 1.2 + (i % 3) as f32 * 0.35, a.sin() * 1.4),
+                size_m: 1.1,
+                growth_mps: 2.2,
+                age: 0.0,
+                max_age: 2.4,
+                color: [0.85, 0.87, 0.90, 0.55],
+            });
+        }
+    }
+
+    pub fn spawn_contrail(&mut self, pos: Vec3) {
+        self.push(Particle {
+            pos,
+            vel: Vec3::new(0.0, -0.15, 0.0),
+            size_m: 1.6,
+            growth_mps: 1.8,
+            age: 0.0,
+            max_age: 5.5,
+            color: [0.92, 0.95, 1.0, 0.42],
+        });
+    }
+
+    pub fn spawn_wingtip_vortex(&mut self, pos: Vec3) {
+        self.push(Particle {
+            pos,
+            vel: Vec3::new(0.0, -0.35, 0.0),
+            size_m: 0.55,
+            growth_mps: 0.9,
+            age: 0.0,
+            max_age: 1.8,
+            color: [0.90, 0.94, 0.98, 0.36],
+        });
+    }
+
+    fn push(&mut self, p: Particle) {
+        if self.items.len() >= Self::MAX_PARTICLES {
+            self.items.remove(0);
+        }
+        self.items.push(p);
+    }
+
+    pub fn step(&mut self, dt: f32) {
+        for p in &mut self.items {
+            p.age += dt;
+            p.pos += p.vel * dt;
+            p.size_m += p.growth_mps * dt;
+        }
+        self.items.retain(|p| p.age < p.max_age);
+    }
 }
 
 impl SceneRenderer {
@@ -670,6 +747,7 @@ impl SceneRenderer {
             active_taxi_route_mesh: None,
             windsock_positions: Vec::new(),
             windsock_mesh: None,
+            particles: ParticleSystem::default(),
         }
     }
 
@@ -2552,6 +2630,17 @@ impl SceneRenderer {
                         idx += 1;
                     }
                 }
+                // 3D Particles (touchdown tire smoke, FL280 contrails, wingtip condensation vortices)
+                for p in &self.particles.items {
+                    let fade = (1.0 - (p.age / p.max_age.max(0.01))).clamp(0.0, 1.0);
+                    let col = [
+                        p.color[0] * fade,
+                        p.color[1] * fade,
+                        p.color[2] * fade,
+                        p.color[3] * fade,
+                    ];
+                    push_glow_quad(&mut glow_verts, p.pos, p.size_m, col);
+                }
                 // Draw glowing green 3D ATC taxi-route guidance ribbon & dynamic wind-oriented 3D windsocks
                 for opt_mesh in [&self.active_taxi_route_mesh, &self.windsock_mesh] {
                     if let Some(m) = opt_mesh.as_ref() {
@@ -3927,5 +4016,27 @@ fn append_aircraft_carrier_mesh(verts: &mut Vec<Vertex>, idxs: &mut Vec<u32>, ce
             Vec3::new(18.0, 0.06, 0.22),
             [0.72, 0.74, 0.78, 1.0],
         );
+    }
+}
+
+#[cfg(test)]
+mod particle_tests {
+    use super::*;
+
+    #[test]
+    fn particle_system_spawn_decay_and_bounds() {
+        let mut ps = ParticleSystem::default();
+        ps.spawn_touchdown_smoke(Vec3::new(10.0, 0.0, -20.0));
+        assert_eq!(ps.items.len(), 8);
+        let init_size = ps.items[0].size_m;
+        ps.step(0.5);
+        assert!(ps.items[0].size_m > init_size, "smoke puffs should expand");
+        ps.step(3.0);
+        assert!(ps.items.is_empty(), "expired smoke particles should be removed");
+
+        for i in 0..320 {
+            ps.spawn_contrail(Vec3::new(0.0, 9000.0, -(i as f32)));
+        }
+        assert_eq!(ps.items.len(), ParticleSystem::MAX_PARTICLES);
     }
 }
