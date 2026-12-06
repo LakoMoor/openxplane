@@ -240,6 +240,19 @@ fn fs_unlit(in: VertexOutput) -> @location(0) vec4<f32> {
     return in.color;
 }
 
+@fragment
+fn fs_glow(in: VertexOutput) -> @location(0) vec4<f32> {
+    let d = length(in.uv);
+    if d > 1.0 {
+        discard;
+    }
+    let core = exp(-d * d * 18.0);
+    let halo = exp(-d * d * 4.5) * 0.68;
+    let col = mix(in.color.rgb, vec3<f32>(1.0, 0.99, 0.96), core * 0.78);
+    let alpha = clamp((core + halo) * in.color.a, 0.0, 1.0);
+    return vec4<f32>(col * (core * 1.4 + halo), alpha);
+}
+
 struct SkyOutput {
     @builtin(position) pos: vec4<f32>,
     @location(0) ndc: vec2<f32>,
@@ -303,18 +316,22 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
         sky = sky + camera.sun_color.rgb * (halo + disc) * clamp(daylight + 0.25, 0.0, 1.0);
     }
 
-    // Procedural twinkling night & orbital starfield
+    // Procedural pinpoint circular anti-aliased night & orbital starfield
     let star_vis = max(
         clamp((0.45 - daylight) * 2.6, 0.0, 1.0) * smoothstep(0.03, 0.22, ray_dir.y),
         space_blend * smoothstep(-0.02, 0.14, ray_dir.y),
     );
     if star_vis > 0.01 {
-        let cell = floor(ray_dir * 240.0);
+        let grid = ray_dir * 210.0;
+        let cell = floor(grid);
+        let f = fract(grid) - vec3<f32>(0.5);
         let rnd = hash31(cell);
-        if rnd > 0.9945 {
-            let twinkle = 0.72 + 0.28 * sin(camera.sun_dir.w * 2.5 + rnd * 900.0);
-            let mag = (rnd - 0.9945) / 0.0055;
-            sky = sky + vec3<f32>(0.88, 0.92, 1.0) * mag * twinkle * star_vis * 1.45;
+        if rnd > 0.9925 {
+            let star_d = length(f);
+            let pinpoint = smoothstep(0.16, 0.02, star_d);
+            let twinkle = 0.76 + 0.24 * sin(camera.sun_dir.w * 2.5 + rnd * 900.0);
+            let mag = (rnd - 0.9925) / 0.0075;
+            sky = sky + vec3<f32>(0.90, 0.94, 1.0) * pinpoint * (0.45 + 0.55 * mag) * twinkle * star_vis * 1.65;
         }
     }
 

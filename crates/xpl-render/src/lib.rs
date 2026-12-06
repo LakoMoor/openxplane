@@ -131,6 +131,7 @@ pub struct SceneRenderer {
     opaque_pipeline: wgpu::RenderPipeline,
     alpha_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
+    glow_pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     shadow_camera_bg: wgpu::BindGroup,
@@ -309,6 +310,12 @@ impl SceneRenderer {
             true,
         );
         let line_pipeline = create_line_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            config.format,
+        );
+        let glow_pipeline = create_glow_pipeline(
             &device,
             &pipeline_layout,
             &shader,
@@ -557,6 +564,7 @@ impl SceneRenderer {
             opaque_pipeline,
             alpha_pipeline,
             line_pipeline,
+            glow_pipeline,
             camera_buffer,
             camera_bind_group,
             shadow_camera_bg,
@@ -2070,36 +2078,108 @@ impl SceneRenderer {
                 rpass.draw_indexed(item.offset..item.offset + item.count, 0, 0..1);
             }
 
-            // Pass 2b: Optional 3D aerodynamic force vectors (LineList)
+            // Pass 2b: Convert orthogonal 3-axis light stars into camera-facing HDR Additive Billboard Halos,
+            // and render remaining 3D vectors/contrails/afterburners via LineList.
             if !debug_lines.is_empty() {
-                let mut line_verts = Vec::with_capacity(debug_lines.len() * 2);
-                for &(a, b, col) in debug_lines {
-                    line_verts.push(Vertex {
-                        position: a.to_array(),
-                        normal: [0.0, 1.0, 0.0],
-                        uv: [0.0, 0.0],
-                        color: col,
-                    });
-                    line_verts.push(Vertex {
-                        position: b.to_array(),
-                        normal: [0.0, 1.0, 0.0],
-                        uv: [0.0, 0.0],
-                        color: col,
-                    });
+                let cam_fwd = (camera_target - camera_pos).normalize_or_zero();
+                let cam_right = cam_fwd.cross(Vec3::Y).normalize_or_zero();
+                let cam_up = cam_right.cross(cam_fwd).normalize_or_zero();
+
+                let mut line_verts: Vec<Vertex> = Vec::with_capacity(debug_lines.len() * 2);
+                let mut glow_verts: Vec<Vertex> = Vec::new();
+                let mut idx = 0usize;
+                while idx < debug_lines.len() {
+                    let is_star = if idx + 2 < debug_lines.len() {
+                        let (a0, b0, c0) = debug_lines[idx];
+                        let (a1, b1, c1) = debug_lines[idx + 1];
+                        let (a2, b2, c2) = debug_lines[idx + 2];
+                        let m0 = (a0 + b0) * 0.5;
+                        let m1 = (a1 + b1) * 0.5;
+                        let m2 = (a2 + b2) * 0.5;
+                        let same_mid = m0.distance_squared(m1) < 1e-4 && m0.distance_squared(m2) < 1e-4;
+                        let same_col = c0 == c1 && c0 == c2;
+                        let d0 = (b0 - a0).abs();
+                        let d1 = (b1 - a1).abs();
+                        let d2 = (b2 - a2).abs();
+                        let ortho = d0.x > 0.01 && d0.y < 1e-3 && d1.y > 0.01 && d2.z > 0.01;
+                        same_mid && same_col && ortho
+                    } else {
+                        false
+                    };
+
+                    if is_star {
+                        let (a0, b0, col) = debug_lines[idx];
+                        let center = (a0 + b0) * 0.5;
+                        let base_r = (b0 - a0).length() * 0.5;
+                        let dist = (center - camera_pos).length().max(2.0);
+                        // Screen-balanced HDR halo radius (crisp close-up, visible down the runway)
+                        let r = (base_r * 1.9).max(dist * 0.0042).min(dist * 0.022);
+                        let p_bl = center - cam_right * r - cam_up * r;
+                        let p_br = center + cam_right * r - cam_up * r;
+                        let p_tr = center + cam_right * r + cam_up * r;
+                        let p_tl = center - cam_right * r + cam_up * r;
+                        let mk = |p: Vec3, uv: [f32; 2]| Vertex {
+                            position: p.to_array(),
+                            normal: [0.0, 1.0, 0.0],
+                            uv,
+                            color: col,
+                        };
+                        glow_verts.extend_from_slice(&[
+                            mk(p_bl, [-1.0, -1.0]),
+                            mk(p_br, [1.0, -1.0]),
+                            mk(p_tr, [1.0, 1.0]),
+                            mk(p_bl, [-1.0, -1.0]),
+                            mk(p_tr, [1.0, 1.0]),
+                            mk(p_tl, [-1.0, 1.0]),
+                        ]);
+                        idx += 3;
+                    } else {
+                        let (a, b, col) = debug_lines[idx];
+                        line_verts.push(Vertex {
+                            position: a.to_array(),
+                            normal: [0.0, 1.0, 0.0],
+                            uv: [0.0, 0.0],
+                            color: col,
+                        });
+                        line_verts.push(Vertex {
+                            position: b.to_array(),
+                            normal: [0.0, 1.0, 0.0],
+                            uv: [0.0, 0.0],
+                            color: col,
+                        });
+                        idx += 1;
+                    }
                 }
-                let line_vb = self
-                    .device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("debug_lines_vb"),
-                        contents: bytemuck::cast_slice(&line_verts),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    });
-                rpass.set_pipeline(&self.line_pipeline);
-                rpass.set_bind_group(0, &self.camera_bind_group, &[]);
-                rpass.set_bind_group(1, &self.model_bind_group, &[0]);
-                rpass.set_bind_group(2, &self.white_texture_bg, &[]);
-                rpass.set_vertex_buffer(0, line_vb.slice(..));
-                rpass.draw(0..line_verts.len() as u32, 0..1);
+                if !line_verts.is_empty() {
+                    let line_vb = self
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("debug_lines_vb"),
+                            contents: bytemuck::cast_slice(&line_verts),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+                    rpass.set_pipeline(&self.line_pipeline);
+                    rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    rpass.set_bind_group(1, &self.model_bind_group, &[0]);
+                    rpass.set_bind_group(2, &self.white_texture_bg, &[]);
+                    rpass.set_vertex_buffer(0, line_vb.slice(..));
+                    rpass.draw(0..line_verts.len() as u32, 0..1);
+                }
+                if !glow_verts.is_empty() {
+                    let glow_vb = self
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("light_glow_vb"),
+                            contents: bytemuck::cast_slice(&glow_verts),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+                    rpass.set_pipeline(&self.glow_pipeline);
+                    rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    rpass.set_bind_group(1, &self.model_bind_group, &[0]);
+                    rpass.set_bind_group(2, &self.white_texture_bg, &[]);
+                    rpass.set_vertex_buffer(0, glow_vb.slice(..));
+                    rpass.draw(0..glow_verts.len() as u32, 0..1);
+                }
             }
         }
 
@@ -2812,6 +2892,64 @@ fn create_line_pipeline(
             format: wgpu::TextureFormat::Depth32Float,
             depth_write_enabled: false,
             depth_compare: wgpu::CompareFunction::Less,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: MSAA_SAMPLES,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn create_glow_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("hdr_glow_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: "vs_main",
+            buffers: &[Vertex::layout()],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: "fs_glow",
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::SrcAlpha,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::LessEqual,
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),

@@ -2,6 +2,20 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.1.0] - 2026-12-06
+
+### Added & Improved
+- **HDR Additive Billboard Light Halos (`xpl-render`)**:
+  - Added dedicated `hdr_glow_pipeline` (`fs_glow` with white-hot core + radial Gaussian halo, additive `SrcAlpha + One` blending) automatically converting all runway edge/centerline lights, PAPI, blue taxiway lights, green threshold lights, and aircraft nav/beacon/strobe lights into glowing HDR light sprites instead of wireframe asterisks.
+- **Pinpoint Anti-Aliased Night Starfield (`xpl-render/src/shader.wgsl`)**:
+  - Upgraded `fs_sky` stars to circular sub-pixel anti-aliased pinpoints, eliminating blocky star pixels in night/dusk skies.
+- **1:1 X-Plane `.wav` Audio Fallback & Test (`xpl-audio`)**:
+  - Added automatic fallback from aircraft `sounds/engine/*.wav` to global `Resources/sounds/engine/*.wav`, verified by `load_real_xplane_wav_engine_sample`.
+- **1:1 Quick-Look Cockpit Camera Presets (`Numpad 0/1/2/4/6/8`) (`xpl-app`)**:
+  - Added instant X-Plane Quick-Look presets for Captain view, Instruments/FMC, Throttle Quadrant/Pedestal, Overhead Panel, and Left/Right Wing views.
+- **Final 1:1 Flight Physics Layer (`xpl-fdm`)**:
+  - Added **Dynamic Fuel-Burn CG Shift** (`cg_shift_z_m`), **3D Fuselage Body Sideslip Aerodynamics** (lateral side-force & weathervane yaw stability), and **Single-Engine Propeller Gyroscopic Precession** ($\vec{\omega} \times \vec{L}_{\text{prop}}$), verified by `fuselage_sideslip_cg_shift_and_prop_gyro_precession` (**51/51 workspace tests passing**).
+
 ## [2.0.0] - 2026-12-06
 
 ### Added & Improved

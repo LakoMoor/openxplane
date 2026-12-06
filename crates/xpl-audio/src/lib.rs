@@ -55,7 +55,22 @@ impl AudioEngine {
         };
 
         let engine_dir = aircraft_dir.join("sounds/engine");
-        let (eng_wav, prop_wav) = find_engine_wavs(&engine_dir);
+        let (mut eng_wav, mut prop_wav) = find_engine_wavs(&engine_dir);
+        // Fallback to global X-Plane Resources/sounds/engine if aircraft bundles no custom .wav
+        if eng_wav.is_none() {
+            if let Some(xp_root) = aircraft_dir
+                .ancestors()
+                .find(|a| a.join("Resources/sounds/engine").is_dir())
+            {
+                let (g_eng, g_prop) = find_engine_wavs(&xp_root.join("Resources/sounds/engine"));
+                if eng_wav.is_none() {
+                    eng_wav = g_eng;
+                }
+                if prop_wav.is_none() {
+                    prop_wav = g_prop;
+                }
+            }
+        }
 
         if let Some(path) = eng_wav {
             if let Some(sink) = start_looping_wav(handle, &path) {
@@ -198,4 +213,28 @@ fn start_looping_wav(handle: &OutputStreamHandle, path: &Path) -> Option<Sink> {
     sink.set_volume(0.0);
     sink.append(source);
     Some(sink)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_real_xplane_wav_engine_sample() {
+        let xp = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10");
+        let c172_sounds = xp.join("Aircraft/General Aviation/Cessna 172SP/sounds/engine");
+        let fallback_sounds = xp.join("Resources/sounds/engine");
+        let dir = if c172_sounds.is_dir() {
+            c172_sounds
+        } else if fallback_sounds.is_dir() {
+            fallback_sounds
+        } else {
+            return;
+        };
+        let (eng, _prop) = find_engine_wavs(&dir);
+        let path = eng.expect("expected at least one real X-Plane .wav engine sample");
+        let file = File::open(&path).expect("open real X-Plane .wav");
+        let dec = Decoder::new(BufReader::new(file)).expect("decode real X-Plane .wav");
+        assert!(dec.sample_rate() >= 8000, "expected valid WAV sample rate");
+    }
 }

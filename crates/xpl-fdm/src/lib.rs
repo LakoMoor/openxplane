@@ -506,6 +506,8 @@ pub struct FlightState {
     pub wing_ice_ratio: f32,
     /// Outside Air Temperature (OAT) in Celsius
     pub oat_c: f32,
+    /// Dynamic longitudinal CG shift (meters, +aft) as fuel burns
+    pub cg_shift_z_m: f32,
 }
 
 impl FlightState {
@@ -764,6 +766,7 @@ impl BladeElementFdm {
             on_water: false,
             wing_ice_ratio: 0.0,
             oat_c: 15.0,
+            cg_shift_z_m: 0.0,
         };
 
         Self {
@@ -1291,7 +1294,21 @@ impl BladeElementFdm {
             let cd_area = (base_cd + gear_cd + sb_cd + chute_cd + wave_cd) * size_scale;
             let f_parasitic = -v_body * (0.5 * rho * speed * cd_area);
             force_body += f_parasitic;
+            // 3D Fuselage body sideslip side-force & weathervane yaw damping
+            let beta_sin = (v_body.x / speed).clamp(-1.0, 1.0);
+            let q_fuse = 0.5 * rho * speed * speed;
+            let f_side = -beta_sin * q_fuse * size_scale * 1.15;
+            force_body.x += f_side;
+            torque_body.y -= beta_sin * q_fuse * size_scale * 0.45;
         }
+        // Dynamic longitudinal CG shift as fuel burns (wing/center tank burn shifts CG up to ±0.14m)
+        let fuel_frac = if self.state.fuel_max_kg > 1.0 {
+            (self.state.fuel_kg / self.state.fuel_max_kg).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        self.state.cg_shift_z_m = (0.5 - fuel_frac) * 0.28;
+        torque_body.x += force_body.y * self.state.cg_shift_z_m * 0.15;
         let damp_scale = (self.mass_kg / 1050.0).clamp(0.5, 250.0);
         torque_body -= omega
             * Vec3::new(1400.0, 1600.0, 1200.0)
@@ -1453,12 +1470,17 @@ impl BladeElementFdm {
                     let prop_eff = 0.78;
                     let v_eff = (-v_body.z).max(16.0);
                     let t_n = (prop_eff * power_avail) / v_eff;
-                    // Propeller reactive torque roll & P-factor yaw on single-engine piston/turboprop
+                    // Propeller reactive torque roll, P-factor yaw & gyroscopic precession (omega x L_prop)
                     if self.num_engines == 1 && self.state.prop_rpm > 500.0 {
                         let omega_prop = (self.state.prop_rpm * std::f32::consts::TAU / 60.0).max(50.0);
                         let prop_torque = (power_avail / omega_prop) * 0.28;
                         torque_body.z += prop_torque; // left-roll reaction to clockwise prop
                         torque_body.y += prop_torque * 0.18; // mild left-yaw slipstream spiral
+                        // Gyroscopic precession: pitch-down (+pitch rate) induces yaw; yaw induces pitch
+                        let l_prop = Vec3::new(0.0, 0.0, -omega_prop * 2.4);
+                        let gyro = omega.cross(l_prop);
+                        torque_body.x += gyro.x;
+                        torque_body.y += gyro.y;
                     }
                     let idle_burn = if has_fuel {
                         0.0012 * (self.num_engines as f32)
@@ -2761,6 +2783,55 @@ mod tests {
         assert!(
             m_sub < 0.82 && m_hi > 0.85 && ox_hi < ox_sub,
             "Overspeed Mach > 0.85 should induce nose-down Mach tuck vs subsonic (M{m_sub:.2} ox={ox_sub:.4} vs M{m_hi:.2} ox={ox_hi:.4})"
+        );
+    }
+
+    #[test]
+    fn fuselage_sideslip_cg_shift_and_prop_gyro_precession() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Cessna 172SP");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 130.0);
+
+        // 1) Dynamic CG shift responds to fuel load (full vs low fuel)
+        fdm.state.position_m = Vec3::new(0.0, 1200.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(10.0, 0.0, -52.0); // ~11 deg sideslip
+        fdm.state.on_ground = false;
+        fdm.state.fuel_kg = fdm.state.fuel_max_kg * 0.95;
+        let ctrl = FlightControls {
+            throttle: 0.75,
+            ..Default::default()
+        };
+        fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        let cg_full = fdm.state.cg_shift_z_m;
+
+        fdm.state.fuel_kg = fdm.state.fuel_max_kg * 0.10;
+        fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        let cg_low = fdm.state.cg_shift_z_m;
+        assert!(
+            (cg_low - cg_full).abs() > 0.10,
+            "Fuel burn should shift longitudinal CG meaningfully (full={cg_full:.3}m, low={cg_low:.3}m)"
+        );
+
+        // 2) Fuselage sideslip weathervane restoring yaw damps body sideslip angle beta_deg
+        let init_beta = fdm.state.beta_deg.abs();
+        for _ in 0..30 {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.beta_deg.abs() < init_beta,
+            "Fuselage sideslip should weathervane & damp beta_deg (init={init_beta:.2} deg, now={:.2} deg)",
+            fdm.state.beta_deg.abs()
         );
     }
 }

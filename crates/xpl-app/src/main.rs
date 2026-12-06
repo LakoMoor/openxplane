@@ -2622,6 +2622,43 @@ impl ApplicationHandler for OpenXPlaneApp {
                                             "3D Yoke: Hidden (Y)".to_string()
                                         };
                                     }
+                                    // 1:1 X-Plane Quick-Look Numpad camera presets (Num0-Num5)
+                                    KeyCode::Numpad0 => {
+                                        self.camera_mode = CameraMode::Cockpit;
+                                        self.cockpit_yaw_deg = 0.0;
+                                        self.cockpit_pitch_deg = -10.0;
+                                        self.status_msg = "Quick-Look 0: Captain View".to_string();
+                                    }
+                                    KeyCode::Numpad1 => {
+                                        self.camera_mode = CameraMode::Cockpit;
+                                        self.cockpit_yaw_deg = 0.0;
+                                        self.cockpit_pitch_deg = -32.0;
+                                        self.status_msg = "Quick-Look 1: Instruments / FMC".to_string();
+                                    }
+                                    KeyCode::Numpad2 => {
+                                        self.camera_mode = CameraMode::Cockpit;
+                                        self.cockpit_yaw_deg = -26.0;
+                                        self.cockpit_pitch_deg = -38.0;
+                                        self.status_msg = "Quick-Look 2: Throttle Quadrant / Pedestal".to_string();
+                                    }
+                                    KeyCode::Numpad8 => {
+                                        self.camera_mode = CameraMode::Cockpit;
+                                        self.cockpit_yaw_deg = -14.0;
+                                        self.cockpit_pitch_deg = 32.0;
+                                        self.status_msg = "Quick-Look 8: Overhead Panel".to_string();
+                                    }
+                                    KeyCode::Numpad4 => {
+                                        self.camera_mode = CameraMode::Cockpit;
+                                        self.cockpit_yaw_deg = 65.0;
+                                        self.cockpit_pitch_deg = -8.0;
+                                        self.status_msg = "Quick-Look 4: Left Window / Wing".to_string();
+                                    }
+                                    KeyCode::Numpad6 => {
+                                        self.camera_mode = CameraMode::Cockpit;
+                                        self.cockpit_yaw_deg = -65.0;
+                                        self.cockpit_pitch_deg = -8.0;
+                                        self.status_msg = "Quick-Look 6: Right Window / Wing".to_string();
+                                    }
                                     KeyCode::KeyR => {
                                         let (xz, hdg) = self.runway_scene.primary_spawn();
                                         self.fdm.reset_on_runway(xz, hdg, 0.0);
