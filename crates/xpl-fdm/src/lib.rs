@@ -1894,6 +1894,30 @@ impl BladeElementFdm {
         dr.set("sim/flightmodel/position/phi", self.state.roll_deg);
         dr.set("sim/flightmodel/position/psi", self.state.heading_deg);
         dr.set("sim/flightmodel2/misc/canopy_open_ratio[0]", controls.canopy_open);
+        // Live glass-cockpit EFIS / ILS / Autopilot Flight Director DataRefs
+        dr.set("sim/cockpit/radios/nav1_hdef_dot", self.autopilot.ils_loc_dots);
+        dr.set("sim/cockpit/radios/nav1_vdef_dot", self.autopilot.ils_gs_dots);
+        dr.set(
+            "sim/cockpit2/autopilot/heading_dial_deg_mag_pilot",
+            self.autopilot.target_hdg_deg,
+        );
+        dr.set(
+            "sim/cockpit2/autopilot/altitude_dial_ft",
+            self.autopilot.target_alt_ft,
+        );
+        let fd_pitch = if self.autopilot.engaged {
+            ((self.autopilot.target_alt_ft - self.state.position_m.y / 0.3048) * 0.015).clamp(-10.0, 12.0)
+        } else {
+            self.state.pitch_deg
+        };
+        let fd_roll = if self.autopilot.engaged {
+            let hdg_err = (self.autopilot.target_hdg_deg - self.state.heading_deg + 540.0).rem_euclid(360.0) - 180.0;
+            (hdg_err * 0.8).clamp(-25.0, 25.0)
+        } else {
+            self.state.roll_deg
+        };
+        dr.set("sim/cockpit2/autopilot/flight_director_pitch_deg", fd_pitch);
+        dr.set("sim/cockpit2/autopilot/flight_director_roll_deg", fd_roll);
     }
 
     pub fn airfoils(&self) -> &[Airfoil] {

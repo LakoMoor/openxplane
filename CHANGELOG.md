@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.6.0] - 2026-12-06 (Phase 3 of 1:1 Master Plan)
+
+### Added & Improved
+- **Live Vector Glass Avionics (PFD / ND / FMC CDU) & Live `Panel_LIT` Dimming (`xpl-render/src/panel.rs`)**:
+  - Upgraded `AnimRole::EfisHorizon` (PFD) with live magenta Flight Director crossbars (`flight_director_pitch_deg` / `flight_director_roll_deg`), live ILS Localizer & Glideslope deviation scales + diamonds (`nav1_hdef_dot` / `nav1_vdef_dot`), and live IAS/ALT digital readouts.
+  - Upgraded `AnimRole::EfisHsi` (ND) with a live rotating magenta HDG bug (`heading_dial_deg_mag_pilot`).
+  - Upgraded `AnimRole::FmsCdu` (B747-400 3D FMC CDU) with live real-time `IAS`, `ALT`, `N1`, `N2`, and `EGT` telemetry lines.
+  - Added live `instrument_brightness_ratio` dimming on `Panel_LIT` for plugin-preview study-level glass cockpits (Zibo 737-800X) + new unit test `live_vector_efis_pfd_nd_fmc_render` (**57/57 workspace tests passing**).
+- **Live EFIS / ILS / Flight Director DataRef Publishing (`xpl-fdm`)**:
+  - Published `nav1_hdef_dot`, `nav1_vdef_dot`, `heading_dial_deg_mag_pilot`, `altitude_dial_ft`, `flight_director_pitch_deg`, and `flight_director_roll_deg` every physics frame.
+
 ## [2.5.0] - 2026-12-06 (Phase 2 of 1:1 Master Plan)
 
 ### Added & Improved

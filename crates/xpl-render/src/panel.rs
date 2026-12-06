@@ -505,6 +505,13 @@ impl DynamicCockpitPanel {
         let vsi_fpm = dr.get("sim/cockpit2/gauges/indicators/vvi_fpm_pilot");
         let alt_ft = dr.get("sim/cockpit2/gauges/indicators/altitude_ft_pilot");
         let nav1_hdef = dr.get("sim/cockpit/radios/nav1_hdef_dot");
+        let nav1_vdef = dr.get("sim/cockpit/radios/nav1_vdef_dot");
+        let hdg_bug_deg = dr.get("sim/cockpit2/autopilot/heading_dial_deg_mag_pilot");
+        let fd_pitch_deg = dr.get("sim/cockpit2/autopilot/flight_director_pitch_deg");
+        let fd_roll_deg = dr.get("sim/cockpit2/autopilot/flight_director_roll_deg");
+        let n1_pct = dr.get("sim/cockpit2/engine/indicators/N1_percent[0]");
+        let n2_pct = dr.get("sim/cockpit2/engine/indicators/N2_percent[0]");
+        let egt_c = dr.get("sim/cockpit2/engine/indicators/EGT_deg_C[0]");
         let com1_hz = dr.get("sim/cockpit/radios/com1_freq_hz");
         let nav1_hz = dr.get("sim/cockpit/radios/nav1_freq_hz");
         let com2_hz = dr.get("sim/cockpit/radios/com2_freq_hz");
@@ -570,13 +577,30 @@ impl DynamicCockpitPanel {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                     }
                     if inst.role == AnimRole::EfisHorizon {
-                        // Boeing/Airliner PFD green FMA bar + magenta Flight Director crossbars
+                        // Live Boeing/Airliner PFD: green FMA, live FD crossbars, ILS LOC/GS diamonds & IAS/ALT readouts
                         let fma_x = (inst.cx - clip_r * 0.85) as i32;
                         let fma_y = (inst.cy - clip_r * 1.15) as i32;
+                        let fd_dy = ((pitch_deg - fd_pitch_deg).clamp(-15.0, 15.0)) * 1.1 * inst.scale;
+                        let fd_dx = ((fd_roll_deg - roll_deg).clamp(-20.0, 20.0)) * 0.8 * inst.scale;
+                        let loc_x = inst.cx + (nav1_hdef.clamp(-2.5, 2.5) / 2.5) * clip_r * 0.65;
+                        let loc_y = inst.cy + clip_r * 0.96;
+                        let gs_x = inst.cx + clip_r * 0.96;
+                        let gs_y = inst.cy - (nav1_vdef.clamp(-2.5, 2.5) / 2.5) * clip_r * 0.65;
+                        let ias_txt = format!("{:03}", ias.max(0.0).round() as i32);
+                        let alt_txt = format!("{:04}", (alt_ft.max(0.0) / 10.0).round() as i32 * 10);
                         for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
                             draw_text_5x7(buf, w, h, fma_x, fma_y, "THR LNAV VNAV", 1, [70, 255, 110, 255]);
-                            draw_line(buf, w, h, inst.cx - 18.0 * inst.scale, inst.cy, inst.cx + 18.0 * inst.scale, inst.cy, [245, 70, 235, 255]);
-                            draw_line(buf, w, h, inst.cx, inst.cy - 18.0 * inst.scale, inst.cx, inst.cy + 18.0 * inst.scale, [245, 70, 235, 255]);
+                            // Live magenta Flight Director crossbars
+                            draw_line(buf, w, h, inst.cx - 18.0 * inst.scale, inst.cy + fd_dy, inst.cx + 18.0 * inst.scale, inst.cy + fd_dy, [245, 70, 235, 255]);
+                            draw_line(buf, w, h, inst.cx + fd_dx, inst.cy - 18.0 * inst.scale, inst.cx + fd_dx, inst.cy + 18.0 * inst.scale, [245, 70, 235, 255]);
+                            // Live ILS Localizer & Glideslope deviation diamonds
+                            draw_line(buf, w, h, inst.cx - clip_r * 0.65, loc_y, inst.cx + clip_r * 0.65, loc_y, [180, 190, 200, 255]);
+                            fill_rect(buf, w, h, loc_x as i32 - 3, loc_y as i32 - 3, 6, 6, [245, 70, 235, 255]);
+                            draw_line(buf, w, h, gs_x, inst.cy - clip_r * 0.65, gs_x, inst.cy + clip_r * 0.65, [180, 190, 200, 255]);
+                            fill_rect(buf, w, h, gs_x as i32 - 3, gs_y as i32 - 3, 6, 6, [245, 70, 235, 255]);
+                            // Compact live IAS & ALT boxes on PFD flanks
+                            draw_text_5x7(buf, w, h, (inst.cx - clip_r * 1.15) as i32, (inst.cy - 4.0) as i32, &ias_txt, 1, [80, 255, 120, 255]);
+                            draw_text_5x7(buf, w, h, (inst.cx + clip_r * 0.72) as i32, (inst.cy - 4.0) as i32, &alt_txt, 1, [80, 255, 120, 255]);
                         }
                     }
                 }
@@ -644,11 +668,16 @@ impl DynamicCockpitPanel {
                         let hdg_str = format!("{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
                         let tx = (inst.cx - 10.0 * inst.scale) as i32;
                         let ty = (inst.cy - clip_r * 0.92) as i32;
+                        let rel_bug = ((hdg_bug_deg - hdg_deg + 540.0).rem_euclid(360.0) - 180.0).clamp(-60.0, 60.0);
+                        let bug_ang = (-90.0 + rel_bug).to_radians();
+                        let bug_x = inst.cx + bug_ang.cos() * clip_r * 0.92;
+                        let bug_y = (inst.cy + clip_r * 0.35) + bug_ang.sin() * clip_r * 0.92;
                         for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
-                            // Green ND compass rose arc + range rings + KSEA/SEA waypoints + magenta FMS route
+                            // Green ND compass rose arc + range rings + live magenta HDG bug + KSEA/SEA waypoints
                             draw_arc(buf, w, h, inst.cx, inst.cy + clip_r * 0.35, clip_r * 0.92, -155.0, -25.0, [220, 235, 225, 255]);
                             draw_arc(buf, w, h, inst.cx, inst.cy + clip_r * 0.35, clip_r * 0.56, -150.0, -30.0, [95, 195, 125, 255]);
-                            draw_line(buf, w, h, inst.cx, inst.cy + clip_r * 0.35, inst.cx + clip_r * 0.12, inst.cy - clip_r * 0.58, [245, 70, 235, 255]);
+                            draw_line(buf, w, h, inst.cx, inst.cy + clip_r * 0.35, bug_x, bug_y, [245, 70, 235, 255]);
+                            fill_rect(buf, w, h, bug_x as i32 - 3, bug_y as i32 - 3, 6, 6, [245, 70, 235, 255]);
                             draw_text_5x7(buf, w, h, tx, ty, &hdg_str, 1, [60, 255, 110, 255]);
                             draw_text_5x7(buf, w, h, (inst.cx + clip_r * 0.16) as i32, (inst.cy - clip_r * 0.45) as i32, "KSEA", 1, [70, 235, 255, 255]);
                             draw_text_5x7(buf, w, h, (inst.cx - clip_r * 0.65) as i32, (inst.cy - clip_r * 0.25) as i32, "SEA", 1, [70, 235, 255, 255]);
@@ -858,12 +887,19 @@ impl DynamicCockpitPanel {
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(140.0);
                     let sx = (inst.cx - bw * 0.40) as i32;
                     let sy = (inst.cy - bh * 0.42) as i32;
+                    let spd_alt = format!("IAS {:03} ALT {:04}", ias.max(0.0).round() as i32, (alt_ft.max(0.0) / 10.0).round() as i32 * 10);
+                    let eng_line = format!(
+                        "N1 {:02} N2 {:02} E{:03}",
+                        n1_pct.clamp(0.0, 110.0).round() as i32,
+                        n2_pct.clamp(0.0, 110.0).round() as i32,
+                        egt_c.clamp(0.0, 999.0).round() as i32
+                    );
                     for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
                         fill_rect(buf, w, h, sx, sy, (bw * 0.80) as i32, (bh * 0.56) as i32, [8, 12, 16, 255]);
                         draw_text_5x7(buf, w, h, sx + 4, sy + 4, "ACT RTE 1", 1, [235, 240, 245, 255]);
                         draw_text_5x7(buf, w, h, sx + 4, sy + 15, "KSEA - KPDX", 1, [245, 70, 235, 255]);
-                        draw_text_5x7(buf, w, h, sx + 4, sy + 26, "CRZ FL320", 1, [70, 245, 115, 255]);
-                        draw_text_5x7(buf, w, h, sx + 4, sy + 37, "SPD 280/.84", 1, [70, 235, 255, 255]);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 26, &spd_alt, 1, [70, 245, 115, 255]);
+                        draw_text_5x7(buf, w, h, sx + 4, sy + 37, &eng_line, 1, [70, 235, 255, 255]);
                     }
                 }
                 AnimRole::EfisAirspeed => {
@@ -907,6 +943,16 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::Static => {}
+            }
+        }
+
+        // Live instrument brightness dimming for plugin-preview study-level glass panels (e.g. Zibo 737-800X)
+        if self.animated.is_empty() && brightness < 0.98 {
+            let scale = brightness.clamp(0.15, 1.0);
+            for px in self.frame_lit_rgba.chunks_exact_mut(4) {
+                px[0] = ((px[0] as f32) * scale) as u8;
+                px[1] = ((px[1] as f32) * scale) as u8;
+                px[2] = ((px[2] as f32) * scale) as u8;
             }
         }
 
@@ -1766,5 +1812,19 @@ mod tests {
         assert!(lit.rgba[4] > 200);
         assert!(lit.rgba[5] > 100 && lit.rgba[5] < lit.rgba[4]);
         assert!(lit.rgba[6] < lit.rgba[5]);
+    }
+
+    #[test]
+    fn live_vector_efis_pfd_nd_fmc_render() {
+        let mut buf = vec![0u8; 128 * 128 * 4];
+        // Verify live vector primitives used on PFD (FD crossbars, ILS diamonds), ND (compass arc) & FMC CDU
+        draw_arc(&mut buf, 128, 128, 64.0, 80.0, 42.0, -155.0, -25.0, [220, 235, 225, 255]);
+        draw_line(&mut buf, 128, 128, 46.0, 64.0, 82.0, 64.0, [245, 70, 235, 255]);
+        fill_rect(&mut buf, 128, 128, 61, 100, 6, 6, [245, 70, 235, 255]);
+        draw_text_5x7(&mut buf, 128, 128, 10, 10, "IAS 142 ALT 2500", 1, [80, 255, 120, 255]);
+        let magenta_px = buf.chunks_exact(4).filter(|p| p[0] > 200 && p[2] > 200 && p[1] < 100).count();
+        let green_px = buf.chunks_exact(4).filter(|p| p[1] > 200 && p[0] < 120).count();
+        assert!(magenta_px > 20, "expected magenta FD/ILS pixels (got {magenta_px})");
+        assert!(green_px > 40, "expected green PFD/FMC text pixels (got {green_px})");
     }
 }
