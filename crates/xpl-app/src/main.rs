@@ -171,6 +171,11 @@ struct OpenXPlaneApp {
     rmb_down: bool,
     cockpit_yaw_deg: f32,
     cockpit_pitch_deg: f32,
+    cockpit_target_yaw: f32,
+    cockpit_target_pitch: f32,
+    cockpit_offset: Vec3,
+    cockpit_target_offset: Vec3,
+    show_flight_strip: bool,
     audio: Option<AudioEngine>,
     joystick: JoystickManager,
     camera_mode: CameraMode,
@@ -426,6 +431,11 @@ impl OpenXPlaneApp {
             rmb_down: false,
             cockpit_yaw_deg: 0.0,
             cockpit_pitch_deg: -10.0,
+            cockpit_target_yaw: 0.0,
+            cockpit_target_pitch: -10.0,
+            cockpit_offset: Vec3::ZERO,
+            cockpit_target_offset: Vec3::ZERO,
+            show_flight_strip: true,
             audio: None,
             joystick: JoystickManager::new(),
             camera_mode: CameraMode::Chase,
@@ -520,6 +530,16 @@ impl OpenXPlaneApp {
             self.orbit_angle += 0.35 * dt;
         }
         self.controls.canopy_open = approach(self.controls.canopy_open, self.canopy_target, 1.2 * dt);
+        // Smooth ease-out interpolation for 6-DOF Quick-Look cockpit cameras
+        let cam_k = (10.0 * dt).min(1.0);
+        if !self.rmb_down {
+            self.cockpit_yaw_deg += (self.cockpit_target_yaw - self.cockpit_yaw_deg) * cam_k;
+            self.cockpit_pitch_deg += (self.cockpit_target_pitch - self.cockpit_pitch_deg) * cam_k;
+        } else {
+            self.cockpit_target_yaw = self.cockpit_yaw_deg;
+            self.cockpit_target_pitch = self.cockpit_pitch_deg;
+        }
+        self.cockpit_offset = self.cockpit_offset.lerp(self.cockpit_target_offset, cam_k);
     }
 
     /// Spawn airborne 3 NM on 3° ILS Final Approach aligned with the active runway.
@@ -597,7 +617,7 @@ impl OpenXPlaneApp {
                 (cam_pos, target)
             }
             CameraMode::Cockpit => {
-                let eye_rel = self.acf.pilot_eye_m - self.acf.cg_m;
+                let eye_rel = self.acf.pilot_eye_m - self.acf.cg_m + self.cockpit_offset;
                 let cam_pos = pos + rot * eye_rel;
                 let look_rot = glam::Quat::from_rotation_y(self.cockpit_yaw_deg.to_radians())
                     * glam::Quat::from_rotation_x(self.cockpit_pitch_deg.to_radians());
@@ -2422,6 +2442,48 @@ impl OpenXPlaneApp {
             self.show_aircraft_systems = open;
         }
 
+        // Compact openOMSI + X-Plane 11 Bottom Flight Strip HUD (toggle with Shift+W)
+        if self.show_flight_strip && !self.in_launcher {
+            egui::Area::new(egui::Id::new("bottom_flight_strip"))
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -8.0))
+                .show(&self.egui_ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(egui::Color32::from_rgba_unmultiplied(10, 17, 29, 212))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 92, 146)))
+                        .rounding(egui::Rounding::same(8.0))
+                        .inner_margin(egui::Margin::symmetric(14.0, 5.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let alt_ft = self.fdm.state.altitude_msl_ft(self.runway_scene.elevation_m);
+                                ui.monospace(
+                                    egui::RichText::new(format!(
+                                        "IAS {:3.0}kt  |  ALT {:5.0}ft  |  HDG {:03.0}°  |  VS {:+5.0}  |  THR {:3.0}%  |  FLP {:2.0}%  |  GEAR {}  |  BRK {}",
+                                        self.fdm.state.ias_kts,
+                                        alt_ft,
+                                        self.fdm.state.heading_deg,
+                                        self.fdm.state.vsi_fpm,
+                                        self.controls.throttle * 100.0,
+                                        self.controls.flaps * 100.0,
+                                        if self.controls.gear_down { "DN" } else { "UP" },
+                                        if self.controls.brakes > 0.1 { "ON" } else { "OFF" },
+                                    ))
+                                    .color(egui::Color32::from_rgb(215, 235, 250)),
+                                );
+                                ui.separator();
+                                if ui.small_button(if self.fdm.autopilot.engaged { "AP ON" } else { "AP" }).clicked() {
+                                    self.fdm.autopilot.engaged = !self.fdm.autopilot.engaged;
+                                }
+                                if ui.small_button("ATC").clicked() {
+                                    self.show_radio_atc = !self.show_radio_atc;
+                                }
+                                if ui.small_button(if self.vatsim.is_some() { "VATSIM ●" } else { "VATSIM" }).clicked() {
+                                    self.show_vatsim_dialog = !self.show_vatsim_dialog;
+                                }
+                            });
+                        });
+                });
+        }
+
         // Hypoxia / High-G Blackout visual vignette overlay
         if self.sim_paused {
             egui::Area::new(egui::Id::new("paused_banner"))
@@ -3395,6 +3457,9 @@ impl ApplicationHandler for OpenXPlaneApp {
                                     KeyCode::Enter => {
                                         self.show_radio_atc = !self.show_radio_atc;
                                     }
+                                    KeyCode::KeyW if shift_held => {
+                                        self.show_flight_strip = !self.show_flight_strip;
+                                    }
                                     KeyCode::KeyB => {
                                         self.controls.brakes =
                                             if self.controls.brakes > 0.1 { 0.0 } else { 0.8 };
@@ -3481,19 +3546,20 @@ impl ApplicationHandler for OpenXPlaneApp {
                                         };
                                         if ctrl_held {
                                             self.profile.quick_looks[slot] = [
-                                                0.0,
-                                                0.0,
-                                                0.0,
+                                                self.cockpit_offset.x,
+                                                self.cockpit_offset.y,
+                                                self.cockpit_offset.z,
                                                 self.cockpit_yaw_deg,
                                                 self.cockpit_pitch_deg,
                                             ];
                                             let _ = self.profile.save(&self.profile_path);
-                                            self.status_msg = format!("Saved Quick-Look #{slot} to profile");
+                                            self.status_msg = format!("Saved 6-DOF Quick-Look #{slot} to profile");
                                         } else {
                                             let q = self.profile.quick_looks[slot];
                                             self.camera_mode = CameraMode::Cockpit;
-                                            self.cockpit_yaw_deg = q[3];
-                                            self.cockpit_pitch_deg = q[4];
+                                            self.cockpit_target_offset = Vec3::new(q[0], q[1], q[2]);
+                                            self.cockpit_target_yaw = q[3];
+                                            self.cockpit_target_pitch = q[4];
                                             self.status_msg = format!("Quick-Look #{slot}");
                                         }
                                     }
@@ -3813,6 +3879,37 @@ impl ApplicationHandler for OpenXPlaneApp {
                         debug_lines.push((p + r * Vec3::new(0.0, 0.0, -3.5), p + r * Vec3::new(0.0, 0.0, 4.5), col));
                         debug_lines.push((p + r * Vec3::new(0.0, 0.0, 4.2), p + r * Vec3::new(0.0, 1.8, 4.5), col));
                     }
+                }
+                // Render live VATSIM online pilots within 40 NM in 3D space
+                if let Some(v) = self.vatsim.as_ref() {
+                    for pilot in v.pilots.values() {
+                        let p = self.runway_scene.projection.latlon_to_local(
+                            pilot.lat_deg,
+                            pilot.lon_deg,
+                            pilot.alt_ft * 0.3048,
+                        );
+                        if p.length() > 74_000.0 {
+                            continue;
+                        }
+                        let r = Quat::from_rotation_y(-pilot.heading_deg.to_radians())
+                            * Quat::from_rotation_x(pilot.pitch_deg.to_radians())
+                            * Quat::from_rotation_z(-pilot.bank_deg.to_radians());
+                        let col = [0.35, 0.92, 1.0, 1.0];
+                        debug_lines.push((p + r * Vec3::new(-18.0, 0.0, 0.0), p + r * Vec3::new(18.0, 0.0, 0.0), col));
+                        debug_lines.push((p + r * Vec3::new(0.0, 0.0, -18.0), p + r * Vec3::new(0.0, 0.0, 20.0), col));
+                        debug_lines.push((p + r * Vec3::new(-18.0, 0.0, 0.0), p + r * Vec3::new(-18.0, 1.8, 0.0), [1.0, 0.15, 0.15, 1.0]));
+                        debug_lines.push((p + r * Vec3::new(18.0, 0.0, 0.0), p + r * Vec3::new(18.0, 1.8, 0.0), [0.15, 1.0, 0.35, 1.0]));
+                    }
+                }
+                // Render active XPLM 3.0 plugin 3D object instances (xPilot / Swift / BetterPushback)
+                for inst in xpl_xplm::list_plugin_instances() {
+                    let p = Vec3::new(inst.pos.x, inst.pos.y, inst.pos.z);
+                    let r = Quat::from_rotation_y(-inst.pos.heading.to_radians())
+                        * Quat::from_rotation_x(inst.pos.pitch.to_radians())
+                        * Quat::from_rotation_z(-inst.pos.roll.to_radians());
+                    let col = [0.98, 0.72, 0.25, 1.0];
+                    debug_lines.push((p + r * Vec3::new(-14.0, 0.0, 0.0), p + r * Vec3::new(14.0, 0.0, 0.0), col));
+                    debug_lines.push((p + r * Vec3::new(0.0, 0.0, -14.0), p + r * Vec3::new(0.0, 0.0, 16.0), col));
                 }
 
                 if let (Some(surface), Some(renderer)) =

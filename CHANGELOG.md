@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.9.0] - 2026-12-06 (3D VATSIM / XPLM 3.0 Traffic, Smooth 6-DOF Quick-Look & Flight Strip HUD)
+
+### Added & Improved
+- **Live 3D VATSIM & XPLM 3.0 Plugin Traffic Rendering (`xpl-app`)**:
+  - Projected all live `VatsimPilot` aircraft within 40 NM (with 32-bit PBH attitude & nav lights) and all active `XPLM 3.0` plugin 3D object instances (`xPilot` / `Swift` / `BetterPushback`) directly into the 3D scene.
+- **Smooth 6-DOF Quick-Look Cockpit Camera & Compact Flight Strip HUD (`xpl-app`)**:
+  - Added smooth ease-out 6-DOF interpolation (`dx, dy, dz, yaw, pitch`) for `Ctrl+Numpad 0..9` / `Numpad 0..9` Quick-Look views.
+  - Added sleek bottom **Flight Strip HUD** (`IAS | ALT | HDG | VS | THR | FLP | GEAR | BRK | AP | ATC | VATSIM`), toggleable via `Shift+W`.
+
 ## [3.8.0] - 2026-12-06 (Playability Polish, Instant Flight Scenarios, Website & README Refresh)
 
 ### Added & Improved
