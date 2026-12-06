@@ -81,6 +81,9 @@ struct CameraUniform {
     fog_color: [f32; 4],
     landing_light_pos: [f32; 4],
     landing_light_dir: [f32; 4],
+    point_lights_pos: [[f32; 4]; 4],
+    point_lights_col: [[f32; 4]; 4],
+    aircraft_shadow_info: [f32; 4],
 }
 
 #[repr(C)]
@@ -444,6 +447,9 @@ impl SceneRenderer {
                 fog_color: [0.62, 0.77, 0.92, 0.000065],
                 landing_light_pos: [0.0, 0.0, 0.0, 0.0],
                 landing_light_dir: [0.0, -0.2, -1.0, 0.92],
+                point_lights_pos: [[0.0; 4]; 4],
+                point_lights_col: [[0.0; 4]; 4],
+                aircraft_shadow_info: [0.0, 0.0, 0.0, 6.0],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -1767,6 +1773,42 @@ impl SceneRenderer {
             0.0
         };
 
+        // 4 Real-Time Dynamic Point Lights (Cockpit Dome/Glareshield, Port Red Nav, Starboard Green Nav, Beacon/Strobe)
+        let night_factor = (1.15 - sun_color[3]).clamp(0.0, 1.0);
+        let panel_brt = datarefs
+            .get("sim/cockpit2/switches/panel_brightness_ratio[0]")
+            .clamp(0.35, 1.0);
+        let dome_pos = camera_pos + Vec3::new(0.0, 0.25, 0.0);
+        let dome_int = if cam_to_ac < 22.0 {
+            (0.10 + night_factor * 0.55) * panel_brt
+        } else {
+            0.0
+        };
+        let wing_half = if cam_to_ac < 22.0 { 5.5 } else { 15.0 };
+        let port_nav_pos = aircraft_pos + aircraft_rot * Vec3::new(-wing_half, 0.2, 0.5);
+        let stbd_nav_pos = aircraft_pos + aircraft_rot * Vec3::new(wing_half, 0.2, 0.5);
+        let nav_on = datarefs.get("sim/cockpit2/switches/navigation_lights_on") >= 0.5
+            || night_factor > 0.35;
+        let nav_int = if nav_on {
+            0.25 + night_factor * 1.45
+        } else {
+            0.0
+        };
+        let beacon_pos = aircraft_pos + aircraft_rot * Vec3::new(0.0, 2.2, 1.5);
+        let beacon_pulse = ((self.frame_time_sec * 4.2).sin() * 0.5 + 0.5).powi(4);
+        let beacon_on = datarefs.get("sim/cockpit2/switches/beacon_on") >= 0.5
+            || night_factor > 0.35;
+        let beacon_int = if beacon_on {
+            (0.35 + night_factor * 1.65) * (0.25 + 0.75 * beacon_pulse)
+        } else {
+            0.0
+        };
+        let contact_radius = if self.aircraft.as_ref().map(|a| a.parts.len()).unwrap_or(0) > 14 {
+            16.5
+        } else {
+            5.5
+        };
+
         let cam_u = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
@@ -1782,6 +1824,24 @@ impl SceneRenderer {
             fog_color,
             landing_light_pos: [l_pos.x, l_pos.y, l_pos.z, l_intensity],
             landing_light_dir: [l_dir.x, l_dir.y, l_dir.z, 0.90],
+            point_lights_pos: [
+                [dome_pos.x, dome_pos.y, dome_pos.z, 2.8],
+                [port_nav_pos.x, port_nav_pos.y, port_nav_pos.z, 26.0],
+                [stbd_nav_pos.x, stbd_nav_pos.y, stbd_nav_pos.z, 26.0],
+                [beacon_pos.x, beacon_pos.y, beacon_pos.z, 32.0],
+            ],
+            point_lights_col: [
+                [1.0, 0.68, 0.36, dome_int],
+                [1.0, 0.14, 0.10, nav_int],
+                [0.12, 1.0, 0.32, nav_int],
+                [1.0, 0.18, 0.10, beacon_int],
+            ],
+            aircraft_shadow_info: [
+                aircraft_pos.x,
+                aircraft_pos.y,
+                aircraft_pos.z,
+                contact_radius,
+            ],
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&cam_u));

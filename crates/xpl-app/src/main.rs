@@ -141,6 +141,7 @@ struct OpenXPlaneApp {
     cockpit_manipulators: Vec<Obj8Manipulator>,
     hovered_manip: Option<Obj8Manipulator>,
     active_drag_manip: Option<(Obj8Manipulator, (f32, f32), f32, f32)>,
+    active_push_manip: Option<(String, f32)>,
     cursor_pos_px: (f32, f32),
     rmb_down: bool,
     cockpit_yaw_deg: f32,
@@ -355,6 +356,7 @@ impl OpenXPlaneApp {
             cockpit_manipulators: Vec::new(),
             hovered_manip: None,
             active_drag_manip: None,
+            active_push_manip: None,
             cursor_pos_px: (0.0, 0.0),
             rmb_down: false,
             cockpit_yaw_deg: 0.0,
@@ -1016,8 +1018,17 @@ impl OpenXPlaneApp {
             });
         });
 
-        // Floating tooltip when hovering a 3D cockpit button/lever/switch
-        if let Some(ref manip) = self.hovered_manip {
+        // 1:1 X-Plane Cockpit Cursor Icon & Floating Retina-aware Tooltip when hovering a 3D button/knob/switch
+        let active_manip_ref = self
+            .active_drag_manip
+            .as_ref()
+            .map(|(m, _, _, _)| (m, true))
+            .or_else(|| self.hovered_manip.as_ref().map(|m| (m, false)));
+        if let Some((manip, is_dragging)) = active_manip_ref {
+            if !self.egui_ctx.is_pointer_over_area() || is_dragging {
+                let icon = manip_to_egui_cursor(manip, is_dragging);
+                self.egui_ctx.output_mut(|o| o.cursor_icon = icon);
+            }
             let dr = manip.primary_dataref().unwrap_or("");
             let cur_val = self.datarefs.get(dr);
             let hint = match manip {
@@ -1025,11 +1036,15 @@ impl OpenXPlaneApp {
                 | Obj8Manipulator::Push { .. }
                 | Obj8Manipulator::Radio { .. }
                 | Obj8Manipulator::Command { .. } => "Click",
-                Obj8Manipulator::DragAxis { .. } | Obj8Manipulator::DragXy { .. } => "Drag",
+                Obj8Manipulator::DragAxis { .. } | Obj8Manipulator::DragXy { .. } => "Drag / Scroll",
                 Obj8Manipulator::None => "",
             };
+            let ppp = self.egui_ctx.pixels_per_point().max(1.0);
             egui::Area::new(egui::Id::new("cockpit_hover_tip"))
-                .fixed_pos(egui::pos2(self.cursor_pos_px.0 + 16.0, self.cursor_pos_px.1 + 16.0))
+                .fixed_pos(egui::pos2(
+                    self.cursor_pos_px.0 / ppp + 16.0,
+                    self.cursor_pos_px.1 / ppp + 16.0,
+                ))
                 .interactable(false)
                 .show(&self.egui_ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -2445,9 +2460,48 @@ impl ApplicationHandler for OpenXPlaneApp {
                                             next
                                         );
                                     }
-                                    Obj8Manipulator::Push { v_down, dataref, .. }
-                                    | Obj8Manipulator::Radio { v_down, dataref, .. } => {
+                                    Obj8Manipulator::Push {
+                                        v_down,
+                                        v_up,
+                                        dataref,
+                                        ..
+                                    } => {
                                         self.set_cockpit_dataref(dataref, *v_down);
+                                        self.active_push_manip = Some((dataref.clone(), *v_up));
+                                        self.status_msg = format!(
+                                            "Cockpit: {} pressed",
+                                            manip.display_label()
+                                        );
+                                    }
+                                    Obj8Manipulator::Radio { v_down, dataref, .. } => {
+                                        self.set_cockpit_dataref(dataref, *v_down);
+                                        self.status_msg = format!(
+                                            "Cockpit: {} -> {:.1}",
+                                            manip.display_label(),
+                                            v_down
+                                        );
+                                    }
+                                    Obj8Manipulator::Command { command, .. } => {
+                                        // Toggle or pulse command-backed cockpit buttons (e.g. Zibo 737 / XP11)
+                                        let cur = self.datarefs.get(command);
+                                        let next = if cur > 0.5 { 0.0 } else { 1.0 };
+                                        self.datarefs.set(command, next);
+                                        if command.contains("gear_toggle") {
+                                            self.controls.gear_down = !self.controls.gear_down;
+                                        } else if command.contains("flaps_down") {
+                                            self.controls.flaps = (self.controls.flaps + 0.25).min(1.0);
+                                        } else if command.contains("flaps_up") {
+                                            self.controls.flaps = (self.controls.flaps - 0.25).max(0.0);
+                                        } else if command.contains("landing_lights") {
+                                            self.controls.landing_light = !self.controls.landing_light;
+                                        } else if command.contains("beacon") {
+                                            self.controls.beacon_light = !self.controls.beacon_light;
+                                        } else if command.contains("strobe") {
+                                            self.controls.strobe_light = !self.controls.strobe_light;
+                                        } else if command.contains("nav_lights") {
+                                            self.controls.nav_light = !self.controls.nav_light;
+                                        }
+                                        self.status_msg = format!("Command: {}", manip.display_label());
                                     }
                                     Obj8Manipulator::DragAxis { dataref, .. } => {
                                         let v0 = self.datarefs.get(dataref);
@@ -2470,6 +2524,40 @@ impl ApplicationHandler for OpenXPlaneApp {
                         }
                         ElementState::Released => {
                             self.active_drag_manip = None;
+                            if let Some((dr, v_up)) = self.active_push_manip.take() {
+                                self.set_cockpit_dataref(&dr, v_up);
+                            }
+                        }
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let scroll_y = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => y,
+                    winit::event::MouseScrollDelta::PixelDelta(pos) => (pos.y as f32) / 30.0,
+                };
+                if scroll_y.abs() > 0.01 {
+                    if let Some(manip) = self.hovered_manip.clone() {
+                        match manip {
+                            Obj8Manipulator::DragAxis {
+                                v1, v2, dataref, ..
+                            } => {
+                                let lo = v1.min(v2);
+                                let hi = v1.max(v2);
+                                let step = (hi - lo).max(1e-4) * 0.05 * scroll_y.signum();
+                                let next = (self.datarefs.get(&dataref) + step).clamp(lo, hi);
+                                self.set_cockpit_dataref(&dataref, next);
+                            }
+                            Obj8Manipulator::Toggle {
+                                v_on,
+                                v_off,
+                                dataref,
+                                ..
+                            } => {
+                                let next = if scroll_y > 0.0 { v_on } else { v_off };
+                                self.set_cockpit_dataref(&dataref, next);
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -2873,6 +2961,30 @@ impl ApplicationHandler for OpenXPlaneApp {
         if let Some(window) = self.window.as_ref() {
             window.request_redraw();
         }
+    }
+}
+
+/// Map X-Plane OBJ8 `ATTR_manip_*` cursor names 1:1 to native OS cursor icons.
+fn manip_to_egui_cursor(manip: &Obj8Manipulator, is_dragging: bool) -> egui::CursorIcon {
+    if is_dragging {
+        return egui::CursorIcon::Grabbing;
+    }
+    let name = manip.cursor_name().unwrap_or("");
+    match name {
+        "up_down" | "arrows_up_down" => egui::CursorIcon::ResizeVertical,
+        "left_right" | "arrows_left_right" => egui::CursorIcon::ResizeHorizontal,
+        "four_arrows" => egui::CursorIcon::AllScroll,
+        s if s.starts_with("rotate") => egui::CursorIcon::Grab,
+        "hand" | "button" => egui::CursorIcon::PointingHand,
+        _ => match manip {
+            Obj8Manipulator::DragAxis { .. } => egui::CursorIcon::Grab,
+            Obj8Manipulator::DragXy { .. } => egui::CursorIcon::AllScroll,
+            Obj8Manipulator::Toggle { .. }
+            | Obj8Manipulator::Push { .. }
+            | Obj8Manipulator::Radio { .. }
+            | Obj8Manipulator::Command { .. } => egui::CursorIcon::PointingHand,
+            Obj8Manipulator::None => egui::CursorIcon::Default,
+        },
     }
 }
 

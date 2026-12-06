@@ -2,6 +2,22 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.0.0] - 2026-12-06
+
+### Added & Improved
+- **1:1 X-Plane Cockpit Hover Cursors & Full Button/Knob Interaction (`xpl-formats`, `xpl-app`)**:
+  - Added `Obj8Manipulator::cursor_name()` and mapped all X-Plane `ATTR_manip_*` cursors (`hand`, `button`, `up_down`, `left_right`, `four_arrows`, `rotate_*`) to native OS cursors (`PointingHand`, `ResizeVertical`, `ResizeHorizontal`, `AllScroll`, `Grab` / `Grabbing`).
+  - Fixed Retina/HiDPI floating tooltip coordinates, wired `Obj8Manipulator::Command` clicks and `Push` button release (`v_up`), and added `MouseWheel` scrolling for cockpit knobs & switches.
+- **4 Real-Time Dynamic Point Lights (`xpl-render`)**:
+  - Expanded `CameraUniform` with 4 live world-space point lights: adjustable **Cockpit Dome / Glareshield Floodlight**, **Port Red Nav**, **Starboard Green Nav**, and **Flashing Anti-Collision Beacon / Strobe**, illuminating cockpit interiors, wings, fuselages, and runway tarmac at night.
+- **16-Tap Rotated Poisson-Disk PCF Shadows, Normal-Offset Bias & Ground Contact AO (`xpl-render`)**:
+  - Replaced box-grid PCF with per-pixel rotated 16-tap Poisson Disk PCF + world-space normal-offset bias (eliminating shadow banding and acne in cockpits) plus soft Ground Contact Shadow AO beneath aircraft fuselages and landing gear.
+  - Added PBR Clearcoat highlights and enhanced water reflections.
+- **1:1 Flight Physics (`xpl-fdm`)**:
+  - **Wet/Icy Runway Friction & Anti-Skid ABS** (precipitation + freezing OAT dynamically reduce tire grip).
+  - **Single-Engine Failure ($V_{\text{mc}}$) Asymmetric Yaw & Roll Coupling** (`FailureState::engine_fail_left`).
+  - **Leading-Edge Slats** (raising jet stall AoA from `16.5°` to `21.0°`) and **Transonic Mach Tuck & Overspeed Buffet** (`Mach > 0.82`), verified by new unit test `wet_runway_engine_out_vmc_and_mach_tuck` (**49/49 workspace tests passing**).
+
 ## [1.9.0] - 2026-12-04
 
 ### Added & Improved

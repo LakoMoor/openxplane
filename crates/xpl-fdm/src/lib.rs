@@ -521,6 +521,8 @@ impl FlightState {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FailureState {
     pub engine_fail: bool,
+    /// Single-engine failure on port/left engine for multi-engine Vmc asymmetric yaw & roll
+    pub engine_fail_left: bool,
     pub electrical_fail: bool,
     pub pitot_blocked: bool,
     pub flaps_jammed: bool,
@@ -1295,9 +1297,16 @@ impl BladeElementFdm {
             * Vec3::new(1400.0, 1600.0, 1200.0)
             * damp_scale
             * (0.25 + (speed / 50.0).min(2.0));
-        // Aerodynamic Stall Buffet & Asymmetric Wing-Drop beyond critical AoA (16.5 deg)
-        if !self.state.on_ground && !self.is_helicopter && self.state.aoa_deg > 16.5 && speed > 15.0 {
-            let excess = ((self.state.aoa_deg - 16.5) / 10.0).clamp(0.0, 1.5);
+        // Aerodynamic Stall Buffet & Asymmetric Wing-Drop beyond critical AoA
+        // Leading-edge slats on jet airliners raise critical stall AoA from 16.5° up to ~21.0° with flaps
+        let slat_aoa_bonus = if self.engine_kind == EngineKind::Jet && !self.has_afterburner {
+            4.5 * controls.flaps.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let stall_aoa_deg = 16.5 + slat_aoa_bonus;
+        if !self.state.on_ground && !self.is_helicopter && self.state.aoa_deg > stall_aoa_deg && speed > 15.0 {
+            let excess = ((self.state.aoa_deg - stall_aoa_deg) / 10.0).clamp(0.0, 1.5);
             let buffet_phase = self.turb_phase * 28.0;
             let wing_drop_sign = if self.state.beta_deg >= 0.0 { 1.0 } else { -1.0 };
             torque_body.x += buffet_phase.sin() * 420.0 * excess * damp_scale
@@ -1305,6 +1314,17 @@ impl BladeElementFdm {
             torque_body.z += (wing_drop_sign * 540.0 + (buffet_phase * 1.37).cos() * 280.0)
                 * excess
                 * damp_scale; // asymmetric wing drop + roll buffet
+        }
+        // High-Speed Transonic Mach Tuck & Overspeed Buffet (subsonic jets above Mach 0.82)
+        if !self.state.on_ground
+            && self.engine_kind == EngineKind::Jet
+            && !self.has_afterburner
+            && mach_cur > 0.82
+        {
+            let m_ex = ((mach_cur - 0.82) / 0.12).clamp(0.0, 1.5);
+            let tuck_phase = self.turb_phase * 36.0;
+            let q_tuck = 0.5 * rho * speed * speed;
+            torque_body.x -= q_tuck * size_scale * (14.0 * m_ex + tuck_phase.sin() * 2.5 * m_ex);
         }
         // 5th-gen Fly-By-Wire (FBW) Stability Augmentation for relaxed-stability supersonic fighters
         if self.has_afterburner && !self.state.on_ground && speed > 40.0 {
@@ -1473,7 +1493,18 @@ impl BladeElementFdm {
             torque_body.z -= controls.roll * m_rcs + omega.z * self.inertia_body.z * 6.0 * rcs_blend;
             torque_body.y -= controls.yaw * m_rcs + omega.y * self.inertia_body.y * 5.0 * rcs_blend;
         } else {
-            force_body.z -= thrust_n;
+            // Single-engine failure on multi-engine aircraft: reduce thrust & apply Vmc asymmetric yaw/roll
+            if self.failures.engine_fail_left && self.num_engines >= 2 && thrust_n > 1.0 {
+                let per_eng = thrust_n / (self.num_engines as f32);
+                let live_thrust = thrust_n - per_eng;
+                force_body.z -= live_thrust;
+                let eng_arm_x = (self.wingspan_m * 0.16).clamp(1.8, 12.0);
+                // Live right engine(s) pull nose left (+Y yaw) & induce left roll (+Z roll) toward dead engine
+                torque_body.y += per_eng * eng_arm_x;
+                torque_body.z += per_eng * eng_arm_x * 0.18;
+            } else {
+                force_body.z -= thrust_n;
+            }
         }
         // Steam Catapult launch stroke (0 -> 165 kt in ~2.5s) & Carrier Arrestor Hook deceleration
         if self.catapult_timer > 0.0 {
@@ -1560,7 +1591,18 @@ impl BladeElementFdm {
                     gear.wheel_angle_deg =
                         (gear.wheel_angle_deg + wheel_omega.to_degrees() * dt).rem_euclid(360.0);
 
-                    let mu_lat = 0.85;
+                    // Wet / Icy runway surface friction multiplier (precipitation + freezing OAT)
+                    let precip = self.weather.precipitation.clamp(0.0, 1.0);
+                    let surface_mu_scale = if precip > 0.1 {
+                        if self.state.oat_c < 0.5 {
+                            (1.0 - 0.65 * precip).max(0.28) // icy/snowy runway
+                        } else {
+                            (1.0 - 0.38 * precip).max(0.55) // wet runway
+                        }
+                    } else {
+                        1.0
+                    };
+                    let mu_lat = 0.85 * surface_mu_scale;
                     let f_lat = (-v_lat * 2.5 * fn_up).clamp(-mu_lat * fn_up, mu_lat * fn_up);
 
                     let autobrake_active = self.systems.autobrake != AutobrakeMode::Off
@@ -1572,7 +1614,8 @@ impl BladeElementFdm {
                     } else {
                         controls.brakes
                     };
-                    let mu_roll = 0.025 + if gear.has_brakes { eff_brakes * 0.55 } else { 0.0 };
+                    // Anti-skid ABS caps braking coefficient smoothly to available wet/icy runway grip
+                    let mu_roll = 0.025 + if gear.has_brakes { eff_brakes * 0.55 * surface_mu_scale } else { 0.0 };
                     let f_lon = (-v_lon * 3.0 * fn_up).clamp(-mu_roll * fn_up, mu_roll * fn_up);
 
                     let f_horiz_body = right_dir * f_lat + fwd_dir * f_lon;
@@ -2631,6 +2674,93 @@ mod tests {
             fdm.state.omega_body.z.abs() > 0.01,
             "Stall buffet should induce asymmetric wing-drop roll rate (got {:.4} rad/s)",
             fdm.state.omega_body.z
+        );
+    }
+
+    #[test]
+    fn wet_runway_engine_out_vmc_and_mach_tuck() {
+        let xp = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10");
+        let acf_path = xp.join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Zibo 737-800X");
+        let dir = acf_path.parent().unwrap();
+
+        // 1) Wet/icy runway reduces braking deceleration compared to dry runway
+        let run_braking = |precip: f32, elev_m: f32| -> f32 {
+            let mut fdm = BladeElementFdm::from_acf(&acf, xp, dir);
+            let mut dr = DataRefStore::new();
+            fdm.reset_on_runway(Vec3::ZERO, 0.0, elev_m);
+            fdm.state.velocity_world = Vec3::new(0.0, 0.0, -55.0);
+            fdm.state.on_ground = true;
+            fdm.weather.precipitation = precip;
+            let ctrl = FlightControls {
+                throttle: 0.0,
+                brakes: 0.85,
+                ..Default::default()
+            };
+            for _ in 0..(4 * 60) {
+                fdm.step(1.0 / 60.0, &ctrl, elev_m, &mut dr);
+            }
+            fdm.state.tas_mps
+        };
+        let dry_tas = run_braking(0.0, 3000.0);
+        let icy_tas = run_braking(0.95, 3000.0);
+        assert!(
+            icy_tas > dry_tas + 3.0,
+            "Icy/wet runway should leave higher rollout speed than dry (dry={dry_tas:.1} m/s, icy={icy_tas:.1} m/s)"
+        );
+
+        // 2) Single-engine failure (left engine out) induces Vmc asymmetric yaw & roll toward dead engine
+        let mut fdm = BladeElementFdm::from_acf(&acf, xp, dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 130.0);
+        fdm.state.position_m = Vec3::new(0.0, 1200.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -90.0);
+        fdm.state.on_ground = false;
+        fdm.n1_pct = 95.0;
+        fdm.failures.engine_fail_left = true;
+        let climb_ctrl = FlightControls {
+            throttle: 1.0,
+            pitch: 0.0,
+            roll: 0.0,
+            yaw: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..30 {
+            fdm.step(1.0 / 60.0, &climb_ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.omega_body.y > 0.02,
+            "Left engine failure on twin-jet should induce left yaw rate toward dead engine (got {:.4} rad/s)",
+            fdm.state.omega_body.y
+        );
+
+        // 3) High-speed Mach tuck above Mach 0.82 pitches nose down relative to subsonic cruise
+        let run_cruise_pitch = |v_mps: f32| -> (f32, f32) {
+            let mut fm = BladeElementFdm::from_acf(&acf, xp, dir);
+            let mut d = DataRefStore::new();
+            fm.reset_on_runway(Vec3::ZERO, 0.0, 130.0);
+            fm.state.position_m = Vec3::new(0.0, 10_500.0, 0.0);
+            fm.state.velocity_world = Vec3::new(0.0, 0.0, -v_mps);
+            fm.state.on_ground = false;
+            let ctrl = FlightControls {
+                throttle: 0.6,
+                pitch: 0.0,
+                pitch_trim: 0.0,
+                ..Default::default()
+            };
+            for _ in 0..20 {
+                fm.step(1.0 / 60.0, &ctrl, 130.0, &mut d);
+            }
+            (fm.state.mach, fm.state.omega_body.x)
+        };
+        let (m_sub, ox_sub) = run_cruise_pitch(230.0); // ~Mach 0.77
+        let (m_hi, ox_hi) = run_cruise_pitch(278.0);   // ~Mach 0.93
+        assert!(
+            m_sub < 0.82 && m_hi > 0.85 && ox_hi < ox_sub,
+            "Overspeed Mach > 0.85 should induce nose-down Mach tuck vs subsonic (M{m_sub:.2} ox={ox_sub:.4} vs M{m_hi:.2} ox={ox_hi:.4})"
         );
     }
 }

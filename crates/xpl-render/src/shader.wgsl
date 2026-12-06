@@ -8,6 +8,9 @@ struct CameraUniform {
     fog_color: vec4<f32>,    // rgb = fog col, w = fog density
     landing_light_pos: vec4<f32>, // xyz = nose light pos, w = intensity (0..1)
     landing_light_dir: vec4<f32>, // xyz = beam dir, w = cos(half_angle)
+    point_lights_pos: array<vec4<f32>, 4>, // xyz = world pos, w = radius
+    point_lights_col: array<vec4<f32>, 4>, // rgb = color, w = intensity
+    aircraft_shadow_info: vec4<f32>,       // xyz = aircraft pos, w = contact AO radius
 };
 
 struct ModelUniform {
@@ -71,26 +74,43 @@ fn vs_shadow(in: VertexInput) -> @builtin(position) vec4<f32> {
     return camera.light_view_proj * world_p;
 }
 
-fn sample_shadow_pcf(world_pos: vec3<f32>, ndotl: f32) -> f32 {
+fn sample_shadow_pcf(world_pos: vec3<f32>, world_n: vec3<f32>, ndotl: f32, frag_xy: vec2<f32>) -> f32 {
     if camera.camera_pos.w < 0.5 {
         return 1.0;
     }
-    let light_clip = camera.light_view_proj * vec4<f32>(world_pos, 1.0);
+    // World-space normal-offset bias eliminates shadow acne on thin cockpit switches & bezels
+    let normal_bias = 0.008 * (1.0 - ndotl) + 0.002;
+    let biased_pos = world_pos + world_n * normal_bias;
+    let light_clip = camera.light_view_proj * vec4<f32>(biased_pos, 1.0);
     let ndc = light_clip.xyz / max(light_clip.w, 0.0001);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let in_bounds = uv.x > 0.01 && uv.x < 0.99 && uv.y > 0.01 && uv.y < 0.99 && ndc.z > 0.0 && ndc.z < 1.0;
-    let bias = max(0.0008 * (1.0 - ndotl), 0.00025);
+    let bias = max(0.00045 * (1.0 - ndotl), 0.00012);
     let depth = ndc.z - bias;
-    let texel = 1.0 / 4096.0;
+
+    // 16-tap Poisson disk with per-pixel Interleaved Gradient Noise rotation (zero grid banding!)
+    var poisson = array<vec2<f32>, 16>(
+        vec2<f32>(-0.94201624, -0.39906216), vec2<f32>( 0.94558609, -0.76890725),
+        vec2<f32>(-0.09418410, -0.92938870), vec2<f32>( 0.34495938,  0.29387760),
+        vec2<f32>(-0.91588581,  0.45771432), vec2<f32>(-0.81544232, -0.87912464),
+        vec2<f32>(-0.38277543,  0.27676845), vec2<f32>( 0.97484398,  0.75648379),
+        vec2<f32>( 0.44323325, -0.97511554), vec2<f32>( 0.53742981, -0.47373420),
+        vec2<f32>(-0.26496911, -0.41893023), vec2<f32>( 0.79197514,  0.19090188),
+        vec2<f32>(-0.24188840,  0.99706507), vec2<f32>(-0.81409955,  0.91437590),
+        vec2<f32>( 0.19984126,  0.78641367), vec2<f32>( 0.14383161, -0.14100790),
+    );
+    let angle = fract(52.9829189 * fract(dot(frag_xy, vec2<f32>(0.06711056, 0.00583715)))) * 6.2831853;
+    let ca = cos(angle);
+    let sa = sin(angle);
+    let radius = 2.2 / 4096.0;
     var sum = 0.0;
-    for (var dy: i32 = -1; dy <= 2; dy = dy + 1) {
-        for (var dx: i32 = -1; dx <= 2; dx = dx + 1) {
-            let off = vec2<f32>(f32(dx) - 0.5, f32(dy) - 0.5) * texel * 1.35;
-            sum = sum + textureSampleCompare(t_shadow, s_shadow, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), depth);
-        }
+    for (var i: i32 = 0; i < 16; i = i + 1) {
+        let p = poisson[i];
+        let rot = vec2<f32>(p.x * ca - p.y * sa, p.x * sa + p.y * ca) * radius;
+        sum = sum + textureSampleCompare(t_shadow, s_shadow, clamp(uv + rot, vec2<f32>(0.0), vec2<f32>(1.0)), depth);
     }
     let pcf = sum / 16.0;
-    return select(1.0, mix(0.32, 1.0, pcf), in_bounds);
+    return select(1.0, mix(0.30, 1.0, pcf), in_bounds);
 }
 
 @fragment
@@ -133,34 +153,54 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let ndotl = max(dot(n, l), 0.0);
-    let shadow = sample_shadow_pcf(in.world_pos, ndotl);
+    let shadow = sample_shadow_pcf(in.world_pos, n, ndotl, in.clip_position.xy);
+
+    // Soft Ground Contact Shadow (AO) under fuselage & landing gear on runway tarmac
+    let ac_delta = in.world_pos - camera.aircraft_shadow_info.xyz;
+    let contact_r = max(camera.aircraft_shadow_info.w, 2.0);
+    let is_ground_surface = (n.y > 0.88) && (ac_delta.y < -0.35) && (ac_delta.y > -7.5);
+    let horiz_d = length(ac_delta.xz) / contact_r;
+    let contact_ao = select(1.0, mix(0.56, 1.0, smoothstep(0.12, 1.05, horiz_d)), is_ground_surface);
 
     // Hemisphere ambient scaled by daylight level (deep realistic night darkness at 0.045) + subtle AO
     let daylight = clamp(camera.sun_color.w, 0.045, 1.0);
     let hemi = n.y * 0.5 + 0.5;
-    let hemi_ao = mix(0.76, 1.0, hemi);
+    let hemi_ao = mix(0.76, 1.0, hemi) * contact_ao;
     let ambient = mix(vec3<f32>(0.22, 0.21, 0.19), vec3<f32>(0.42, 0.52, 0.68), hemi) * daylight * hemi_ao;
 
-    // Specular highlight & PBR Fresnel Schlick sky reflection modulated by X-Plane NML alpha glossiness
+    // Specular highlight, PBR Clearcoat & Fresnel Schlick sky reflection modulated by NML alpha glossiness
     let v = normalize(camera.camera_pos.xyz - in.world_pos);
     let h = normalize(l + v);
     let gloss = clamp(nml_tex.a, 0.15, 1.0);
-    let spec_pow = select(mix(16.0, 96.0, gloss), 84.0, is_water);
-    let spec_str = select(mix(0.10, 0.55, gloss), 0.95, is_water);
-    let spec = pow(max(dot(n, h), 0.0), spec_pow) * spec_str * daylight * shadow;
+    let spec_pow = select(mix(16.0, 96.0, gloss), 96.0, is_water);
+    let spec_str = select(mix(0.10, 0.55, gloss), 1.15, is_water);
+    let ndoth = max(dot(n, h), 0.0);
+    let spec = pow(ndoth, spec_pow) * spec_str * daylight * shadow;
     let ndotv = clamp(dot(n, v), 0.0, 1.0);
-    let fresnel = mix(0.03, 0.32, pow(1.0 - ndotv, 4.0)) * gloss;
+    let fresnel = mix(0.03, 0.34, pow(1.0 - ndotv, 4.0)) * gloss;
+    let clearcoat = pow(ndoth, 160.0) * fresnel * 0.95 * daylight * shadow;
     let sky_refl = mix(vec3<f32>(0.30, 0.34, 0.40), vec3<f32>(0.55, 0.72, 0.95), hemi) * fresnel * daylight * (0.45 + 0.55 * shadow);
 
     // Night emissive *_LIT texture contribution (cabin windows, logo lights, backlit gauges)
     let night_glow = clamp(1.15 - daylight * 1.15, 0.0, 1.0);
     let emissive = lit_tex.rgb * (0.12 + night_glow * 1.45);
 
-    // Subtle warm amber cockpit glareshield/dome floodlight near pilot camera at night
-    let cam_dist = length(in.world_pos - camera.camera_pos.xyz);
-    let cockpit_flood_atten = clamp(1.0 - cam_dist / 1.85, 0.0, 1.0);
-    let cockpit_flood = vec3<f32>(1.0, 0.62, 0.28)
-        * (cockpit_flood_atten * cockpit_flood_atten * night_glow * 0.22);
+    // 4 Real-Time Dynamic Point Lights (Cockpit Dome/Glareshield Flood, Port Red Nav, Starboard Green Nav, Beacon/Strobe)
+    var point_lit = vec3<f32>(0.0);
+    for (var i: i32 = 0; i < 4; i = i + 1) {
+        let lp = camera.point_lights_pos[i];
+        let lc = camera.point_lights_col[i];
+        if lc.w > 0.005 && lp.w > 0.1 {
+            let to_l = lp.xyz - in.world_pos;
+            let d_l = length(to_l);
+            if d_l < lp.w {
+                let atten = clamp(1.0 - d_l / lp.w, 0.0, 1.0);
+                let l_dir = to_l / max(d_l, 0.001);
+                let facing = select(max(dot(n, l_dir), 0.22), 0.65 + 0.35 * max(dot(n, l_dir), 0.0), i == 0);
+                point_lit = point_lit + lc.rgb * (atten * atten * facing * lc.w);
+            }
+        }
+    }
 
     // Real-time Aircraft Landing / Taxi Spotlight Cone on runway & terrain
     var spot = vec3<f32>(0.0);
@@ -177,8 +217,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    let lit = base.rgb * (ambient + cockpit_flood + camera.sun_color.rgb * ndotl * 0.92 * shadow + spot)
-        + camera.sun_color.rgb * vec3<f32>(spec)
+    let lit = base.rgb * (ambient + point_lit + camera.sun_color.rgb * ndotl * 0.92 * shadow * contact_ao + spot)
+        + camera.sun_color.rgb * vec3<f32>(spec + clearcoat)
         + sky_refl
         + emissive;
 

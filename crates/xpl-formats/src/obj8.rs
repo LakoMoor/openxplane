@@ -81,6 +81,18 @@ impl Obj8Manipulator {
         let raw = self.primary_dataref().unwrap_or("control");
         raw.rsplit('/').next().unwrap_or(raw).replace('_', " ")
     }
+
+    pub fn cursor_name(&self) -> Option<&str> {
+        match self {
+            Obj8Manipulator::Toggle { cursor, .. }
+            | Obj8Manipulator::DragAxis { cursor, .. }
+            | Obj8Manipulator::DragXy { cursor, .. }
+            | Obj8Manipulator::Push { cursor, .. }
+            | Obj8Manipulator::Radio { cursor, .. }
+            | Obj8Manipulator::Command { cursor, .. } => Some(cursor.as_str()),
+            Obj8Manipulator::None => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
