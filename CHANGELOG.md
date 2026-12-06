@@ -2,6 +2,20 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [5.2.0] - 2026-12-07 (Night DSF Highway Traffic, 3D Runway `16L`/`34R` Numbers, CL-415 Water Spray & 100/100 Tests)
+
+### Added & Improved
+- **Night DSF Highway Streetlights & Animated Moving 3D Cars (`xpl-render`, `xpl-app`)**:
+  - Stored local DSF & arterial road segments in `SceneRenderer` and added `append_night_highway_lights_and_cars` emitting warm-amber streetlights + opposing lanes of animated white headlights & red taillights (+1 test `night_highway_lights_and_moving_cars_animate`).
+- **3D Painted FAA/ICAO Runway Designator Numbers (`xpl-render`)**:
+  - Added `append_runway_designator_glyphs` rendering bold 3D painted runway designators (`16L`, `34R`, `16C`, `34C`) on both ends of every runway with clean centerline clearance.
+- **3D Seaplane Water-Spray Wake Particles (`xpl-render`)**:
+  - Added `ParticleSystem::spawn_water_spray` emitting twin white foam spray wakes along both sides of the hull during water takeoff/landing (+1 test `seaplane_water_spray_particles_spawn`).
+- **XPLM `XPLMGetElapsedTime`, `XPLMGetCycleNumber` & HotKey C-ABI (`xpl-xplm`)**:
+  - Exported `XPLMGetElapsedTime`, `XPLMGetCycleNumber`, `XPLMRegisterHotKey`, `XPLMUnregisterHotKey`, and `XPLMCountHotKeys` (+1 test `xplm_versions_elapsed_time_and_hotkeys_c_abi` — **100/100 workspace tests passing!**).
+- **Metal GPU Visual Showcase (`--capture-showcase-v52`)**:
+  - Captured and published `seattle_night_highway_traffic.gif`, `cl415_puget_sound_spray.gif`, `ksea_runway_16l_numbers.png`, and `ksea_night_city_overview.png`.
+
 ## [5.0.0] - 2026-12-07 (Aeroelastic Wingflex, Full Live 3D FMC CDUs, 3D Runway Skidmarks & XPLM Terrain Probe/Camera C-ABI)
 
 ### Added & Improved

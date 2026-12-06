@@ -72,6 +72,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v50: Option<PathBuf>,
 
+    /// Render the v5.2.0 showcase PNGs & animated GIFs headlessly to this directory and exit
+    #[arg(long)]
+    capture_showcase_v52: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -380,7 +384,8 @@ impl OpenXPlaneApp {
             && cli.capture_showcase.is_none()
             && cli.capture_showcase_v46.is_none()
             && cli.capture_showcase_v48.is_none()
-            && cli.capture_showcase_v50.is_none();
+            && cli.capture_showcase_v50.is_none()
+            && cli.capture_showcase_v52.is_none();
 
         let aircraft_catalog = discover_aircraft(&xplane_dir);
         let selected_aircraft_idx = aircraft_catalog
@@ -6632,6 +6637,163 @@ fn capture_showcase_v50(app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+fn capture_showcase_v52(app: OpenXPlaneApp, out_dir: &Path) {
+    let _ = std::fs::create_dir_all(out_dir);
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v5.2 showcase");
+
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v52"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+
+    let rwy0 = &app.runway_scene.runways[0];
+    let r_delta = Vec3::new(rwy0.end2.x - rwy0.end1.x, 0.0, rwy0.end2.z - rwy0.end1.z);
+    let r_fwd = r_delta.normalize_or_zero();
+    let r_rot = Quat::from_rotation_y((-r_fwd.x).atan2(-r_fwd.z));
+    let dr_empty = DataRefStore::new();
+
+    // 1. ksea_runway_16l_numbers.png (close-up short final showing bold painted 3D "16L" designator + skidmarks + PAPI)
+    let cam_num = rwy0.end1 - r_fwd * 20.0 + Vec3::Y * 26.0;
+    let tgt_num = rwy0.end1 + r_fwd * 120.0 + Vec3::Y * 0.5;
+    let mut num_lines = Vec::new();
+    append_runway_lighting_lines(&mut num_lines, &app.runway_scene, cam_num, 15.8);
+    renderer
+        .render_to_png(
+            cam_num,
+            tgt_num,
+            rwy0.end1 + r_fwd * 1800.0,
+            r_rot,
+            &dr_empty,
+            15.8,
+            &num_lines,
+            &out_dir.join("ksea_runway_16l_numbers.png"),
+        )
+        .expect("save ksea_runway_16l_numbers.png");
+    log::info!("Saved ksea_runway_16l_numbers.png");
+
+    // 2. ksea_night_city_overview.png (wide night aerial overview of KSEA + ALSF-2 + lit highways + moving cars)
+    let ov_cam = Vec3::new(1180.0, 260.0, -1450.0);
+    let ov_tgt = Vec3::new(300.0, 15.0, 250.0);
+    let mut ov_lines = Vec::new();
+    append_runway_lighting_lines(&mut ov_lines, &app.runway_scene, ov_cam, 21.6);
+    append_alsf2_approach_lights(&mut ov_lines, &app.runway_scene, ov_cam, 21.6, 0.25);
+    renderer.append_night_highway_lights_and_cars(&mut ov_lines, ov_cam, 21.6, 0.5);
+    renderer
+        .render_to_png(
+            ov_cam,
+            ov_tgt,
+            Vec3::new(0.0, -50.0, 0.0),
+            r_rot,
+            &dr_empty,
+            21.6,
+            &ov_lines,
+            &out_dir.join("ksea_night_city_overview.png"),
+        )
+        .expect("save ksea_night_city_overview.png");
+    log::info!("Saved ksea_night_city_overview.png");
+
+    // 3. seattle_night_highway_traffic.gif (24 frames: night flyover of lit Seattle highways & moving headlights/taillights)
+    let mut hw_frames = Vec::with_capacity(24);
+    for fi in 0..24 {
+        let t = fi as f32 / 23.0;
+        let cam_h = Vec3::new(1240.0 - t * 60.0, 145.0, -950.0 + t * 520.0);
+        let tgt_h = Vec3::new(980.0, 10.0, 480.0 + t * 480.0);
+        let mut lines = Vec::new();
+        append_runway_lighting_lines(&mut lines, &app.runway_scene, cam_h, 21.8);
+        append_alsf2_approach_lights(&mut lines, &app.runway_scene, cam_h, 21.8, t * 2.0);
+        renderer.append_night_highway_lights_and_cars(&mut lines, cam_h, 21.8, t * 4.5);
+        let rgba = renderer
+            .render_to_rgba(cam_h, tgt_h, Vec3::new(0.0, -50.0, 0.0), r_rot, &dr_empty, 21.8, &lines)
+            .expect("render seattle_night_highway_traffic frame");
+        hw_frames.push(rgba);
+    }
+    save_animated_gif(
+        &hw_frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("seattle_night_highway_traffic.gif"),
+    )
+    .expect("save seattle_night_highway_traffic.gif");
+    log::info!("Saved seattle_night_highway_traffic.gif (24 frames)");
+
+    // 4. cl415_puget_sound_spray.gif (24 frames: CL-415 Seaplane water takeoff with 3D white spray wakes on Puget Sound)
+    let cl_path = app
+        .xplane_dir
+        .join("Aircraft/Seaplanes/Bombardier Canadair CL-415/CL415v8.acf");
+    if cl_path.is_file() {
+        if let Ok(cl_acf) = AcfAircraft::from_file(&cl_path) {
+            let cl_dir = cl_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&cl_acf, &cl_dir);
+            let mut cl_dr = DataRefStore::new();
+            let water_y = -app.runway_scene.elevation_m + 1.2;
+            let base_p = Vec3::new(-4600.0, water_y, -800.0);
+            let base_r = Quat::from_rotation_y(0.15);
+            let fwd_c = (base_r * Vec3::NEG_Z).normalize_or_zero();
+            let right_c = (base_r * Vec3::X).normalize_or_zero();
+            let mut cl_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                cl_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+                cl_dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+                let lift_y = (t - 0.62).max(0.0).powi(2) * 85.0;
+                let pitch = if t < 0.55 { 0.04 } else { 0.04 + (t - 0.55) * 0.24 };
+                let ac_p = base_p + fwd_c * (t * 420.0) + Vec3::Y * lift_y;
+                let ac_r = base_r * Quat::from_rotation_x(pitch);
+                if t < 0.70 {
+                    renderer.particles.spawn_water_spray(
+                        Vec3::new(ac_p.x, water_y - 0.4, ac_p.z),
+                        fwd_c,
+                        18.0 + t * 28.0,
+                    );
+                }
+                renderer.particles.step(0.08);
+                let cam_c = ac_p + fwd_c * 18.0 + right_c * 24.0 + Vec3::Y * 6.0;
+                let rgba = renderer
+                    .render_to_rgba(cam_c, ac_p + Vec3::Y * 1.0, ac_p, ac_r, &cl_dr, 16.0, &[])
+                    .expect("render cl415_puget_sound_spray frame");
+                cl_frames.push(rgba);
+            }
+            save_animated_gif(
+                &cl_frames,
+                1600,
+                900,
+                720,
+                405,
+                90,
+                &out_dir.join("cl415_puget_sound_spray.gif"),
+            )
+            .expect("save cl415_puget_sound_spray.gif");
+            log::info!("Saved cl415_puget_sound_spray.gif (24 frames)");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -6640,7 +6802,12 @@ fn main() {
     let showcase_v46_dir = cli.capture_showcase_v46.clone();
     let showcase_v48_dir = cli.capture_showcase_v48.clone();
     let showcase_v50_dir = cli.capture_showcase_v50.clone();
+    let showcase_v52_dir = cli.capture_showcase_v52.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v52_dir {
+        capture_showcase_v52(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v50_dir {
         capture_showcase_v50(app, &dir);
         return;

@@ -175,6 +175,7 @@ pub struct SceneRenderer {
     /// Batched shaded 3D meshes for AI, VATSIM, Multiplayer & XPLM 3.0 traffic aircraft
     traffic_mesh: Option<GpuMesh>,
     ground_services_mesh: Option<GpuMesh>,
+    road_segments: Vec<(Vec3, Vec3)>,
     /// HDR nav & beacon light halos for active 3D traffic aircraft
     traffic_lights: Vec<(Vec3, f32, [f32; 4])>,
 }
@@ -259,6 +260,26 @@ impl ParticleSystem {
                 max_age: 1.6,
                 color: [0.80, 0.77, 0.72, 0.44],
             });
+        }
+    }
+
+    /// Spawn twin white seaplane water-spray wake plumes along both sides of the hull on water takeoff/landing.
+    pub fn spawn_water_spray(&mut self, hull_pos: Vec3, fwd: Vec3, speed_mps: f32) {
+        let right = Vec3::new(-fwd.z, 0.0, fwd.x).normalize_or_zero();
+        let spread = (speed_mps * 0.14).clamp(1.5, 6.5);
+        for side in [-1.0_f32, 1.0] {
+            for k in 0..3 {
+                let back = k as f32 * 1.6;
+                self.push(Particle {
+                    pos: hull_pos - fwd * back + right * (side * (1.8 + k as f32 * 0.4)) + Vec3::Y * 0.4,
+                    vel: -fwd * (speed_mps * 0.25) + right * (side * spread) + Vec3::Y * (1.6 + k as f32 * 0.5),
+                    size_m: 1.45,
+                    growth_mps: 2.9,
+                    age: 0.0,
+                    max_age: 1.9,
+                    color: [0.94, 0.97, 1.0, 0.62],
+                });
+            }
         }
     }
 
@@ -784,6 +805,7 @@ impl SceneRenderer {
             fov_deg: 58.0,
             traffic_mesh: None,
             ground_services_mesh: None,
+            road_segments: Vec::new(),
             traffic_lights: Vec::new(),
         }
     }
@@ -896,6 +918,15 @@ impl SceneRenderer {
                 rwy.end2,
                 rwy.width_m,
                 textured_runway,
+            );
+            append_runway_designator_glyphs(
+                &mut rwy_mark_verts,
+                &mut rwy_mark_idxs,
+                rwy.end1,
+                rwy.end2,
+                rwy.width_m,
+                &rwy.end1_name,
+                &rwy.end2_name,
             );
         }
         if !rwy_surf_verts.is_empty() {
@@ -1152,6 +1183,23 @@ impl SceneRenderer {
                 false,
             ));
         }
+    }
+
+    /// Append warm-amber DSF highway streetlights & animated moving 3D cars (white headlights + red taillights).
+    pub fn append_night_highway_lights_and_cars(
+        &self,
+        lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+        aircraft_pos: Vec3,
+        time_of_day_hours: f32,
+        time_sec: f32,
+    ) {
+        append_highway_lights_for_segments(
+            lines,
+            &self.road_segments,
+            aircraft_pos,
+            time_of_day_hours,
+            time_sec,
+        );
     }
 
     /// Update 3D Ground Service Vehicles (Pushback Tug, Articulated Jetway, GPU Cart) around the aircraft.
@@ -1459,7 +1507,8 @@ impl SceneRenderer {
 
         // Also generate realistic arterial highway & city avenue ribbons following DSF terrain
         // around the airport perimeter & urban districts (I-5 / SR-99 / SR-518 corridors)
-        let emit_local_road = |verts: &mut Vec<Vertex>,
+        self.road_segments.clear();
+        let mut emit_local_road = |verts: &mut Vec<Vertex>,
                                idxs: &mut Vec<u32>,
                                seg_count: &mut usize,
                                p0: (f32, f32),
@@ -1484,6 +1533,7 @@ impl SceneRenderer {
                 let right = Vec3::new(-edge.z / len, 0.0, edge.x / len) * half_w;
                 let a = Vec3::new(ax, ay, az);
                 let b = Vec3::new(bx, by, bz);
+                self.road_segments.push((a, b));
                 let base = verts.len() as u32;
                 let col = [0.24, 0.25, 0.27, 1.0];
                 for (pt, uv) in [
@@ -3455,11 +3505,11 @@ fn append_runway_geometry(
     }
     surf_idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 
-    // Dashed white centerline
+    // Dashed white centerline (starts past the painted runway designator numbers)
     let dash_len = 30.0;
     let dash_gap = 25.0;
-    let mut d = 35.0;
-    while d + dash_len < len - 35.0 {
+    let mut d = 75.0;
+    while d + dash_len < len - 75.0 {
         let a = end1 + fwd * d + Vec3::Y * 0.04;
         let b = end1 + fwd * (d + dash_len) + Vec3::Y * 0.04;
         push_quad(
@@ -4081,6 +4131,127 @@ pub fn append_alsf2_approach_lights(
     }
 }
 
+/// Draw warm-amber highway streetlights and animated moving 3D car headlights/taillights along road segments.
+pub fn append_highway_lights_for_segments(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    segments: &[(Vec3, Vec3)],
+    aircraft_pos: Vec3,
+    time_of_day_hours: f32,
+    time_sec: f32,
+) {
+    let is_dusk_or_night = !(7.2..=17.8).contains(&time_of_day_hours);
+    if !is_dusk_or_night || segments.is_empty() {
+        return;
+    }
+    let amber = [1.0, 0.72, 0.26, 1.0];
+    let head = [1.0, 0.98, 0.90, 1.0];
+    let tail = [1.0, 0.12, 0.10, 1.0];
+
+    let add_dot = |lines: &mut Vec<(Vec3, Vec3, [f32; 4])>, p: Vec3, r: f32, c: [f32; 4]| {
+        lines.push((p - Vec3::X * r, p + Vec3::X * r, c));
+        lines.push((p - Vec3::Y * r, p + Vec3::Y * r, c));
+        lines.push((p - Vec3::Z * r, p + Vec3::Z * r, c));
+    };
+
+    for (idx, &(a, b)) in segments.iter().enumerate() {
+        let mid = (a + b) * 0.5;
+        let dist = (mid - aircraft_pos).length();
+        if dist > 4500.0 {
+            continue;
+        }
+        let d = b - a;
+        let len = d.length().max(1.0);
+        let fwd = d / len;
+        let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+        let lamp_r = (dist / 320.0).clamp(0.75, 2.6);
+
+        // Warm-amber streetlights on alternating sides every segment
+        let side = if idx % 2 == 0 { 1.0 } else { -1.0 };
+        add_dot(lines, a + right * (side * 8.0) + Vec3::Y * 7.5, lamp_r, amber);
+
+        // Animated moving cars on both opposing lanes
+        let phase_f = (time_sec * 0.22 + (idx as f32 * 0.37)).fract();
+        let phase_r = (1.0 - (time_sec * 0.19 + (idx as f32 * 0.53)).fract()).clamp(0.0, 1.0);
+        let car_f = a + d * phase_f + right * 4.0 + Vec3::Y * 1.1;
+        let car_r = a + d * phase_r - right * 4.0 + Vec3::Y * 1.1;
+        let car_r_sz = (dist / 360.0).clamp(0.65, 2.2);
+        // Forward-lane car: white headlights + red taillights
+        add_dot(lines, car_f + fwd * 2.2, car_r_sz, head);
+        add_dot(lines, car_f - fwd * 2.2, car_r_sz * 0.9, tail);
+        // Reverse-lane car: white headlights facing backward + red taillights
+        add_dot(lines, car_r - fwd * 2.2, car_r_sz, head);
+        add_dot(lines, car_r + fwd * 2.2, car_r_sz * 0.9, tail);
+    }
+}
+
+/// Draw bold 3D painted FAA/ICAO runway designator numbers (`16L`, `34R`, `16C`) on both ends of a runway.
+fn append_runway_designator_glyphs(
+    mark_verts: &mut Vec<Vertex>,
+    mark_idxs: &mut Vec<u32>,
+    end1: Vec3,
+    end2: Vec3,
+    width: f32,
+    end1_name: &str,
+    end2_name: &str,
+) {
+    let delta = Vec3::new(end2.x - end1.x, 0.0, end2.z - end1.z);
+    let len = delta.length();
+    if len < 300.0 {
+        return;
+    }
+    let fwd = delta / len;
+    let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+    let white = [0.95, 0.95, 0.93, 1.0];
+
+    let mut draw_char = |ch: char, origin: Vec3, cfwd: Vec3, cright: Vec3, cw: f32, ch_h: f32| {
+        let t = (cw * 0.22).max(0.7);
+        let mut bar = |u0: f32, v0: f32, u1: f32, v1: f32| {
+            let p0 = origin + cright * (u0 * cw) + cfwd * (v0 * ch_h) + Vec3::Y * 0.046;
+            let p1 = origin + cright * (u1 * cw) + cfwd * (v0 * ch_h) + Vec3::Y * 0.046;
+            let p2 = origin + cright * (u1 * cw) + cfwd * (v1 * ch_h) + Vec3::Y * 0.046;
+            let p3 = origin + cright * (u0 * cw) + cfwd * (v1 * ch_h) + Vec3::Y * 0.046;
+            push_quad(mark_verts, mark_idxs, p0, p1, p2, p3, white);
+        };
+        let th = t / cw;
+        let tv = t / ch_h;
+        match ch {
+            '0' => { bar(0.0, 0.0, 1.0, tv); bar(0.0, 1.0 - tv, 1.0, 1.0); bar(0.0, 0.0, th, 1.0); bar(1.0 - th, 0.0, 1.0, 1.0); }
+            '1' => { bar(0.5 - th * 0.5, 0.0, 0.5 + th * 0.5, 1.0); bar(0.25, 0.0, 0.75, tv); }
+            '2' => { bar(0.0, 1.0 - tv, 1.0, 1.0); bar(1.0 - th, 0.5, 1.0, 1.0); bar(0.0, 0.5 - tv * 0.5, 1.0, 0.5 + tv * 0.5); bar(0.0, 0.0, th, 0.5); bar(0.0, 0.0, 1.0, tv); }
+            '3' => { bar(0.0, 1.0 - tv, 1.0, 1.0); bar(0.0, 0.5 - tv * 0.5, 1.0, 0.5 + tv * 0.5); bar(0.0, 0.0, 1.0, tv); bar(1.0 - th, 0.0, 1.0, 1.0); }
+            '4' => { bar(0.0, 0.5, th, 1.0); bar(0.0, 0.5 - tv * 0.5, 1.0, 0.5 + tv * 0.5); bar(1.0 - th, 0.0, 1.0, 1.0); }
+            '5' => { bar(0.0, 1.0 - tv, 1.0, 1.0); bar(0.0, 0.5, th, 1.0); bar(0.0, 0.5 - tv * 0.5, 1.0, 0.5 + tv * 0.5); bar(1.0 - th, 0.0, 1.0, 0.5); bar(0.0, 0.0, 1.0, tv); }
+            '6' => { bar(0.0, 1.0 - tv, 1.0, 1.0); bar(0.0, 0.0, th, 1.0); bar(0.0, 0.5 - tv * 0.5, 1.0, 0.5 + tv * 0.5); bar(1.0 - th, 0.0, 1.0, 0.5); bar(0.0, 0.0, 1.0, tv); }
+            '7' => { bar(0.0, 1.0 - tv, 1.0, 1.0); bar(1.0 - th, 0.0, 1.0, 1.0); }
+            '8' => { bar(0.0, 0.0, 1.0, tv); bar(0.0, 0.5 - tv * 0.5, 1.0, 0.5 + tv * 0.5); bar(0.0, 1.0 - tv, 1.0, 1.0); bar(0.0, 0.0, th, 1.0); bar(1.0 - th, 0.0, 1.0, 1.0); }
+            '9' => { bar(0.0, 1.0 - tv, 1.0, 1.0); bar(0.0, 0.5, th, 1.0); bar(0.0, 0.5 - tv * 0.5, 1.0, 0.5 + tv * 0.5); bar(1.0 - th, 0.0, 1.0, 1.0); bar(0.0, 0.0, 1.0, tv); }
+            'L' => { bar(0.0, 0.0, th, 1.0); bar(0.0, 0.0, 1.0, tv); }
+            'R' => { bar(0.0, 0.0, th, 1.0); bar(0.0, 1.0 - tv, 1.0, 1.0); bar(1.0 - th, 0.5, 1.0, 1.0); bar(0.0, 0.5 - tv * 0.5, 1.0, 0.5 + tv * 0.5); bar(0.65, 0.0, 1.0, 0.5); }
+            'C' => { bar(0.0, 0.0, th, 1.0); bar(0.0, 1.0 - tv, 1.0, 1.0); bar(0.0, 0.0, 1.0, tv); }
+            _ => {}
+        }
+    };
+
+    let cw = (width * 0.14).clamp(4.0, 7.5);
+    let ch_h = (cw * 2.1).clamp(9.0, 16.0);
+    let gap = cw * 0.35;
+
+    for (start_pt, cfwd, cright, label) in [
+        (end1 + fwd * 44.0, fwd, right, end1_name),
+        (end2 - fwd * 44.0, -fwd, -right, end2_name),
+    ] {
+        let chars: Vec<char> = label.trim().to_ascii_uppercase().chars().collect();
+        if chars.is_empty() {
+            continue;
+        }
+        let total_w = chars.len() as f32 * cw + (chars.len().saturating_sub(1)) as f32 * gap;
+        for (i, ch) in chars.into_iter().enumerate() {
+            let x_off = -total_w * 0.5 + i as f32 * (cw + gap);
+            draw_char(ch, start_pt + cright * x_off, cfwd, cright, cw, ch_h);
+        }
+    }
+}
+
 /// Append 3D animated falling rain streaks (or snow flakes when `oat_c < 1.0`) in a 45m box
 /// around `camera_pos` driven by `precipitation` (`0..1`) and `time_sec`.
 pub fn append_weather_precip_lines(
@@ -4627,5 +4798,26 @@ mod particle_tests {
         let mut ps = ParticleSystem::default();
         ps.spawn_rotor_downwash(Vec3::new(0.0, 0.0, 0.0));
         assert_eq!(ps.items.len(), 10, "Rotor downwash should spawn 10 expanding dust particles");
+    }
+
+    #[test]
+    fn night_highway_lights_and_moving_cars_animate() {
+        let segs = vec![
+            (Vec3::new(820.0, 0.0, -500.0), Vec3::new(820.0, 0.0, 500.0)),
+            (Vec3::new(1320.0, 0.0, -500.0), Vec3::new(1320.0, 0.0, 500.0)),
+        ];
+        let mut l0 = Vec::new();
+        let mut l1 = Vec::new();
+        append_highway_lights_for_segments(&mut l0, &segs, Vec3::ZERO, 21.5, 0.0);
+        append_highway_lights_for_segments(&mut l1, &segs, Vec3::ZERO, 21.5, 1.5);
+        assert!(l0.len() >= 20, "Highway segments should emit streetlights & cars");
+        assert_ne!(l0.last().unwrap().0, l1.last().unwrap().0, "Highway cars must move with time_sec");
+    }
+
+    #[test]
+    fn seaplane_water_spray_particles_spawn() {
+        let mut ps = ParticleSystem::default();
+        ps.spawn_water_spray(Vec3::new(0.0, 0.0, 0.0), Vec3::NEG_Z, 28.0);
+        assert_eq!(ps.items.len(), 6, "Seaplane water spray should emit 6 twin wake particles");
     }
 }

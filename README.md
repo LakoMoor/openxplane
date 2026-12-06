@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-97%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-100%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| Night DSF Highways & Moving 3D Cars (GIF, `v5.2.0`) | CL-415 Seaplane Water Spray Wake on Puget Sound (GIF) |
+| :---: | :---: |
+| ![Seattle Night Highway Traffic GIF](docs/assets/screenshots/seattle_night_highway_traffic.gif) | ![CL-415 Water Spray Takeoff GIF](docs/assets/screenshots/cl415_puget_sound_spray.gif) |
+| *Warm-amber streetlights + moving white headlights & red taillights on real DSF roads* | *Bombardier CL-415 planing & lifting off animated Puget Sound waves with 3D spray wakes* |
+
+| KSEA Runway `16L` 3D Designator & Skidmarks (`v5.2.0`) | KSEA & Seattle Night Aerial Overview (`v5.2.0`) |
+| :---: | :---: |
+| ![KSEA Runway 16L Numbers](docs/assets/screenshots/ksea_runway_16l_numbers.png) | ![KSEA Night City Overview](docs/assets/screenshots/ksea_night_city_overview.png) |
+| *FAA/ICAO painted `16L`, threshold piano keys, rubber skidmarks, PAPI & cumulus clouds* | *Glowing `ALSF-2` approach bars, lit Seattle highways, moving cars & starry twilight* |
 
 | Zibo 737-800X Full Live Flight Deck + FMC CDUs (`v5.0.0`) | KSEA 16L Short Final: 3D Skidmarks & Clouds (`v5.0.0`) |
 | :---: | :---: |
@@ -147,7 +157,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v5.0.0` — 97/97 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v5.2.0` — 100/100 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -214,7 +224,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 97 workspace unit & integration tests
+# Run all 100 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

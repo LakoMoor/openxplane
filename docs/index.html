@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v5.0.0 &middot; RUST &middot; WGPU &middot; 97/97 TESTS PASSING</div>
+          <div class="pill">v5.2.0 &middot; RUST &middot; WGPU &middot; 100/100 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/seattle_night_highway_traffic.gif" alt="Animated GIF of Seattle night DSF highways with warm amber streetlights and moving car headlights and taillights" data-lightbox="Seattle & KSEA Night Highway Traffic (24-frame Metal GPU capture) — warm-amber streetlights and animated opposing lanes of white headlights & red taillights streaming along real DSF highways." />
+            <figcaption>
+              <strong>Night DSF Highways &amp; Moving Cars (GIF)</strong>
+              <span>Warm-amber streetlights &amp; animated opposing headlights/taillights along real DSF roads.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/cl415_puget_sound_spray.gif" alt="Animated GIF of Bombardier CL-415 seaplane lifting off Puget Sound with 3D white water spray wakes" data-lightbox="Bombardier CL-415 Seaplane Water Takeoff (24-frame Metal GPU capture) — planing & lifting off 2-octave animated Puget Sound waves with twin 3D white water-spray wakes." />
+            <figcaption>
+              <strong>CL-415 3D Water-Spray Takeoff (GIF)</strong>
+              <span>Seaplane planing &amp; liftoff from Puget Sound with twin 3D white foam spray wakes.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ksea_runway_16l_numbers.png" alt="Short final into KSEA showing painted 3D 16L runway designator numbers, rubber skidmarks and PAPI" data-lightbox="KSEA Runway 16L Short Final (v5.2.0) — crisp FAA/ICAO 3D painted 16L runway designator, threshold piano keys, rubber touchdown skidmarks, PAPI & 9-puff volumetric clouds." />
+            <figcaption>
+              <strong>3D Runway <code>16L</code> Designator &amp; Skidmarks</strong>
+              <span>FAA/ICAO painted runway numbers, threshold keys, rubber skidmarks &amp; PAPI lights.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ksea_night_city_overview.png" alt="Wide twilight aerial overview of KSEA airport, ALSF-2 approach lights and lit Seattle highways" data-lightbox="KSEA & Seattle Night Overview (v5.2.0) — glowing ALSF-2 approach lighting, lit DSF highways with moving cars, illuminated skyscrapers & starry twilight sky." />
+            <figcaption>
+              <strong>KSEA &amp; Seattle Night Overview (v5.2.0)</strong>
+              <span>Glowing ALSF-2 approach bars, lit urban highways, moving traffic &amp; twilight sky.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/zibo_full_glass_fmc_live.png" alt="Zibo 737-800X full 3D flight deck with live PFDs, NDs, Upper EICAS, MCP and FMC CDUs" data-lightbox="OpenXPlane v5.0.0 — Zibo 737-800X full 3D glass flight deck with ALL 8 displays live: 2× PFD, 2× ND (magenta FMS/Airways + TCAS), Upper EICAS (N1/EGT), MCP LEDs & 2× live FMC CDU ACT RTE 1 LEGS." />
             <figcaption>
@@ -409,8 +437,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v5.0)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>97/97 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v5.2)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>100/100 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -452,7 +480,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 97 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 100 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

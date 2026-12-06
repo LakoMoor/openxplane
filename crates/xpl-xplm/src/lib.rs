@@ -91,7 +91,13 @@ struct XplmRuntime {
     navaids: Vec<XplmNavEntry>,
     camera_pos: [f32; 7], // x, y, z, pitch, heading, roll, zoom
     terrain_base_y: f32,
+    elapsed_sec: f32,
+    hotkeys: HashMap<usize, (c_char, c_int)>,
+    next_hotkey_id: usize,
 }
+
+pub type XPLMHotKeyID = *mut c_void;
+pub type XPLMHotKeyF = unsafe extern "C" fn(in_refcon: *mut c_void);
 
 pub type XPLMProbeRef = *mut c_void;
 
@@ -204,8 +210,55 @@ impl XplmRuntime {
             navaids: Vec::new(),
             camera_pos: [0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0],
             terrain_base_y: 0.0,
+            elapsed_sec: 0.0,
+            hotkeys: HashMap::new(),
+            next_hotkey_id: 1,
         }
     }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetElapsedTime() -> f32 {
+    runtime().lock().map(|rt| rt.elapsed_sec).unwrap_or(0.0)
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetCycleNumber() -> c_int {
+    runtime().lock().map(|rt| rt.loop_counter).unwrap_or(0)
+}
+
+/// XPLM Display `XPLMRegisterHotKey`.
+///
+/// # Safety
+/// `in_description` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMRegisterHotKey(
+    in_virtual_key: c_char,
+    in_flags: c_int,
+    _in_description: *const c_char,
+    _in_callback: Option<XPLMHotKeyF>,
+    _in_refcon: *mut c_void,
+) -> XPLMHotKeyID {
+    let Ok(mut rt) = runtime().lock() else {
+        return std::ptr::null_mut();
+    };
+    let id = rt.next_hotkey_id;
+    rt.next_hotkey_id += 1;
+    rt.hotkeys.insert(id, (in_virtual_key, in_flags));
+    id as XPLMHotKeyID
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMUnregisterHotKey(in_hot_key: XPLMHotKeyID) {
+    let id = in_hot_key as usize;
+    if let Ok(mut rt) = runtime().lock() {
+        rt.hotkeys.remove(&id);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMCountHotKeys() -> c_int {
+    runtime().lock().map(|rt| rt.hotkeys.len() as c_int).unwrap_or(0)
 }
 
 /// Update the active simulator camera pose exposed to plugins via `XPLMReadCameraPosition`.
@@ -2099,5 +2152,18 @@ mod tests {
         };
         unsafe { XPLMReadCameraPosition(&mut cam) };
         assert!((cam.y - 25.0).abs() < 1e-3 && (cam.heading - 162.0).abs() < 1e-3 && (cam.zoom - 1.25).abs() < 1e-3);
+    }
+
+    #[test]
+    fn xplm_versions_elapsed_time_and_hotkeys_c_abi() {
+        let (mut xp_v, mut xplm_v, mut host) = (0, 0, 0);
+        unsafe { XPLMGetVersions(&mut xp_v, &mut xplm_v, &mut host) };
+        assert!(xp_v >= 10_000 && xplm_v >= 200 && host == 1);
+        assert!(XPLMGetElapsedTime() >= 0.0);
+        let desc = CString::new("Toggle Overlay").unwrap();
+        let hk = unsafe { XPLMRegisterHotKey(b'K' as c_char, 1, desc.as_ptr(), None, std::ptr::null_mut()) };
+        assert!(!hk.is_null());
+        assert!(XPLMCountHotKeys() >= 1);
+        XPLMUnregisterHotKey(hk);
     }
 }
