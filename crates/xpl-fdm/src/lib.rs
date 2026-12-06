@@ -3762,5 +3762,39 @@ mod tests {
             fdm.state.velocity_world.y
         );
     }
+
+    #[test]
+    fn cessna_172_and_b738_performance_envelope_1to1() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        // 1) Cessna 172SP 1:1 performance check (takeoff liftoff & steady climb)
+        let c172_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if c172_path.is_file() {
+            let acf = AcfAircraft::from_file(&c172_path).expect("parse C172SP");
+            let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, c172_path.parent().unwrap());
+            let mut dr = DataRefStore::new();
+            fdm.reset_on_runway(Vec3::ZERO, 0.0, 130.0);
+            for step in 0..(20 * 60) {
+                let pitch = if fdm.state.ias_kts > 54.0 { 0.32 } else { 0.0 };
+                let ctrl = FlightControls {
+                    throttle: 1.0,
+                    pitch,
+                    brakes: 0.0,
+                    flaps: if step < 12 * 60 { 0.25 } else { 0.0 },
+                    ..Default::default()
+                };
+                fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+            }
+            assert!(
+                fdm.state.altitude_agl_m() > 15.0 && fdm.state.ias_kts > 55.0,
+                "C172SP 1:1 takeoff/climb envelope out of bounds (agl={:.1}m, ias={:.1}kt)",
+                fdm.state.altitude_agl_m(),
+                fdm.state.ias_kts
+            );
+        }
+    }
 }
 

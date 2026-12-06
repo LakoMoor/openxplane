@@ -277,11 +277,23 @@ fn exec_block(
 
         if let Some((lhs, rhs)) = split_simple_assignment(line) {
             if let Some(val) = eval_expr(rhs, script, datarefs, dt, phase) {
-                if let Some(dr_name) = script.var_to_dataref.get(&lhs) {
+                if let Some((base, idx_str)) = parse_indexed_var(&lhs) {
+                    if let Some(dr_name) = script.var_to_dataref.get(base) {
+                        let idx = eval_expr(idx_str, script, datarefs, dt, phase)
+                            .unwrap_or(0.0)
+                            .round() as i32;
+                        datarefs.set(&format!("{dr_name}[{idx}]"), val);
+                    }
+                } else if let Some(dr_name) = script.var_to_dataref.get(&lhs) {
                     datarefs.set(dr_name, val);
                 } else {
                     script.locals.insert(lhs, val);
                 }
+            }
+        } else if let Some(fname) = line.strip_suffix("()") {
+            let fn_name = fname.trim();
+            if let Some(body) = script.functions.get(fn_name).cloned() {
+                exec_block(&body, script, datarefs, dt, phase);
             }
         }
         i += 1;
@@ -395,6 +407,14 @@ fn eval_expr(
         "true" => Some(1.0),
         "false" | "nil" => Some(0.0),
         _ => {
+            if let Some((base, idx_str)) = parse_indexed_var(s) {
+                if let Some(dr) = script.var_to_dataref.get(base) {
+                    let idx = eval_expr(idx_str, script, datarefs, dt, phase)
+                        .unwrap_or(0.0)
+                        .round() as i32;
+                    return Some(datarefs.get(&format!("{dr}[{idx}]")));
+                }
+            }
             if let Some(dr) = script.var_to_dataref.get(s) {
                 Some(datarefs.get(dr))
             } else {
@@ -491,6 +511,19 @@ fn extract_last_identifier(s: &str) -> Option<String> {
     }
 }
 
+fn parse_indexed_var(s: &str) -> Option<(&str, &str)> {
+    let lb = s.find('[')?;
+    let rb = s.rfind(']')?;
+    if rb > lb + 1 && rb == s.len() - 1 {
+        let base = s[..lb].trim();
+        let idx = s[lb + 1..rb].trim();
+        if !base.is_empty() && base.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return Some((base, idx));
+        }
+    }
+    None
+}
+
 fn split_simple_assignment(line: &str) -> Option<(String, &str)> {
     let eq = line.find('=')?;
     let bytes = line.as_bytes();
@@ -499,7 +532,10 @@ fn split_simple_assignment(line: &str) -> Option<(String, &str)> {
     }
     let lhs = line[..eq].trim();
     let lhs = lhs.strip_prefix("local ").unwrap_or(lhs).trim();
-    if !lhs.is_empty() && lhs.chars().all(|c| c.is_alphanumeric() || c == '_') {
+    if !lhs.is_empty()
+        && (lhs.chars().all(|c| c.is_alphanumeric() || c == '_')
+            || parse_indexed_var(lhs).is_some())
+    {
         Some((lhs.to_string(), line[eq + 1..].trim()))
     } else {
         None

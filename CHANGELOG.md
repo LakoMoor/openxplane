@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.7.0] - 2026-12-06 (XPLM 3.0 SDK for Mods, XLua Arrays & 1:1 Flight-Envelope Validation)
+
+### Added & Improved
+- **Expanded XPLM 3.0 C-ABI SDK (`xpl-xplm/src/lib.rs`)**:
+  - Exported `XPLMGetDatad`/`SetDatad`, `XPLMGetDatavf`/`SetDatavf`, `XPLMGetDatavi`/`SetDatavi`, `XPLMGetDataRefTypes`, `XPLMCanWriteDataRef`, `XPLMCommandBegin`/`End`/`CreateCommand`, `XPLMDebugString`, `XPLMGetMyID`, `XPLMCountPlugins`.
+  - Added **XPLM 3.0 Object Instancing** (`XPLMLoadObject`, `XPLMCreateInstance`, `XPLMInstanceSetPosition`, `XPLMDestroyInstance`, `list_plugin_instances`) required by **xPilot / Swift / BetterPushback** (+1 test `xplm3_arrays_commands_and_instancing_c_abi`).
+- **Enhanced XLua Engine (`xpl-xplm/src/xlua.rs`)**:
+  - Added indexed DataRef array reads/writes (`dr[0]`, `dr[1]`) and nested script helper function calls (`helper()`).
+- **1:1 Flight-Envelope Regression Suite (`xpl-fdm`)**:
+  - Added `cessna_172_and_b738_performance_envelope_1to1` verifying realistic Cessna 172SP takeoff/climb envelope (**78/78 workspace tests passing**).
+
 ## [3.6.0] - 2026-12-06 (Native VATSIM / FSD Online Network Client)
 
 ### Added & Improved

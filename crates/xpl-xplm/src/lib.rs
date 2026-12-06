@@ -16,6 +16,28 @@ use xpl_dataref::DataRefStore;
 
 pub type XPLMDataRef = *mut c_void;
 pub type XPLMCommandRef = *mut c_void;
+pub type XPLMObjectRef = *mut c_void;
+pub type XPLMInstanceRef = *mut c_void;
+
+/// XPLM 3.0 `XPLMDrawInfo_t` C-ABI struct for `XPLMInstanceSetPosition` (xPilot / Swift / BetterPushback).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct XPLMDrawInfo {
+    pub struct_size: c_int,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub pitch: f32,
+    pub heading: f32,
+    pub roll: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct PluginInstanceState {
+    pub id: usize,
+    pub obj_path: String,
+    pub pos: XPLMDrawInfo,
+}
 pub type XPLMFlightLoopF = extern "C" fn(
     in_elapsed_since_last_call: f32,
     in_elapsed_time_since_last_flight_loop: f32,
@@ -40,6 +62,9 @@ struct XplmRuntime {
     pending_commands: Vec<String>,
     flight_loops: Vec<FlightLoopEntry>,
     loop_counter: i32,
+    loaded_objects: Vec<String>,
+    instances: HashMap<usize, PluginInstanceState>,
+    next_instance_id: usize,
 }
 
 impl XplmRuntime {
@@ -54,6 +79,9 @@ impl XplmRuntime {
             pending_commands: Vec::new(),
             flight_loops: Vec::new(),
             loop_counter: 0,
+            loaded_objects: Vec::new(),
+            instances: HashMap::new(),
+            next_instance_id: 1,
         }
     }
 }
@@ -193,6 +221,277 @@ pub extern "C" fn XPLMGetDatai(in_data_ref: XPLMDataRef) -> c_int {
 #[no_mangle]
 pub extern "C" fn XPLMSetDatai(in_data_ref: XPLMDataRef, in_value: c_int) {
     XPLMSetDataf(in_data_ref, in_value as f32);
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetDatad(in_data_ref: XPLMDataRef) -> f64 {
+    XPLMGetDataf(in_data_ref) as f64
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMSetDatad(in_data_ref: XPLMDataRef, in_value: f64) {
+    XPLMSetDataf(in_data_ref, in_value as f32);
+}
+
+/// Read an array of float DataRef elements (`name[offset..offset+max]`).
+///
+/// # Safety
+/// `out_values` must be null (to query size) or point to at least `in_max` writable `f32`s.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMGetDatavf(
+    in_data_ref: XPLMDataRef,
+    out_values: *mut f32,
+    in_offset: c_int,
+    in_max: c_int,
+) -> c_int {
+    let id = in_data_ref as usize;
+    if id == 0 || in_offset < 0 || in_max <= 0 {
+        return 0;
+    }
+    if out_values.is_null() {
+        return 8;
+    }
+    let Ok(rt) = runtime().lock() else {
+        return 0;
+    };
+    let Some(base) = rt.handle_to_name.get(id - 1) else {
+        return 0;
+    };
+    let count = in_max.min(64);
+    for i in 0..count {
+        let key = format!("{base}[{}]", in_offset + i);
+        *out_values.add(i as usize) = rt.store.get(&key);
+    }
+    count
+}
+
+/// Write an array of float DataRef elements (`name[offset..offset+count]`).
+///
+/// # Safety
+/// `in_values` must point to at least `in_count` readable `f32`s.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMSetDatavf(
+    in_data_ref: XPLMDataRef,
+    in_values: *const f32,
+    in_offset: c_int,
+    in_count: c_int,
+) {
+    let id = in_data_ref as usize;
+    if id == 0 || in_values.is_null() || in_offset < 0 || in_count <= 0 {
+        return;
+    }
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(base) = rt.handle_to_name.get(id - 1).cloned() {
+            for i in 0..in_count.min(64) {
+                let key = format!("{base}[{}]", in_offset + i);
+                let v = *in_values.add(i as usize);
+                rt.store.set(&key, v);
+                rt.dirty_overrides.insert(key, v);
+            }
+        }
+    }
+}
+
+/// Read an array of integer DataRef elements (`name[offset..offset+max]`).
+///
+/// # Safety
+/// `out_values` must be null or point to at least `in_max` writable `c_int`s.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMGetDatavi(
+    in_data_ref: XPLMDataRef,
+    out_values: *mut c_int,
+    in_offset: c_int,
+    in_max: c_int,
+) -> c_int {
+    let id = in_data_ref as usize;
+    if id == 0 || in_offset < 0 || in_max <= 0 {
+        return 0;
+    }
+    if out_values.is_null() {
+        return 8;
+    }
+    let Ok(rt) = runtime().lock() else {
+        return 0;
+    };
+    let Some(base) = rt.handle_to_name.get(id - 1) else {
+        return 0;
+    };
+    let count = in_max.min(64);
+    for i in 0..count {
+        let key = format!("{base}[{}]", in_offset + i);
+        *out_values.add(i as usize) = rt.store.get(&key).round() as c_int;
+    }
+    count
+}
+
+/// Write an array of integer DataRef elements.
+///
+/// # Safety
+/// `in_values` must point to at least `in_count` readable `c_int`s.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMSetDatavi(
+    in_data_ref: XPLMDataRef,
+    in_values: *const c_int,
+    in_offset: c_int,
+    in_count: c_int,
+) {
+    let id = in_data_ref as usize;
+    if id == 0 || in_values.is_null() || in_offset < 0 || in_count <= 0 {
+        return;
+    }
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(base) = rt.handle_to_name.get(id - 1).cloned() {
+            for i in 0..in_count.min(64) {
+                let key = format!("{base}[{}]", in_offset + i);
+                let v = *in_values.add(i as usize) as f32;
+                rt.store.set(&key, v);
+                rt.dirty_overrides.insert(key, v);
+            }
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetDataRefTypes(_in_data_ref: XPLMDataRef) -> c_int {
+    // xplmType_Int (1) | xplmType_Float (2) | xplmType_Double (4) | xplmType_FloatArray (8) | xplmType_IntArray (16)
+    1 | 2 | 4 | 8 | 16
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMCanWriteDataRef(_in_data_ref: XPLMDataRef) -> c_int {
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMCommandBegin(in_command: XPLMCommandRef) {
+    XPLMCommandOnce(in_command);
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMCommandEnd(_in_command: XPLMCommandRef) {}
+
+/// Create or find a custom X-Plane command handle.
+///
+/// # Safety
+/// `in_name` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMCreateCommand(
+    in_name: *const c_char,
+    _in_description: *const c_char,
+) -> XPLMCommandRef {
+    XPLMFindCommand(in_name)
+}
+
+/// Write a plugin debug message to OpenXPlane logs.
+///
+/// # Safety
+/// `in_string` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMDebugString(in_string: *const c_char) {
+    if !in_string.is_null() {
+        if let Ok(s) = CStr::from_ptr(in_string).to_str() {
+            eprintln!("[XPLM] {}", s.trim_end());
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetMyID() -> c_int {
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMCountPlugins() -> c_int {
+    1
+}
+
+/// XPLM 3.0 `XPLMLoadObject`: register an `.obj` path for plugin instancing (xPilot / Swift / BetterPushback).
+///
+/// # Safety
+/// `in_path` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMLoadObject(in_path: *const c_char) -> XPLMObjectRef {
+    if in_path.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(path) = CStr::from_ptr(in_path).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(mut rt) = runtime().lock() else {
+        return std::ptr::null_mut();
+    };
+    rt.loaded_objects.push(path.to_string());
+    rt.loaded_objects.len() as XPLMObjectRef
+}
+
+/// XPLM 3.0 `XPLMCreateInstance`: instantiate a loaded `.obj` in the 3D world.
+///
+/// # Safety
+/// `in_object` must be a valid handle returned by `XPLMLoadObject`.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMCreateInstance(
+    in_object: XPLMObjectRef,
+    _in_datarefs: *const *const c_char,
+) -> XPLMInstanceRef {
+    let obj_id = in_object as usize;
+    if obj_id == 0 {
+        return std::ptr::null_mut();
+    }
+    let Ok(mut rt) = runtime().lock() else {
+        return std::ptr::null_mut();
+    };
+    let Some(obj_path) = rt.loaded_objects.get(obj_id - 1).cloned() else {
+        return std::ptr::null_mut();
+    };
+    let id = rt.next_instance_id;
+    rt.next_instance_id += 1;
+    rt.instances.insert(
+        id,
+        PluginInstanceState {
+            id,
+            obj_path,
+            pos: XPLMDrawInfo::default(),
+        },
+    );
+    id as XPLMInstanceRef
+}
+
+/// XPLM 3.0 `XPLMInstanceSetPosition`: update a plugin 3D object instance's world pose.
+///
+/// # Safety
+/// `in_new_position` must be a valid non-null pointer to `XPLMDrawInfo`.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMInstanceSetPosition(
+    in_instance: XPLMInstanceRef,
+    in_new_position: *const XPLMDrawInfo,
+    _in_data: *const f32,
+) {
+    let id = in_instance as usize;
+    if id == 0 || in_new_position.is_null() {
+        return;
+    }
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(inst) = rt.instances.get_mut(&id) {
+            inst.pos = *in_new_position;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMDestroyInstance(in_instance: XPLMInstanceRef) {
+    let id = in_instance as usize;
+    if let Ok(mut rt) = runtime().lock() {
+        rt.instances.remove(&id);
+    }
+}
+
+/// Snapshot all active XPLM 3.0 plugin 3D object instances for rendering.
+pub fn list_plugin_instances() -> Vec<PluginInstanceState> {
+    if let Ok(rt) = runtime().lock() {
+        rt.instances.values().cloned().collect()
+    } else {
+        Vec::new()
+    }
 }
 
 #[no_mangle]
@@ -774,5 +1073,41 @@ mod tests {
         // Must tick cleanly without panicking on real Zibo 737-800X Lua scripts
         rt.tick(1.0 / 60.0, &mut store);
         rt.tick(1.0 / 60.0, &mut store);
+    }
+
+    #[test]
+    fn xplm3_arrays_commands_and_instancing_c_abi() {
+        let mut store = DataRefStore::new();
+        let arr_name = CString::new("sim/flightmodel/engine/ENGN_N1_").unwrap();
+        let dr = unsafe { XPLMFindDataRef(arr_name.as_ptr()) };
+        let vals = [88.5f32, 91.2, 89.0, 90.4];
+        unsafe { XPLMSetDatavf(dr, vals.as_ptr(), 0, 4) };
+        tick_xplm(1.0 / 60.0, &mut store);
+        assert!((store.get("sim/flightmodel/engine/ENGN_N1_[1]") - 91.2).abs() < 1e-3);
+
+        let mut out = [0.0f32; 4];
+        let n = unsafe { XPLMGetDatavf(dr, out.as_mut_ptr(), 0, 4) };
+        assert_eq!(n, 4);
+        assert!((out[3] - 90.4).abs() < 1e-3);
+
+        // XPLM 3.0 Instancing (used by xPilot / Swift / BetterPushback)
+        let obj_path = CString::new("Resources/plugins/xPilot/CSL/B738.obj").unwrap();
+        let obj = unsafe { XPLMLoadObject(obj_path.as_ptr()) };
+        assert!(!obj.is_null());
+        let inst = unsafe { XPLMCreateInstance(obj, std::ptr::null()) };
+        assert!(!inst.is_null());
+        let pose = XPLMDrawInfo {
+            struct_size: std::mem::size_of::<XPLMDrawInfo>() as c_int,
+            x: 120.0,
+            y: 45.0,
+            z: -300.0,
+            pitch: 3.0,
+            heading: 160.0,
+            roll: -5.0,
+        };
+        unsafe { XPLMInstanceSetPosition(inst, &pose, std::ptr::null()) };
+        let all = list_plugin_instances();
+        assert!(all.iter().any(|i| (i.pos.x - 120.0).abs() < 1e-3 && i.obj_path.contains("B738.obj")));
+        XPLMDestroyInstance(inst);
     }
 }
