@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.3.0] - 2026-12-06
+
+### Added & Improved
+- **1:1 KSEA Scenery `.obj` Textures (`.dds` ↔ `.png` Fallback + `TEXTURE_LIT`) (`xpl-render`)**:
+  - Updated `load_scenery` to resolve scenery `.obj` textures and night `TEXTURE_LIT` maps via `find_texture_with_ext_fallback`, restoring full textures on KSEA ramp trucks, buildings, and airport equipment plus realistic metallic-slate jetways.
+- **Full Runway Markings & Anti-Tiling Ground Detail (`xpl-render`, `shader.wgsl`)**:
+  - Added painted runway side edge stripes, 1000-ft Aiming Point blocks, and Touchdown Zone bars in `append_runway_geometry`.
+  - Added multi-scale macro variation in `shader.wgsl` for horizontal ground/grass/concrete surfaces, eliminating repetitive terrain tiling.
+- **Differential Toe Brakes (`,` / `.`) & Live Cold & Dark / Autobrake UI (`xpl-fdm`, `xpl-app`)**:
+  - Added independent `left_brake` / `right_brake` in `FlightControls` (bound to `,` and `.` keys) with asymmetric landing-gear braking torque (`differential_toe_brakes_taxi_pivot` test — **54/54 workspace tests passing**).
+  - Exposed live **Cold & Dark**, **Auto-Start**, **Autobrake (`OFF / RTO / 1 / 2 / 3 / MAX`)**, **Auto-Spoilers Armed**, **Left Engine Fail ($V_{\text{mc}}$)**, and **`N2%` / `EGT °C`** telemetry in the `Aircraft Systems` UI window.
+
 ## [2.2.0] - 2026-12-06
 
 ### Added & Fixed

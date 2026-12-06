@@ -37,8 +37,12 @@ pub struct FlightControls {
     pub tailhook_down: bool,
     /// Landing drag chute deployed (fighters & Space Shuttle rollout braking)
     pub drag_chute_deployed: bool,
-    /// 0.0 to 1.0
+    /// 0.0 to 1.0 (symmetric wheel/parking brakes)
     pub brakes: f32,
+    /// Independent left toe brake (0.0 to 1.0)
+    pub left_brake: f32,
+    /// Independent right toe brake (0.0 to 1.0)
+    pub right_brake: f32,
     /// Pitch trim (-0.5 to +0.5)
     pub pitch_trim: f32,
     /// Canopy / cabin doors open ratio (0.0 closed .. 1.0 open)
@@ -72,6 +76,8 @@ impl Default for FlightControls {
             tailhook_down: false,
             drag_chute_deployed: false,
             brakes: 0.5,
+            left_brake: 0.0,
+            right_brake: 0.0,
             pitch_trim: 0.05,
             canopy_open: 0.0,
             fuel_pump: true,
@@ -1655,10 +1661,17 @@ impl BladeElementFdm {
                         && controls.throttle < 0.15
                         && v_lon.abs() > 2.0
                         && (self.systems.autobrake != AutobrakeMode::Rto || v_lon.abs() > 35.0);
-                    let eff_brakes = if autobrake_active {
-                        controls.brakes.max(self.systems.autobrake.brake_ratio())
+                    let side_brake = if gear.wheel_rel_cg.x < -0.15 {
+                        controls.brakes.max(controls.left_brake)
+                    } else if gear.wheel_rel_cg.x > 0.15 {
+                        controls.brakes.max(controls.right_brake)
                     } else {
                         controls.brakes
+                    };
+                    let eff_brakes = if autobrake_active {
+                        side_brake.max(self.systems.autobrake.brake_ratio())
+                    } else {
+                        side_brake
                     };
                     // Anti-skid ABS caps braking coefficient smoothly to available wet/icy runway grip
                     let mu_roll = 0.025 + if gear.has_brakes { eff_brakes * 0.55 * surface_mu_scale } else { 0.0 };
@@ -1782,8 +1795,14 @@ impl BladeElementFdm {
         dr.set("sim/flightmodel2/controls/flap_handle_deploy_ratio", controls.flaps);
         dr.set("sim/cockpit2/controls/flap_ratio", controls.flaps);
         dr.set("sim/cockpit2/controls/elevator_trim", controls.pitch_trim);
-        dr.set("sim/cockpit2/controls/left_brake_ratio", controls.brakes);
-        dr.set("sim/cockpit2/controls/right_brake_ratio", controls.brakes);
+        dr.set(
+            "sim/cockpit2/controls/left_brake_ratio",
+            controls.brakes.max(controls.left_brake),
+        );
+        dr.set(
+            "sim/cockpit2/controls/right_brake_ratio",
+            controls.brakes.max(controls.right_brake),
+        );
         dr.set(
             "sim/cockpit2/switches/auto_brake_level",
             self.systems.autobrake.dataref_level(),
@@ -2407,6 +2426,8 @@ mod tests {
         let trap_ctrl = FlightControls {
             throttle: 0.0,
             brakes: 0.5,
+            left_brake: 0.0,
+            right_brake: 0.0,
             tailhook_down: true,
             ..Default::default()
         };
@@ -2916,6 +2937,43 @@ mod tests {
             fdm.systems.engine_running,
             fdm.state.n2_pct,
             fdm.state.egt_c
+        );
+    }
+
+    #[test]
+    fn differential_toe_brakes_taxi_pivot() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Cessna 172SP");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 130.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -14.0); // taxiing forward at ~27 kt
+        fdm.state.on_ground = true;
+
+        // Apply only LEFT toe brake -> aircraft pivots left (+Y yaw rate)
+        let ctrl = FlightControls {
+            throttle: 0.2,
+            brakes: 0.0,
+            left_brake: 0.95,
+            right_brake: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..45 {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.omega_body.y > 0.04,
+            "Left toe brake during taxi should pivot aircraft left (+Y yaw, got {:.4} rad/s)",
+            fdm.state.omega_body.y
         );
     }
 }

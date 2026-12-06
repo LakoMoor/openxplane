@@ -416,6 +416,10 @@ impl OpenXPlaneApp {
         };
         self.controls.yaw = approach(self.controls.yaw, yaw_target, if yaw_target == 0.0 { return_rate } else { rate });
 
+        // Independent Differential Toe Brakes: ',' (Comma) = Left, '.' (Period) = Right
+        self.controls.left_brake = if self.keys.contains(&KeyCode::Comma) { 0.9 } else { 0.0 };
+        self.controls.right_brake = if self.keys.contains(&KeyCode::Period) { 0.9 } else { 0.0 };
+
         // Throttle: Shift / Equal / PageUp = increase, Ctrl / Minus / PageDown = decrease
         if self.keys.contains(&KeyCode::ShiftLeft)
             || self.keys.contains(&KeyCode::ShiftRight)
@@ -1894,10 +1898,50 @@ impl OpenXPlaneApp {
                         ui.selectable_value(&mut self.fdm.systems.fuel_selector, FuelSelector::Right, "RIGHT");
                     });
                     ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("Autobrake:");
+                        ui.selectable_value(&mut self.fdm.systems.autobrake, xpl_fdm::AutobrakeMode::Off, "OFF");
+                        ui.selectable_value(&mut self.fdm.systems.autobrake, xpl_fdm::AutobrakeMode::Rto, "RTO");
+                        ui.selectable_value(&mut self.fdm.systems.autobrake, xpl_fdm::AutobrakeMode::Level1, "1");
+                        ui.selectable_value(&mut self.fdm.systems.autobrake, xpl_fdm::AutobrakeMode::Level2, "2");
+                        ui.selectable_value(&mut self.fdm.systems.autobrake, xpl_fdm::AutobrakeMode::Level3, "3");
+                        ui.selectable_value(&mut self.fdm.systems.autobrake, xpl_fdm::AutobrakeMode::Max, "MAX");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.fdm.systems.auto_spoilers_armed, "Auto-Spoilers Armed");
+                        ui.checkbox(&mut self.fdm.failures.engine_fail_left, "Left Engine Fail (Vmc)");
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Cold & Dark").clicked() {
+                            self.fdm.systems.battery_on = false;
+                            self.fdm.systems.alternator_on = false;
+                            self.fdm.systems.apu_on = false;
+                            self.fdm.systems.starter_on = false;
+                            self.fdm.systems.engine_running = false;
+                            self.fdm.n1_pct = 0.0;
+                            self.fdm.state.n2_pct = 0.0;
+                            self.fdm.state.egt_c = self.fdm.state.oat_c;
+                            self.controls.throttle = 0.0;
+                            self.controls.mixture = 0.0;
+                            self.status_msg = "Aircraft set to Cold & Dark".to_string();
+                        }
+                        if ui.button("Auto-Start").clicked() {
+                            self.fdm.systems.battery_on = true;
+                            self.fdm.systems.alternator_on = true;
+                            self.fdm.systems.apu_on = true;
+                            self.fdm.systems.starter_on = true;
+                            self.fdm.systems.engine_running = true;
+                            self.controls.mixture = 1.0;
+                            self.status_msg = "Engines Started & Ready".to_string();
+                        }
+                    });
+                    ui.separator();
                     ui.monospace(format!(
-                        "Bus: {:.1} V | Hyd: {:.0} PSI | Engine: {}",
+                        "Bus: {:.1} V | Hyd: {:.0} PSI | N2: {:.0}% | EGT: {:.0}°C | {}",
                         self.fdm.systems.bus_volts,
                         self.fdm.systems.hydraulic_psi,
+                        self.fdm.state.n2_pct,
+                        self.fdm.state.egt_c,
                         if self.fdm.systems.engine_running { "RUNNING" } else { "STOPPED" }
                     ));
                 });
@@ -1934,7 +1978,7 @@ impl OpenXPlaneApp {
                 .default_pos([340.0, 280.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
-                    ui.checkbox(&mut self.shadows_enabled, "2048x2048 Directional Sun Shadows (PCF)");
+                    ui.checkbox(&mut self.shadows_enabled, "4096x4096 Poisson-Disk Shadows");
                     ui.checkbox(&mut self.ai_traffic.enabled, "Live 3D AI Traffic (6 Aircraft)");
                     ui.checkbox(&mut self.mouse_yoke_enabled, "X-Plane Mouse-Yoke Crosshair Box");
                     ui.separator();

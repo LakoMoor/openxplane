@@ -217,7 +217,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    let lit = base.rgb * (ambient + point_lit + camera.sun_color.rgb * ndotl * 0.92 * shadow * contact_ao + spot)
+    // Multi-scale anti-tiling macro variation on horizontal ground/grass/concrete surfaces
+    let is_ground_macro = (n.y > 0.90) && !is_water;
+    let macro_v = 1.0
+        + 0.07 * sin(in.world_pos.x * 0.023 + sin(in.world_pos.z * 0.017))
+        + 0.05 * cos(in.world_pos.z * 0.031 - in.world_pos.x * 0.019);
+    let base_rgb = select(base.rgb, base.rgb * macro_v, is_ground_macro);
+
+    let lit = base_rgb * (ambient + point_lit + camera.sun_color.rgb * ndotl * 0.92 * shadow * contact_ao + spot)
         + camera.sun_color.rgb * vec3<f32>(spec + clearcoat)
         + sky_refl
         + emissive;

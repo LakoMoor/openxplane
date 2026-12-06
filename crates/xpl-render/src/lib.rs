@@ -735,6 +735,9 @@ impl SceneRenderer {
                 append_extruded_facade(&mut gate_verts, &mut gate_idxs, &ring, 6.2, g_idx);
             }
             if !gate_verts.is_empty() {
+                for v in &mut gate_verts {
+                    v.color = [0.56, 0.60, 0.65, 1.0];
+                }
                 self.world_meshes.push(self.upload_mesh(
                     &gate_verts,
                     &gate_idxs,
@@ -827,14 +830,16 @@ impl SceneRenderer {
                         continue;
                     }
                     let obj_parent = phys_path.parent().unwrap_or(pack_dir);
+                    let search_dirs = [obj_parent.to_path_buf(), pack_dir.to_path_buf()];
+                    let lit_path = model
+                        .texture_lit
+                        .as_deref()
+                        .and_then(|ln| find_texture_with_ext_fallback(&search_dirs, ln));
                     let tex_bg = model
                         .texture
                         .as_deref()
                         .and_then(|tname| {
-                            let clean = tname.replace('\\', "/");
-                            let tpath = [obj_parent.join(&clean), pack_dir.join(&clean)]
-                                .into_iter()
-                                .find(|p| p.is_file())?;
+                            let tpath = find_texture_with_ext_fallback(&search_dirs, tname)?;
                             if let Some(cached) = tex_cache.get(&tpath) {
                                 return Some(cached.clone());
                             }
@@ -846,7 +851,7 @@ impl SceneRenderer {
                                 &self.black_lit_view,
                                 &self.flat_normal_view,
                                 &tpath,
-                                None,
+                                lit_path.as_deref(),
                                 None,
                             )?);
                             tex_cache.insert(tpath, bg.clone());
@@ -2903,7 +2908,22 @@ fn append_runway_geometry(
         d += dash_len + dash_gap;
     }
 
-    // Threshold piano keys at both ends
+    // Threshold piano keys, side edge lines, 1000-ft Aiming Point blocks & Touchdown Zone bars
+    let white = [0.94, 0.94, 0.92, 1.0];
+    for side in [-1.0_f32, 1.0] {
+        let edge_off = side * (hw - 0.85);
+        let a = end1 + right * edge_off + Vec3::Y * 0.04;
+        let b = end2 + right * edge_off + Vec3::Y * 0.04;
+        push_quad(
+            mark_verts,
+            mark_idxs,
+            a - right * 0.45,
+            a + right * 0.45,
+            b + right * 0.45,
+            b - right * 0.45,
+            white,
+        );
+    }
     for &start_dist in &[8.0_f32, len - 28.0] {
         for stripe in -3..=3 {
             let lat = stripe as f32 * (width * 0.11);
@@ -2916,8 +2936,33 @@ fn append_runway_geometry(
                 a + right * 0.7,
                 b + right * 0.7,
                 b - right * 0.7,
-                [0.94, 0.94, 0.92, 1.0],
+                white,
             );
+        }
+    }
+    // 1000-ft Aiming Point Blocks (300m from each end) & Touchdown Zone Bars (150m & 450m)
+    if len > 1100.0 {
+        for &(from_end, bar_len, half_w_bar) in &[
+            (150.0_f32, 22.0_f32, 1.4_f32),
+            (300.0_f32, 46.0_f32, 3.2_f32),
+            (450.0_f32, 22.0_f32, 1.4_f32),
+        ] {
+            for &dist in &[from_end, len - from_end - bar_len] {
+                for side in [-1.0_f32, 1.0] {
+                    let lat = side * (width * 0.24);
+                    let a = end1 + fwd * dist + right * lat + Vec3::Y * 0.04;
+                    let b = a + fwd * bar_len;
+                    push_quad(
+                        mark_verts,
+                        mark_idxs,
+                        a - right * half_w_bar,
+                        a + right * half_w_bar,
+                        b + right * half_w_bar,
+                        b - right * half_w_bar,
+                        white,
+                    );
+                }
+            }
         }
     }
 }
