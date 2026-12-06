@@ -282,6 +282,7 @@ impl OpenXPlaneApp {
         let scenery_packs = load_scenery_packs(&xplane_dir);
         let scenery_library = SceneryLibrary::load(&xplane_dir);
         let fms_plan_files = discover_fms_plans(&xplane_dir);
+        xpl_xplm::set_xplm_system_path(&xplane_dir);
         xpl_xplm::set_xplm_world_origin(
             runway_scene.projection.origin_lat_deg,
             runway_scene.projection.origin_lon_deg,
@@ -2107,6 +2108,62 @@ impl OpenXPlaneApp {
                                 egui::FontId::monospace(10.0),
                                 egui::Color32::from_rgb(245, 160, 255),
                             );
+                        }
+                    }
+
+                    // Active FMS / SimBrief .fms route legs (magenta)
+                    if self.fms_route.waypoints.len() >= 2 {
+                        let mag = egui::Color32::from_rgb(232, 121, 249);
+                        let pts: Vec<egui::Pos2> = self
+                            .fms_route
+                            .waypoints
+                            .iter()
+                            .map(|wp| {
+                                let loc = self.runway_scene.projection.latlon_to_local(
+                                    wp.lat_deg,
+                                    wp.lon_deg,
+                                    self.runway_scene.elevation_m,
+                                );
+                                to_screen(loc.x, loc.z)
+                            })
+                            .collect();
+                        for seg in pts.windows(2) {
+                            painter.line_segment([seg[0], seg[1]], egui::Stroke::new(1.8, mag));
+                        }
+                        for (wp, &pt) in self.fms_route.waypoints.iter().zip(pts.iter()) {
+                            if rect.contains(pt) {
+                                painter.circle_filled(pt, 3.0, mag);
+                                painter.text(
+                                    pt + egui::vec2(5.0, -6.0),
+                                    egui::Align2::LEFT_TOP,
+                                    format!("{} {:.0}", wp.ident, wp.alt_ft),
+                                    egui::FontId::monospace(9.5),
+                                    mag,
+                                );
+                            }
+                        }
+                    }
+
+                    // Live VATSIM online pilots on Moving Map (cyan + Callsign / FL)
+                    if let Some(v) = self.vatsim.as_ref() {
+                        let cyan = egui::Color32::from_rgb(56, 189, 248);
+                        for pilot in v.pilots.values() {
+                            let loc = self.runway_scene.projection.latlon_to_local(
+                                pilot.lat_deg,
+                                pilot.lon_deg,
+                                pilot.alt_ft * 0.3048,
+                            );
+                            let p = to_screen(loc.x, loc.z);
+                            if rect.contains(p) {
+                                painter.circle_filled(p, 4.0, cyan);
+                                painter.text(
+                                    p + egui::vec2(6.0, -5.0),
+                                    egui::Align2::LEFT_TOP,
+                                    format!("{} FL{:03}", pilot.callsign, (pilot.alt_ft / 100.0).round() as i32),
+                                    egui::FontId::monospace(9.5),
+                                    cyan,
+                                );
+                            }
                         }
                     }
 

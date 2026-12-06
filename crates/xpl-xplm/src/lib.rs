@@ -52,11 +52,22 @@ struct FlightLoopEntry {
     accum_sec: f32,
 }
 
+pub type XPLMGetDatafF = Option<unsafe extern "C" fn(in_refcon: *mut c_void) -> f32>;
+pub type XPLMSetDatafF = Option<unsafe extern "C" fn(in_refcon: *mut c_void, in_value: f32)>;
+
+struct CustomDataAccessor {
+    read_f: XPLMGetDatafF,
+    write_f: XPLMSetDatafF,
+    read_refcon: usize,
+    write_refcon: usize,
+}
+
 struct XplmRuntime {
     store: DataRefStore,
     dirty_overrides: HashMap<String, f32>,
     handle_to_name: Vec<String>,
     name_to_handle: HashMap<String, usize>,
+    custom_accessors: HashMap<usize, CustomDataAccessor>,
     cmd_handle_to_name: Vec<String>,
     cmd_name_to_handle: HashMap<String, usize>,
     pending_commands: Vec<String>,
@@ -68,6 +79,7 @@ struct XplmRuntime {
     origin_lat_deg: f64,
     origin_lon_deg: f64,
     origin_elev_m: f64,
+    system_path: String,
 }
 
 impl XplmRuntime {
@@ -77,6 +89,7 @@ impl XplmRuntime {
             dirty_overrides: HashMap::new(),
             handle_to_name: Vec::new(),
             name_to_handle: HashMap::new(),
+            custom_accessors: HashMap::new(),
             cmd_handle_to_name: Vec::new(),
             cmd_name_to_handle: HashMap::new(),
             pending_commands: Vec::new(),
@@ -88,7 +101,99 @@ impl XplmRuntime {
             origin_lat_deg: 47.449,
             origin_lon_deg: -122.309,
             origin_elev_m: 132.0,
+            system_path: String::new(),
         }
+    }
+}
+
+/// Set the X-Plane installation root path returned to native plugins via `XPLMGetSystemPath`.
+pub fn set_xplm_system_path(path: &Path) {
+    if let Ok(mut rt) = runtime().lock() {
+        let mut s = path.to_string_lossy().to_string();
+        if !s.ends_with('/') {
+            s.push('/');
+        }
+        rt.system_path = s;
+    }
+}
+
+/// XPLM Utilities `XPLMGetSystemPath`: copy the X-Plane root path (with trailing `/`) into `out_path`.
+///
+/// # Safety
+/// `out_path` must be null or point to a writable buffer of at least 512 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMGetSystemPath(out_path: *mut c_char) {
+    if out_path.is_null() {
+        return;
+    }
+    let path_str = runtime()
+        .lock()
+        .map(|rt| rt.system_path.clone())
+        .unwrap_or_default();
+    let bytes = path_str.as_bytes();
+    let n = bytes.len().min(510);
+    std::ptr::copy_nonoverlapping(bytes.as_ptr() as *const c_char, out_path, n);
+    *out_path.add(n) = 0;
+}
+
+/// XPLM Plugin `XPLMFindPluginBySignature`: return plugin ID (`-1` if not loaded).
+///
+/// # Safety
+/// `in_signature` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMFindPluginBySignature(_in_signature: *const c_char) -> c_int {
+    -1
+}
+
+/// XPLM DataAccess `XPLMRegisterDataAccessor`: register a plugin-owned custom DataRef with C callbacks.
+///
+/// # Safety
+/// `in_data_name` must be a valid NUL-terminated C string; callback pointers must remain valid until unregistered.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn XPLMRegisterDataAccessor(
+    in_data_name: *const c_char,
+    _in_data_type: c_int,
+    _in_is_writable: c_int,
+    _in_read_int: *const c_void,
+    _in_write_int: *const c_void,
+    in_read_float: XPLMGetDatafF,
+    in_write_float: XPLMSetDatafF,
+    _in_read_double: *const c_void,
+    _in_write_double: *const c_void,
+    _in_read_int_array: *const c_void,
+    _in_write_int_array: *const c_void,
+    _in_read_float_array: *const c_void,
+    _in_write_float_array: *const c_void,
+    _in_read_data: *const c_void,
+    _in_write_data: *const c_void,
+    in_read_refcon: *mut c_void,
+    in_write_refcon: *mut c_void,
+) -> XPLMDataRef {
+    let handle = XPLMFindDataRef(in_data_name);
+    let id = handle as usize;
+    if id == 0 {
+        return std::ptr::null_mut();
+    }
+    if let Ok(mut rt) = runtime().lock() {
+        rt.custom_accessors.insert(
+            id,
+            CustomDataAccessor {
+                read_f: in_read_float,
+                write_f: in_write_float,
+                read_refcon: in_read_refcon as usize,
+                write_refcon: in_write_refcon as usize,
+            },
+        );
+    }
+    handle
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMUnregisterDataAccessor(in_data_ref: XPLMDataRef) {
+    let id = in_data_ref as usize;
+    if let Ok(mut rt) = runtime().lock() {
+        rt.custom_accessors.remove(&id);
     }
 }
 
@@ -271,13 +376,25 @@ pub extern "C" fn XPLMGetDataf(in_data_ref: XPLMDataRef) -> f32 {
     if id == 0 {
         return 0.0;
     }
-    let Ok(rt) = runtime().lock() else {
-        return 0.0;
+    let custom = {
+        let Ok(rt) = runtime().lock() else {
+            return 0.0;
+        };
+        if let Some(acc) = rt.custom_accessors.get(&id) {
+            acc.read_f.map(|rf| (rf, acc.read_refcon))
+        } else {
+            return rt
+                .handle_to_name
+                .get(id - 1)
+                .map(|name| rt.store.get(name))
+                .unwrap_or(0.0);
+        }
     };
-    rt.handle_to_name
-        .get(id - 1)
-        .map(|name| rt.store.get(name))
-        .unwrap_or(0.0)
+    if let Some((rf, rc)) = custom {
+        unsafe { rf(rc as *mut c_void) }
+    } else {
+        0.0
+    }
 }
 
 #[no_mangle]
@@ -286,11 +403,22 @@ pub extern "C" fn XPLMSetDataf(in_data_ref: XPLMDataRef, in_value: f32) {
     if id == 0 {
         return;
     }
-    if let Ok(mut rt) = runtime().lock() {
-        if let Some(name) = rt.handle_to_name.get(id - 1).cloned() {
-            rt.store.set(&name, in_value);
-            rt.dirty_overrides.insert(name, in_value);
+    let custom = {
+        let Ok(mut rt) = runtime().lock() else {
+            return;
+        };
+        if let Some(acc) = rt.custom_accessors.get(&id) {
+            acc.write_f.map(|wf| (wf, acc.write_refcon))
+        } else {
+            if let Some(name) = rt.handle_to_name.get(id - 1).cloned() {
+                rt.store.set(&name, in_value);
+                rt.dirty_overrides.insert(name, in_value);
+            }
+            None
         }
+    };
+    if let Some((wf, rc)) = custom {
+        unsafe { wf(rc as *mut c_void, in_value) };
     }
 }
 
@@ -1201,5 +1329,48 @@ mod tests {
         let (mut lat, mut lon, mut alt) = (0.0, 0.0, 0.0);
         unsafe { XPLMLocalToWorld(x, y, z, &mut lat, &mut lon, &mut alt) };
         assert!((lat - 47.459).abs() < 1e-5 && (lon + 122.299).abs() < 1e-5 && (alt - 632.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn xplm_custom_data_accessor_and_system_path() {
+        set_xplm_system_path(Path::new("/tmp/X-Plane 10"));
+        let mut buf = [0i8; 512];
+        unsafe { XPLMGetSystemPath(buf.as_mut_ptr()) };
+        let got = unsafe { CStr::from_ptr(buf.as_ptr()).to_str().unwrap() };
+        assert_eq!(got, "/tmp/X-Plane 10/");
+
+        static CUSTOM_VAL: AtomicI32 = AtomicI32::new(42);
+        unsafe extern "C" fn get_custom(_rc: *mut c_void) -> f32 {
+            CUSTOM_VAL.load(Ordering::SeqCst) as f32
+        }
+        unsafe extern "C" fn set_custom(_rc: *mut c_void, val: f32) {
+            CUSTOM_VAL.store(val.round() as i32, Ordering::SeqCst);
+        }
+        let cname = CString::new("openxplane/test/custom_accessor").unwrap();
+        let dr = unsafe {
+            XPLMRegisterDataAccessor(
+                cname.as_ptr(),
+                2,
+                1,
+                std::ptr::null(),
+                std::ptr::null(),
+                Some(get_custom),
+                Some(set_custom),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert!((XPLMGetDataf(dr) - 42.0).abs() < 1e-3);
+        XPLMSetDataf(dr, 77.0);
+        assert!((XPLMGetDataf(dr) - 77.0).abs() < 1e-3);
+        XPLMUnregisterDataAccessor(dr);
     }
 }

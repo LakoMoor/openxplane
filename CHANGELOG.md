@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [4.2.0] - 2026-12-06 (XPLM Custom Data Accessors, System Path & Moving Map VATSIM/FMS Overlay)
+
+### Added & Improved
+- **XPLM Custom DataRef Accessors & Plugin Utility C-ABI (`xpl-xplm`)**:
+  - Exported `XPLMRegisterDataAccessor` & `XPLMUnregisterDataAccessor` (wiring foreign C `read_f`/`write_f` callbacks directly into `XPLMGetDataf`/`XPLMSetDataf` without holding global locks across FFI boundaries).
+  - Exported `XPLMGetSystemPath` (backed by `set_xplm_system_path(&xplane_dir)` on app startup) & `XPLMFindPluginBySignature` (+1 test `xplm_custom_data_accessor_and_system_path`).
+- **Moving Map Live VATSIM Pilots & SimBrief `.fms` Route Legs (`xpl-app`)**:
+  - Updated the interactive **Local Map (`M`)** to draw active FMS / SimBrief `.fms` magenta route legs & waypoint diamonds plus live **VATSIM** pilots (cyan triangles with Callsign & FL labels) (**83/83 workspace tests passing**).
+
 ## [4.1.0] - 2026-12-06 (Shaded 3D Traffic Aircraft Meshes & Scroll-Wheel FOV Zoom)
 
 ### Added & Improved
