@@ -996,6 +996,11 @@ impl DynamicCockpitPanel {
             );
             let egt_l = dr.get("sim/cockpit2/engine/indicators/EGT_deg_C[0]").max(420.0);
             let egt_r = dr.get("sim/cockpit2/engine/indicators/EGT_deg_C[1]").max(420.0);
+            let mcp_ias = dr.get("sim/cockpit2/autopilot/airspeed_dial_kts_mach").max(100.0);
+            let mcp_alt = dr.get("sim/cockpit2/autopilot/altitude_dial_ft").max(1000.0);
+            let com1_hz = dr.get("sim/cockpit/radios/com1_freq_hz").max(11800.0);
+            let nav1_hz = dr.get("sim/cockpit/radios/nav1_freq_hz").max(10800.0);
+            let xpdr = dr.get("sim/cockpit/radios/transponder_code").max(1200.0);
             for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
                 draw_zibo_live_pfd_and_eicas(
                     buf,
@@ -1012,6 +1017,17 @@ impl DynamicCockpitPanel {
                     n1_r,
                     egt_l,
                     egt_r,
+                );
+                draw_zibo_live_mcp_and_radios(
+                    buf,
+                    w,
+                    h,
+                    mcp_ias,
+                    hdg_bug_deg,
+                    mcp_alt,
+                    com1_hz,
+                    nav1_hz,
+                    xpdr,
                 );
             }
             if !self.nd_overlay.route_pts_nm.is_empty() || !self.nd_overlay.traffic_nm.is_empty() {
@@ -1947,6 +1963,52 @@ mod tests {
         assert!(brown_px > 5000, "PFD must render brown ground attitude pixels (got {brown_px})");
         assert!(magenta_px > 100, "PFD must render magenta Flight Director crossbars (got {magenta_px})");
     }
+
+    #[test]
+    fn zibo_live_mcp_and_radio_leds_render() {
+        let mut buf = vec![0u8; 2048 * 2048 * 4];
+        draw_zibo_live_mcp_and_radios(&mut buf, 2048, 2048, 250.0, 162.0, 10000.0, 11990.0, 11030.0, 2415.0);
+        let amber_px = buf.chunks_exact(4).filter(|p| p[0] > 210 && p[1] > 140 && p[2] < 100).count();
+        assert!(amber_px > 400, "MCP & Radio stack must draw warm amber 7-segment LEDs (got {amber_px})");
+    }
+}
+
+/// Draw live MCP Course/IAS/HDG/ALT LEDs and COM1/NAV1/XPDR radio LEDs onto Zibo 737-800X's 2048x2048 panel.
+#[allow(clippy::too_many_arguments)]
+fn draw_zibo_live_mcp_and_radios(
+    buf: &mut [u8],
+    w: u32,
+    h: u32,
+    mcp_ias: f32,
+    mcp_hdg: f32,
+    mcp_alt: f32,
+    com1_hz: f32,
+    nav1_hz: f32,
+    xpdr: f32,
+) {
+    let led_bg = [18u8, 16, 20, 255];
+    let mcp_col = [235u8, 240, 248, 255];
+    let radio_amber = [255u8, 175, 55, 255];
+
+    // MCP window block on Panel_Preview.png (top-right of lower-half: x=1715..2040, y=1022..1195)
+    fill_rect(buf, w, h, 1715, 1022, 325, 172, led_bg);
+    let ias_s = format!("{:03}", mcp_ias.clamp(100.0, 399.0).round() as i32);
+    let hdg_s = format!("{:03}", ((mcp_hdg.rem_euclid(360.0)).round() as i32) % 360);
+    let alt_s = format!("{:05}", mcp_alt.clamp(0.0, 50_000.0).round() as i32);
+    draw_text_5x7(buf, w, h, 1724, 1034, &ias_s, 4, mcp_col);
+    draw_text_5x7(buf, w, h, 1724, 1094, &hdg_s, 4, mcp_col);
+    draw_text_5x7(buf, w, h, 1860, 1094, &alt_s, 4, mcp_col);
+
+    // Pedestal COM1 / NAV1 / XPDR warm amber LEDs (x=1720..2040, y=1268..1470)
+    let com1_s = format!("{:6.2}", com1_hz / 100.0);
+    let nav1_s = format!("{:6.2}", nav1_hz / 100.0);
+    let xpdr_s = format!("{:04}", xpdr.clamp(0.0, 7777.0).round() as i32);
+    fill_rect(buf, w, h, 1724, 1272, 165, 36, led_bg);
+    draw_text_5x7(buf, w, h, 1732, 1280, &com1_s, 3, radio_amber);
+    fill_rect(buf, w, h, 1724, 1324, 165, 36, led_bg);
+    draw_text_5x7(buf, w, h, 1732, 1332, &nav1_s, 3, radio_amber);
+    fill_rect(buf, w, h, 1460, 1218, 120, 38, led_bg);
+    draw_text_5x7(buf, w, h, 1472, 1226, &xpdr_s, 3, radio_amber);
 }
 
 /// Draw live Boeing 737-800X Captain & FO Primary Flight Displays (rotating sky/ground horizon,

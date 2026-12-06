@@ -246,6 +246,22 @@ impl ParticleSystem {
         });
     }
 
+    /// Spawn an expanding ring of swirling rotor-downwash dust/spray particles under a hovering helicopter or VTOL.
+    pub fn spawn_rotor_downwash(&mut self, ground_center: Vec3) {
+        for i in 0..10 {
+            let a = (i as f32) * std::f32::consts::TAU / 10.0;
+            self.push(Particle {
+                pos: ground_center + Vec3::new(a.cos() * 2.2, 0.35, a.sin() * 2.2),
+                vel: Vec3::new(a.cos() * 5.8, 0.65 + (i % 3) as f32 * 0.25, a.sin() * 5.8),
+                size_m: 1.35,
+                growth_mps: 2.6,
+                age: 0.0,
+                max_age: 1.6,
+                color: [0.80, 0.77, 0.72, 0.44],
+            });
+        }
+    }
+
     fn push(&mut self, p: Particle) {
         if self.items.len() >= Self::MAX_PARTICLES {
             self.items.remove(0);
@@ -1779,22 +1795,40 @@ impl SceneRenderer {
             ((seed >> 33) as f32) / (u32::MAX as f32)
         };
 
-        let num_clusters = (coverage.clamp(0.0, 1.0) * 42.0) as usize;
-        for _ in 0..num_clusters {
+        let num_clusters = (coverage.clamp(0.0, 1.0) * 68.0) as usize;
+        for c_idx in 0..num_clusters {
             let angle = next_f() * std::f32::consts::TAU;
-            let dist = 2200.0 + next_f().sqrt() * 11_000.0;
+            let dist = 1400.0 + next_f().sqrt() * 11_500.0;
             let cx = angle.cos() * dist;
             let cz = angle.sin() * dist;
-            let cy = base_alt_m + next_f() * 480.0;
+            // Two distinct volumetric decks: main cumulus layer + higher altocumulus/cirrus deck
+            let is_high_deck = c_idx % 4 == 0;
+            let cy = if is_high_deck {
+                base_alt_m + 1450.0 + next_f() * 650.0
+            } else {
+                base_alt_m + next_f() * 420.0
+            };
 
-            for p_idx in 0..4 {
-                let ox = (next_f() - 0.5) * 420.0;
-                let oy = (next_f() - 0.5) * 110.0;
-                let oz = (next_f() - 0.5) * 420.0;
-                let w = 280.0 + next_f() * 240.0;
-                let h = 150.0 + next_f() * 120.0;
+            let puffs = if is_high_deck { 5 } else { 9 };
+            for p_idx in 0..puffs {
+                let ox = (next_f() - 0.5) * if is_high_deck { 780.0 } else { 540.0 };
+                let oy = (next_f() - 0.35) * if is_high_deck { 90.0 } else { 220.0 };
+                let oz = (next_f() - 0.5) * if is_high_deck { 780.0 } else { 540.0 };
+                let w = if is_high_deck {
+                    440.0 + next_f() * 320.0
+                } else {
+                    290.0 + next_f() * 260.0
+                };
+                let h = if is_high_deck {
+                    110.0 + next_f() * 90.0
+                } else {
+                    175.0 + next_f() * 145.0
+                };
                 let yaw = next_f() * std::f32::consts::PI;
-                let col = [0.98, 0.99, 1.0, 0.72];
+                // Volumetric vertical self-shading: sunlit bright tops, cool grey shadowed bases
+                let top_factor = ((oy + 110.0) / 240.0).clamp(0.0, 1.0);
+                let shade = 0.74 + top_factor * 0.26;
+                let col = [shade, shade * 1.01, (shade * 1.04).min(1.0), if is_high_deck { 0.52 } else { 0.78 }];
                 // cloud_puff0.png is a 4x4 sprite atlas of individual cumulus puffs
                 let cell = (p_idx + (next_f() * 16.0) as usize) % 16;
                 let u0 = (cell % 4) as f32 * 0.25;
@@ -4020,6 +4054,43 @@ pub fn append_alsf2_approach_lights(
     }
 }
 
+/// Append 3D animated falling rain streaks (or snow flakes when `oat_c < 1.0`) in a 45m box
+/// around `camera_pos` driven by `precipitation` (`0..1`) and `time_sec`.
+pub fn append_weather_precip_lines(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    camera_pos: Vec3,
+    aircraft_fwd: Vec3,
+    precipitation: f32,
+    oat_c: f32,
+    time_sec: f32,
+) {
+    if precipitation < 0.08 {
+        return;
+    }
+    let is_snow = oat_c < 1.0;
+    let count = (precipitation.clamp(0.0, 1.0) * 180.0) as usize;
+    let col = if is_snow {
+        [0.95, 0.97, 1.0, 0.78]
+    } else {
+        [0.74, 0.84, 0.96, 0.55]
+    };
+    let streak_vec = if is_snow {
+        Vec3::new(0.08, -0.22, 0.08)
+    } else {
+        -aircraft_fwd * 1.35 + Vec3::new(0.0, -1.65, 0.0)
+    };
+    let fall_speed = if is_snow { 4.0 } else { 24.0 };
+
+    for i in 0..count {
+        let f = i as f32;
+        let rx = ((f * 12.9898).sin() * 43_758.547).fract() - 0.5;
+        let ry = ((f * 78.233 + time_sec * fall_speed * 0.06).fract()) - 0.5;
+        let rz = ((f * 37.719).sin() * 29_113.31).fract() - 0.5;
+        let p = camera_pos + Vec3::new(rx * 44.0, ry * 24.0, rz * 44.0);
+        lines.push((p, p + streak_vec, col));
+    }
+}
+
 /// Live 3D Ground Services state around the aircraft at the gate.
 #[derive(Debug, Clone, Copy)]
 pub struct GroundServiceVisuals {
@@ -4518,5 +4589,16 @@ mod particle_tests {
             strobe_pos(&lines_t1),
             "Running rabbit strobe position must advance with time_sec"
         );
+    }
+
+    #[test]
+    fn precip_streaks_and_rotor_downwash_particles() {
+        let mut lines = Vec::new();
+        append_weather_precip_lines(&mut lines, Vec3::new(0.0, 100.0, 0.0), Vec3::NEG_Z, 0.8, 10.0, 1.5);
+        assert!(lines.len() >= 100, "Rain should emit 3D world streaks (got {})", lines.len());
+
+        let mut ps = ParticleSystem::default();
+        ps.spawn_rotor_downwash(Vec3::new(0.0, 0.0, 0.0));
+        assert_eq!(ps.items.len(), 10, "Rotor downwash should spawn 10 expanding dust particles");
     }
 }

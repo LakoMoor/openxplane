@@ -2,6 +2,19 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [4.8.0] - 2026-12-07 (Multi-Layer 3D Volumetric Clouds, 3D Rain/Downwash, Live Zibo MCP/Radios & XPLM Menus/NavAid C-ABI)
+
+### Added & Improved
+- **Multi-Layer 3D Sunlit Volumetric Cloud Decks, 3D Rain Streaks & Rotor Downwash (`xpl-render`, `xpl-app`)**:
+  - Upgraded `load_volumetric_clouds` to dense 9-puff sunlit cumulus towers (bright tops, cool shadowed bases) plus a high-altitude altocumulus/cirrus deck.
+  - Added `append_weather_precip_lines` (3D slanted rain streaks & snowflakes around the aircraft) and `ParticleSystem::spawn_rotor_downwash` (expanding helicopter/VTOL ground-effect dust rings) (+1 test `precip_streaks_and_rotor_downwash_particles`).
+- **Live Zibo 737-800X 3D MCP & Radio Stack LEDs (`xpl-render/src/panel.rs`)**:
+  - Added `draw_zibo_live_mcp_and_radios` rendering live MCP (`IAS`, `HDG`, `ALT`) and COM1/NAV1/XPDR 7-segment LEDs directly onto the 2048×2048 3D cockpit panel (+1 test `zibo_live_mcp_and_radio_leds_render`).
+- **XPLM Menus & NavAid C-ABI (`xpl-xplm`, `xpl-app`)**:
+  - Exported `XPLMFindPluginsMenu`, `XPLMCreateMenu`, `XPLMAppendMenuItem`, `XPLMAppendMenuSeparator`, `XPLMDestroyMenu`, `XPLMFindNavAid`, `XPLMGetNavAidInfo`, `XPLMGetFirstNavAid`, `XPLMGetNextNavAid` backed by real `earth_nav.dat` navaids (+1 test `xplm_menus_and_navaid_lookup_c_abi` — **94/94 workspace tests passing**).
+- **Metal GPU Visual Showcase (`--capture-showcase-v48`)**:
+  - Captured and published `volumetric_clouds_climb.gif`, `storm_rain_streaks_cockpit.gif`, `bell206_rotor_downwash.gif`, and `zibo_mcp_radios_live.png`.
+
 ## [4.6.0] - 2026-12-07 (Live Zibo 3D PFD/EICAS, ALSF-2 "Running Rabbit", 3D Pushback/Jetway/GPU & XPLM Window/Command C-ABI)
 
 ### Added & Improved

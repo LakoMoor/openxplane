@@ -30,9 +30,9 @@ use xpl_formats::{
 };
 use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan, XplaneUdpBridge};
 use xpl_render::{
-    append_alsf2_approach_lights, append_runway_lighting_lines, carrier_deck_y_at,
-    save_animated_gif, GroundServiceVisuals, NdOverlay, SceneRenderer, TrafficAircraftInstance,
-    CARRIER_DECK_POS,
+    append_alsf2_approach_lights, append_runway_lighting_lines, append_weather_precip_lines,
+    carrier_deck_y_at, save_animated_gif, GroundServiceVisuals, NdOverlay, SceneRenderer,
+    TrafficAircraftInstance, CARRIER_DECK_POS,
 };
 use xpl_world::RunwayScene;
 use xpl_xplm::{inspect_xpl_plugins, LoadedPluginInfo, PluginStatus, XluaRuntime, XplmCatalog};
@@ -63,6 +63,10 @@ struct Cli {
     /// Render the v4.5–v4.6 showcase PNGs & animated GIFs headlessly to this directory and exit
     #[arg(long)]
     capture_showcase_v46: Option<PathBuf>,
+
+    /// Render the v4.7–v4.8 showcase PNGs & animated GIFs headlessly to this directory and exit
+    #[arg(long)]
+    capture_showcase_v48: Option<PathBuf>,
 
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
@@ -309,6 +313,26 @@ impl OpenXPlaneApp {
             );
         }
         xpl_xplm::set_xplm_system_path(&xplane_dir);
+        xpl_xplm::set_xplm_navaids(
+            nearby_navaids
+                .iter()
+                .map(|n| xpl_xplm::XplmNavEntry {
+                    nav_type: match n.kind {
+                        xpl_formats::NavaidKind::Ndb => 2,
+                        xpl_formats::NavaidKind::Vor => 4,
+                        xpl_formats::NavaidKind::IlsLoc => 8,
+                        xpl_formats::NavaidKind::Dme => 1024,
+                        _ => 16,
+                    },
+                    lat: n.lat_deg as f32,
+                    lon: n.lon_deg as f32,
+                    elev_m: n.elev_ft * 0.3048,
+                    freq_khz: (n.freq_mhz * 100.0).round() as i32,
+                    ident: n.ident.clone(),
+                    name: n.name.clone(),
+                })
+                .collect(),
+        );
         xpl_xplm::set_xplm_world_origin(
             runway_scene.projection.origin_lat_deg,
             runway_scene.projection.origin_lon_deg,
@@ -350,7 +374,8 @@ impl OpenXPlaneApp {
         let in_launcher = !cli.quick_start
             && cli.capture_screenshots.is_none()
             && cli.capture_showcase.is_none()
-            && cli.capture_showcase_v46.is_none();
+            && cli.capture_showcase_v46.is_none()
+            && cli.capture_showcase_v48.is_none();
 
         let aircraft_catalog = discover_aircraft(&xplane_dir);
         let selected_aircraft_idx = aircraft_catalog
@@ -4039,6 +4064,14 @@ impl ApplicationHandler for OpenXPlaneApp {
                     self.fdm.weather.time_of_day_hours,
                     self.last_frame.elapsed().as_secs_f32() + self.profile.logbook.total_flight_sec,
                 );
+                append_weather_precip_lines(
+                    &mut debug_lines,
+                    self.fdm.state.position_m,
+                    (self.fdm.state.orientation * Vec3::NEG_Z).normalize_or_zero(),
+                    self.fdm.weather.precipitation,
+                    self.fdm.state.oat_c,
+                    self.last_frame.elapsed().as_secs_f32() + self.profile.logbook.total_flight_sec,
+                );
                 append_aircraft_light_lines(
                     &mut debug_lines,
                     self.fdm.state.position_m,
@@ -6187,13 +6220,222 @@ fn capture_showcase_v46(app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ground_services_pushback.gif (24 frames)");
 }
 
+fn capture_showcase_v48(app: OpenXPlaneApp, out_dir: &Path) {
+    let _ = std::fs::create_dir_all(out_dir);
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v4.8 showcase");
+
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v48"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+
+    // 1. zibo_mcp_radios_live.png + storm_rain_streaks_cockpit.gif (Zibo 737-800X live MCP/Radios + Storm Rain Streaks)
+    let zibo_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if zibo_path.is_file() {
+        if let Ok(zibo_acf) = AcfAircraft::from_file(&zibo_path) {
+            let zibo_dir = zibo_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft_with_livery(&zibo_acf, &zibo_dir, Some("AXP KLM PH-BXW 737-800"));
+            let mut zibo_fdm = BladeElementFdm::from_acf(&zibo_acf, &app.xplane_dir, &zibo_dir);
+            let mut zibo_dr = DataRefStore::new();
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            zibo_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+            let z_eye = zibo_acf.pilot_eye_m - zibo_acf.cg_m;
+            let pz = zibo_fdm.state.position_m;
+            let rz = zibo_fdm.state.orientation;
+            let fwd_z = (rz * Vec3::NEG_Z).normalize_or_zero();
+
+            zibo_dr.set("sim/flightmodel/position/indicated_airspeed", 250.0);
+            zibo_dr.set("sim/flightmodel/position/theta", 4.5);
+            zibo_dr.set("sim/flightmodel/position/phi", 0.0);
+            zibo_dr.set("sim/flightmodel/position/psi", 162.0);
+            zibo_dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", 10_000.0);
+            zibo_dr.set("sim/cockpit2/gauges/indicators/vvi_fpm_pilot", 1200.0);
+            zibo_dr.set("sim/cockpit2/autopilot/airspeed_dial_kts_mach", 250.0);
+            zibo_dr.set("sim/cockpit2/autopilot/heading_dial_deg_mag_pilot", 162.0);
+            zibo_dr.set("sim/cockpit2/autopilot/altitude_dial_ft", 10_000.0);
+            zibo_dr.set("sim/cockpit/radios/com1_freq_hz", 11990.0);
+            zibo_dr.set("sim/cockpit/radios/nav1_freq_hz", 11030.0);
+            zibo_dr.set("sim/cockpit/radios/transponder_code", 2415.0);
+            zibo_dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", 88.4);
+            zibo_dr.set("sim/cockpit2/engine/indicators/N1_percent[1]", 88.2);
+            zibo_dr.set("sim/cockpit2/engine/indicators/EGT_deg_C[0]", 645.0);
+            zibo_dr.set("sim/cockpit2/engine/indicators/EGT_deg_C[1]", 642.0);
+            renderer.set_nd_overlay(NdOverlay {
+                route_pts_nm: vec![
+                    (0.0, 0.0, "KSEA".to_string()),
+                    (1.4, 5.2, "SEA".to_string()),
+                    (-2.5, 11.8, "OLM".to_string()),
+                    (2.1, 17.2, "BTG".to_string()),
+                ],
+                traffic_nm: vec![(3.5, 5.8, 4), (-4.8, 9.6, -6)],
+                range_nm: 20.0,
+            });
+            let cam_mcp = pz + rz * (z_eye + Vec3::new(0.24, -0.02, 0.28));
+            let fwd_mcp = rz * Vec3::new(0.06, -0.24, -1.0).normalize();
+            renderer
+                .render_to_png(
+                    cam_mcp,
+                    cam_mcp + fwd_mcp * 25.0,
+                    pz,
+                    rz,
+                    &zibo_dr,
+                    15.5,
+                    &[],
+                    &out_dir.join("zibo_mcp_radios_live.png"),
+                )
+                .expect("save zibo_mcp_radios_live.png");
+            log::info!("Saved zibo_mcp_radios_live.png");
+
+            // 1b. storm_rain_streaks_cockpit.gif (24 frames: 3D world rain streaks + lightning flash + wet runway)
+            renderer.precipitation = 0.95;
+            let mut storm_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                renderer.lightning_flash = if fi == 8 || fi == 9 || fi == 18 { 0.85 } else { 0.0 };
+                let ac_p = pz + fwd_z * (t * 280.0) + Vec3::Y * ((1.0 - t) * 24.0);
+                let cam_st = ac_p + rz * (z_eye + Vec3::new(0.18, 0.03, 0.22));
+                let fwd_st = rz * Vec3::new(0.03, -0.14, -1.0).normalize();
+                let mut lines = Vec::new();
+                append_runway_lighting_lines(&mut lines, &app.runway_scene, ac_p, 20.3);
+                append_alsf2_approach_lights(&mut lines, &app.runway_scene, ac_p, 20.3, t * 1.4);
+                append_weather_precip_lines(&mut lines, cam_st, fwd_z, 0.95, 8.0, t * 2.4);
+                let rgba = renderer
+                    .render_to_rgba(cam_st, cam_st + fwd_st * 30.0, ac_p, rz, &zibo_dr, 20.3, &lines)
+                    .expect("render storm_rain_streaks_cockpit frame");
+                storm_frames.push(rgba);
+            }
+            renderer.precipitation = 0.0;
+            renderer.lightning_flash = 0.0;
+            save_animated_gif(
+                &storm_frames,
+                1600,
+                900,
+                720,
+                405,
+                90,
+                &out_dir.join("storm_rain_streaks_cockpit.gif"),
+            )
+            .expect("save storm_rain_streaks_cockpit.gif");
+            log::info!("Saved storm_rain_streaks_cockpit.gif (24 frames)");
+
+            // 2. volumetric_clouds_climb.gif (24 frames: Zibo 737 climbing & banking through dense 3D volumetric clouds)
+            let mut cloud_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                let ac_p = Vec3::new(-900.0 + t * 540.0, 1080.0 + t * 210.0, -2400.0 - t * 680.0);
+                let ac_r = Quat::from_rotation_y(-0.62 + t * 0.16)
+                    * Quat::from_rotation_x(0.12)
+                    * Quat::from_rotation_z(-0.24 + t * 0.08);
+                let af = (ac_r * Vec3::NEG_Z).normalize_or_zero();
+                let ar = (ac_r * Vec3::X).normalize_or_zero();
+                let cam_c = ac_p - af * 36.0 + ar * 26.0 + Vec3::Y * 7.5;
+                let rgba = renderer
+                    .render_to_rgba(cam_c, ac_p + Vec3::Y * 1.5, ac_p, ac_r, &zibo_dr, 16.5, &[])
+                    .expect("render volumetric_clouds_climb frame");
+                cloud_frames.push(rgba);
+            }
+            save_animated_gif(
+                &cloud_frames,
+                1600,
+                900,
+                720,
+                405,
+                90,
+                &out_dir.join("volumetric_clouds_climb.gif"),
+            )
+            .expect("save volumetric_clouds_climb.gif");
+            log::info!("Saved volumetric_clouds_climb.gif (24 frames)");
+        }
+    }
+
+    // 3. bell206_rotor_downwash.gif (24 frames: Bell 206 JetRanger hovering with swirling 3D rotor downwash dust ring)
+    let bell_path = app
+        .xplane_dir
+        .join("Aircraft/Helicopters/Bell 206/Jetranger.acf");
+    if bell_path.is_file() {
+        if let Ok(bell_acf) = AcfAircraft::from_file(&bell_path) {
+            let bell_dir = bell_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&bell_acf, &bell_dir);
+            let mut bell_dr = DataRefStore::new();
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            let base_p = Vec3::new(spawn_xz.x, 3.8, spawn_xz.z);
+            let base_r = Quat::from_rotation_y(-heading_rad);
+            let fwd_b = (base_r * Vec3::NEG_Z).normalize_or_zero();
+            let right_b = (base_r * Vec3::X).normalize_or_zero();
+            let mut heli_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                bell_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+                bell_dr.set("sim/flightmodel2/engines/prop_rotation_angle_deg[0]", fi as f32 * 52.0);
+                bell_dr.set("sim/flightmodel2/engines/prop_rotation_angle_deg[1]", fi as f32 * 95.0);
+                let hover_p = base_p + Vec3::Y * ((t * std::f32::consts::TAU).sin() * 0.8 + 1.2);
+                let hover_r = base_r
+                    * Quat::from_rotation_x((t * std::f32::consts::TAU).cos() * 0.04)
+                    * Quat::from_rotation_z((t * std::f32::consts::TAU).sin() * 0.05);
+                if fi % 2 == 0 {
+                    renderer
+                        .particles
+                        .spawn_rotor_downwash(Vec3::new(hover_p.x, 0.2, hover_p.z));
+                }
+                renderer.particles.step(0.08);
+                let cam_h = hover_p + fwd_b * 11.5 + right_b * 10.5 + Vec3::Y * 3.0;
+                let rgba = renderer
+                    .render_to_rgba(cam_h, hover_p - Vec3::Y * 0.6, hover_p, hover_r, &bell_dr, 15.6, &[])
+                    .expect("render bell206_rotor_downwash frame");
+                heli_frames.push(rgba);
+            }
+            save_animated_gif(
+                &heli_frames,
+                1600,
+                900,
+                720,
+                405,
+                85,
+                &out_dir.join("bell206_rotor_downwash.gif"),
+            )
+            .expect("save bell206_rotor_downwash.gif");
+            log::info!("Saved bell206_rotor_downwash.gif (24 frames)");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
     let capture_dir = cli.capture_screenshots.clone();
     let showcase_dir = cli.capture_showcase.clone();
     let showcase_v46_dir = cli.capture_showcase_v46.clone();
+    let showcase_v48_dir = cli.capture_showcase_v48.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v48_dir {
+        capture_showcase_v48(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v46_dir {
         capture_showcase_v46(app, &dir);
         return;

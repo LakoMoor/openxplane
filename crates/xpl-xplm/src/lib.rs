@@ -86,6 +86,30 @@ struct XplmRuntime {
     windows: HashMap<usize, PluginWindowState>,
     next_window_id: usize,
     draw_callbacks: Vec<(XPLMDrawCallbackF, c_int, c_int, usize)>,
+    menus: HashMap<usize, PluginMenuState>,
+    next_menu_id: usize,
+    navaids: Vec<XplmNavEntry>,
+}
+
+pub type XPLMMenuID = *mut c_void;
+pub type XPLMNavRef = c_int;
+pub type XPLMMenuHandlerF = unsafe extern "C" fn(in_menu_ref: *mut c_void, in_item_ref: *mut c_void);
+
+#[derive(Debug, Clone)]
+pub struct PluginMenuState {
+    pub name: String,
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct XplmNavEntry {
+    pub nav_type: i32,
+    pub lat: f32,
+    pub lon: f32,
+    pub elev_m: f32,
+    pub freq_khz: i32,
+    pub ident: String,
+    pub name: String,
 }
 
 pub type XPLMCommandCallbackF =
@@ -145,7 +169,225 @@ impl XplmRuntime {
             windows: HashMap::new(),
             next_window_id: 1,
             draw_callbacks: Vec::new(),
+            menus: HashMap::new(),
+            next_menu_id: 2,
+            navaids: Vec::new(),
         }
+    }
+}
+
+/// Populate the XPLM Navigation database (`XPLMFindNavAid` / `XPLMGetNavAidInfo`) from `earth_nav.dat`.
+pub fn set_xplm_navaids(entries: Vec<XplmNavEntry>) {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.navaids = entries;
+    }
+}
+
+/// Return all plugin-registered menu titles & item labels for display in OpenXPlane's `Plugins` menu.
+pub fn list_plugin_menus() -> Vec<PluginMenuState> {
+    runtime()
+        .lock()
+        .map(|rt| rt.menus.values().cloned().collect())
+        .unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMFindPluginsMenu() -> XPLMMenuID {
+    1 as XPLMMenuID
+}
+
+/// # Safety
+/// `in_name` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMCreateMenu(
+    in_name: *const c_char,
+    _in_parent_menu: XPLMMenuID,
+    _in_parent_item: c_int,
+    _in_handler: Option<XPLMMenuHandlerF>,
+    _in_menu_ref: *mut c_void,
+) -> XPLMMenuID {
+    let name = if in_name.is_null() {
+        "Plugin".to_string()
+    } else {
+        CStr::from_ptr(in_name).to_str().unwrap_or("Plugin").to_string()
+    };
+    let Ok(mut rt) = runtime().lock() else {
+        return std::ptr::null_mut();
+    };
+    let id = rt.next_menu_id;
+    rt.next_menu_id += 1;
+    rt.menus.insert(id, PluginMenuState { name, items: Vec::new() });
+    id as XPLMMenuID
+}
+
+/// # Safety
+/// `in_item_name` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMAppendMenuItem(
+    in_menu: XPLMMenuID,
+    in_item_name: *const c_char,
+    _in_item_ref: *mut c_void,
+    _in_deprecated: c_int,
+) -> c_int {
+    let id = in_menu as usize;
+    let label = if in_item_name.is_null() {
+        "Item".to_string()
+    } else {
+        CStr::from_ptr(in_item_name).to_str().unwrap_or("Item").to_string()
+    };
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(m) = rt.menus.get_mut(&id) {
+            m.items.push(label);
+            return (m.items.len() - 1) as c_int;
+        }
+    }
+    -1
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMAppendMenuSeparator(in_menu: XPLMMenuID) {
+    let id = in_menu as usize;
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(m) = rt.menus.get_mut(&id) {
+            m.items.push("---".to_string());
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMDestroyMenu(in_menu_id: XPLMMenuID) {
+    let id = in_menu_id as usize;
+    if let Ok(mut rt) = runtime().lock() {
+        rt.menus.remove(&id);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetFirstNavAid() -> XPLMNavRef {
+    runtime()
+        .lock()
+        .ok()
+        .and_then(|rt| if rt.navaids.is_empty() { None } else { Some(0) })
+        .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetNextNavAid(in_nav_aid_ref: XPLMNavRef) -> XPLMNavRef {
+    if in_nav_aid_ref < 0 {
+        return -1;
+    }
+    let next = (in_nav_aid_ref as usize) + 1;
+    runtime()
+        .lock()
+        .ok()
+        .and_then(|rt| if next < rt.navaids.len() { Some(next as c_int) } else { None })
+        .unwrap_or(-1)
+}
+
+/// # Safety
+/// `in_name_fragment` and `in_id_fragment` must be null or valid NUL-terminated C strings.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMFindNavAid(
+    in_name_fragment: *const c_char,
+    in_id_fragment: *const c_char,
+    in_lat: *const f32,
+    in_lon: *const f32,
+    _in_frequency: *const c_int,
+    in_type: c_int,
+) -> XPLMNavRef {
+    let id_q = if in_id_fragment.is_null() {
+        None
+    } else {
+        CStr::from_ptr(in_id_fragment).to_str().ok().map(|s| s.to_ascii_uppercase())
+    };
+    let name_q = if in_name_fragment.is_null() {
+        None
+    } else {
+        CStr::from_ptr(in_name_fragment).to_str().ok().map(|s| s.to_ascii_uppercase())
+    };
+    let ref_lat = if in_lat.is_null() { None } else { Some(*in_lat) };
+    let ref_lon = if in_lon.is_null() { None } else { Some(*in_lon) };
+    let Ok(rt) = runtime().lock() else {
+        return -1;
+    };
+    let mut best: Option<(usize, f32)> = None;
+    for (i, n) in rt.navaids.iter().enumerate() {
+        if in_type != 0 && (n.nav_type & in_type) == 0 {
+            continue;
+        }
+        if let Some(ref iq) = id_q {
+            if !n.ident.to_ascii_uppercase().contains(iq) {
+                continue;
+            }
+        }
+        if let Some(ref nq) = name_q {
+            if !n.name.to_ascii_uppercase().contains(nq) {
+                continue;
+            }
+        }
+        let d2 = match (ref_lat, ref_lon) {
+            (Some(la), Some(lo)) => (n.lat - la).powi(2) + (n.lon - lo).powi(2),
+            _ => 0.0,
+        };
+        if best.is_none_or(|(_, bd)| d2 < bd) {
+            best = Some((i, d2));
+        }
+    }
+    best.map(|(i, _)| i as c_int).unwrap_or(-1)
+}
+
+/// # Safety
+/// Non-null output pointers must be valid for writing; `out_id` >= 32 bytes, `out_name` >= 256 bytes.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn XPLMGetNavAidInfo(
+    in_ref: XPLMNavRef,
+    out_type: *mut c_int,
+    out_latitude: *mut f32,
+    out_longitude: *mut f32,
+    out_height: *mut f32,
+    out_frequency: *mut c_int,
+    _out_heading: *mut f32,
+    out_id: *mut c_char,
+    out_name: *mut c_char,
+    _out_reg: *mut c_char,
+) {
+    if in_ref < 0 {
+        return;
+    }
+    let entry = runtime()
+        .lock()
+        .ok()
+        .and_then(|rt| rt.navaids.get(in_ref as usize).cloned());
+    let Some(n) = entry else {
+        return;
+    };
+    if !out_type.is_null() {
+        *out_type = n.nav_type;
+    }
+    if !out_latitude.is_null() {
+        *out_latitude = n.lat;
+    }
+    if !out_longitude.is_null() {
+        *out_longitude = n.lon;
+    }
+    if !out_height.is_null() {
+        *out_height = n.elev_m;
+    }
+    if !out_frequency.is_null() {
+        *out_frequency = n.freq_khz;
+    }
+    if !out_id.is_null() {
+        let b = n.ident.as_bytes();
+        let len = b.len().min(31);
+        std::ptr::copy_nonoverlapping(b.as_ptr() as *const c_char, out_id, len);
+        *out_id.add(len) = 0;
+    }
+    if !out_name.is_null() {
+        let b = n.name.as_bytes();
+        let len = b.len().min(255);
+        std::ptr::copy_nonoverlapping(b.as_ptr() as *const c_char, out_name, len);
+        *out_name.add(len) = 0;
     }
 }
 
@@ -1659,5 +1901,59 @@ mod tests {
         assert_eq!((l, t, r, b), (120, 620, 520, 220));
         XPLMSetWindowIsVisible(win, 0);
         XPLMDestroyWindow(win);
+    }
+
+    #[test]
+    fn xplm_menus_and_navaid_lookup_c_abi() {
+        let root = XPLMFindPluginsMenu();
+        let mname = CString::new("BetterPushback").unwrap();
+        let menu = unsafe { XPLMCreateMenu(mname.as_ptr(), root, 0, None, std::ptr::null_mut()) };
+        assert!(!menu.is_null());
+        let item = CString::new("Pre-plan Pushback").unwrap();
+        let idx = unsafe { XPLMAppendMenuItem(menu, item.as_ptr(), std::ptr::null_mut(), 0) };
+        assert_eq!(idx, 0);
+        XPLMAppendMenuSeparator(menu);
+        assert!(list_plugin_menus().iter().any(|m| m.name == "BetterPushback" && m.items.len() == 2));
+        XPLMDestroyMenu(menu);
+
+        set_xplm_navaids(vec![XplmNavEntry {
+            nav_type: 4, // VOR
+            lat: 47.435,
+            lon: -122.309,
+            elev_m: 112.0,
+            freq_khz: 11680,
+            ident: "SEA".to_string(),
+            name: "SEATTLE VORTAC".to_string(),
+        }]);
+        let q = CString::new("SEA").unwrap();
+        let nref = unsafe {
+            XPLMFindNavAid(
+                std::ptr::null(),
+                q.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+            )
+        };
+        assert_eq!(nref, 0);
+        let (mut lat, mut lon, mut freq) = (0.0f32, 0.0f32, 0);
+        let mut id_buf = [0i8; 32];
+        unsafe {
+            XPLMGetNavAidInfo(
+                nref,
+                std::ptr::null_mut(),
+                &mut lat,
+                &mut lon,
+                std::ptr::null_mut(),
+                &mut freq,
+                std::ptr::null_mut(),
+                id_buf.as_mut_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+        }
+        assert!((lat - 47.435).abs() < 1e-3 && freq == 11680);
+        assert_eq!(unsafe { CStr::from_ptr(id_buf.as_ptr()).to_str().unwrap() }, "SEA");
     }
 }

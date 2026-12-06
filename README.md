@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-91%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-94%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| Multi-Layer 3D Volumetric Clouds Climb (GIF) | Storm 3D Rain Streaks & Lightning Approach (GIF) |
+| :---: | :---: |
+| ![3D Volumetric Clouds Climb GIF](docs/assets/screenshots/volumetric_clouds_climb.gif) | ![Storm 3D Rain & Lightning GIF](docs/assets/screenshots/storm_rain_streaks_cockpit.gif) |
+| *9-puff sunlit cumulus towers & high altocumulus deck over KSEA & Puget Sound* | *3D world rain streaks, lightning flashes, ALSF-2 strobes & wet-runway PBR* |
+
+| Bell 206 Hover & 3D Rotor Downwash Dust (GIF) | Zibo 737-800X Live MCP, PFD, ND & EICAS |
+| :---: | :---: |
+| ![Bell 206 Rotor Downwash GIF](docs/assets/screenshots/bell206_rotor_downwash.gif) | ![Zibo Live MCP & Displays](docs/assets/screenshots/zibo_mcp_radios_live.png) |
+| *Spinning 3D rotor disc + expanding 3D rotor-downwash dust rings in ground effect* | *Live MCP (`HDG 162 / ALT 10000`), PFD (`250 kt`), ND FMS/TCAS & EICAS (`88.4% N1`)* |
 
 | Zibo 737-800X Live 3D Cockpit Takeoff (GIF) | Night ILS `ALSF-2` "Running Rabbit" Approach (GIF) |
 | :---: | :---: |
@@ -127,7 +137,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v4.6.0` — 91/91 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v4.8.0` — 94/94 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -194,7 +204,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 91 workspace unit & integration tests
+# Run all 94 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly
