@@ -11,8 +11,8 @@ pub mod obj8;
 pub mod scenery_defs;
 
 pub use acf::{
-    AcfAircraft, AcfAttachedObj, AcfError, AcfGear, AcfPanelInstrument, AcfWing, EngineKind,
-    PanelShowCondition, PanelShowOp,
+    AcfAircraft, AcfAttachedObj, AcfEngineSpec, AcfError, AcfFuelTank, AcfGear, AcfPanelInstrument,
+    AcfWing, EngineKind, PanelShowCondition, PanelShowOp,
 };
 pub use afl::{AflError, Airfoil, AirfoilSample};
 pub use apt_dat::{
@@ -524,6 +524,29 @@ mod tests {
             route.node_ids.len(),
             route.total_dist_m,
             route.taxiway_names
+        );
+    }
+
+    #[test]
+    fn parse_real_acf_engines_tanks_twist_and_vspeeds() {
+        let b747_path = xplane_root().join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+        if !b747_path.is_file() {
+            return;
+        }
+        let acf = AcfAircraft::from_file(&b747_path).expect("parse B747-400");
+        assert_eq!(acf.engine_specs.len(), 4, "B747-400 should parse 4 AcfEngineSpec entries");
+        // Outer left engine 0 (~-21m) must sit further outboard than inner left engine 1 (~-11.9m)
+        assert!(
+            acf.engine_specs[0].pos_m.x.abs() > acf.engine_specs[1].pos_m.x.abs() + 5.0,
+            "Outer B747 engine ({:.1}m) must be further outboard than inner ({:.1}m)",
+            acf.engine_specs[0].pos_m.x,
+            acf.engine_specs[1].pos_m.x
+        );
+        assert!(acf.vne_kts > 300.0 && acf.mmo > 0.80, "B747 Vne/Mmo limits should parse");
+        assert!(!acf.fuel_tanks.is_empty(), "B747 fuel tanks should be populated");
+        assert!(
+            acf.wings.iter().all(|w| w.incidences_deg.len() == w.elements),
+            "Every wing should have per-element incidence twist array"
         );
     }
 }

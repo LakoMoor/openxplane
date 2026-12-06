@@ -210,6 +210,8 @@ pub struct WeatherState {
     pub visibility_m: f32,
     /// Peak convective thermal updraft strength in m/s (for glider soaring)
     pub thermal_lift_mps: f32,
+    /// Low-altitude convective microburst / wind-shear intensity (0.0 none .. 1.0 severe)
+    pub microburst_intensity: f32,
 }
 
 impl Default for WeatherState {
@@ -222,6 +224,7 @@ impl Default for WeatherState {
             turbulence: 0.0,
             visibility_m: 20_000.0,
             thermal_lift_mps: 0.0,
+            microburst_intensity: 0.0,
         }
     }
 }
@@ -412,6 +415,10 @@ pub struct EngineState {
     pub index: usize,
     /// Engine mounting position relative to aircraft CG in body frame (m)
     pub pos_body_m: Vec3,
+    /// Propeller diameter in meters from `.acf` (`_part/{i}/_part_rad * 2`)
+    pub prop_diam_m: f32,
+    /// Propeller rotation direction (`+1.0` CW, `-1.0` CCW)
+    pub prop_dir: f32,
     pub running: bool,
     pub failed: bool,
     pub feathered: bool,
@@ -427,10 +434,12 @@ pub struct EngineState {
 }
 
 impl EngineState {
-    pub fn new(index: usize, pos_body_m: Vec3) -> Self {
+    pub fn new(index: usize, pos_body_m: Vec3, prop_diam_m: f32, prop_dir: f32) -> Self {
         Self {
             index,
             pos_body_m,
+            prop_diam_m,
+            prop_dir,
             running: true,
             failed: false,
             feathered: false,
@@ -445,6 +454,15 @@ impl EngineState {
             thrust_n: 0.0,
         }
     }
+}
+
+/// Live individual fuel tank state (supports lateral/longitudinal 3D CG shift).
+#[derive(Debug, Clone, Copy)]
+pub struct FuelTankState {
+    pub index: usize,
+    pub capacity_kg: f32,
+    pub fuel_kg: f32,
+    pub pos_rel_cg: Vec3,
 }
 
 /// Cabin pressurization, environmental control (packs/bleed) & hypoxia physiology.
@@ -583,10 +601,18 @@ pub struct FlightState {
     pub oat_c: f32,
     /// Dynamic longitudinal CG shift (meters, +aft) as fuel burns
     pub cg_shift_z_m: f32,
+    /// Dynamic lateral CG shift (meters, +right) from asymmetric wing fuel burn
+    pub cg_shift_x_m: f32,
     /// High-pressure turbine core N2 (%) for Cold & Dark jet start sequence
     pub n2_pct: f32,
     /// Exhaust Gas Temperature (EGT, °C) during start & cruise
     pub egt_c: f32,
+    /// Carbon/steel wheel brake disc temperature (°C) — fades above 500°C
+    pub brake_temp_c: f32,
+    /// True when IAS > Vne or Mach > Mmo (triggers overspeed clacker & airframe buffet)
+    pub overspeed_warning: bool,
+    /// True when flying through a low-altitude microburst / severe wind-shear layer
+    pub windshear_warning: bool,
 }
 
 impl FlightState {
@@ -676,6 +702,10 @@ pub struct BladeElementFdm {
     pub engine_kind: EngineKind,
     pub num_engines: usize,
     pub engines: Vec<EngineState>,
+    pub fuel_tanks: Vec<FuelTankState>,
+    pub vne_kts: f32,
+    pub vfe_kts: f32,
+    pub mmo: f32,
     pub max_power_watts: f32,
     pub max_thrust_lbf: f32,
     pub max_reverse_ratio: f32,
@@ -780,7 +810,11 @@ impl BladeElementFdm {
                     normal_body,
                     area_m2,
                     chord_m: chord.max(0.1),
-                    incidence_deg: wing.incidence_deg,
+                    incidence_deg: wing
+                        .incidences_deg
+                        .get(i)
+                        .copied()
+                        .unwrap_or(wing.incidence_deg),
                     side_mult: wing.side_mult,
                     has_aileron: wing.aileron_mask.get(i).copied().unwrap_or(false),
                     has_elevator: wing.elevator_mask.get(i).copied().unwrap_or(false),
@@ -849,22 +883,69 @@ impl BladeElementFdm {
             wing_ice_ratio: 0.0,
             oat_c: 15.0,
             cg_shift_z_m: 0.0,
+            cg_shift_x_m: 0.0,
             n2_pct: 62.0,
             egt_c: 420.0,
+            brake_temp_c: 20.0,
+            overspeed_warning: false,
+            windshear_warning: false,
         };
 
         let engine_count = acf.num_engines.clamp(1, 8);
         let mut engines = Vec::with_capacity(engine_count);
         for i in 0..engine_count {
-            let lat_x = if engine_count == 1 || (engine_count % 2 == 1 && i == engine_count - 1) {
-                0.0
+            let spec = acf.engine_specs.get(i);
+            let pos_body_m = if let Some(sp) = spec.filter(|s| s.pos_m.length_squared() > 0.01) {
+                sp.pos_m - acf.cg_m
             } else {
-                let pair = (i / 2) as f32 + 1.0;
-                let sign = if i % 2 == 0 { -1.0 } else { 1.0 };
-                let frac = (0.16 * pair).min(0.42);
-                sign * (wingspan_m * frac).clamp(1.8, 18.0)
+                let lat_x = if engine_count == 1 || (engine_count % 2 == 1 && i == engine_count - 1) {
+                    0.0
+                } else {
+                    let pair = (i / 2) as f32 + 1.0;
+                    let sign = if i % 2 == 0 { -1.0 } else { 1.0 };
+                    let frac = (0.16 * pair).min(0.42);
+                    sign * (wingspan_m * frac).clamp(1.8, 18.0)
+                };
+                Vec3::new(lat_x, -0.35, -1.2)
             };
-            engines.push(EngineState::new(i, Vec3::new(lat_x, -0.35, -1.2)));
+            let prop_diam_m = spec
+                .map(|s| (s.prop_radius_m * 2.0).clamp(1.1, 6.0))
+                .unwrap_or(if acf.engine_kind == EngineKind::Turboprop { 2.55 } else { 1.90 });
+            let prop_dir = spec.map(|s| s.prop_dir).unwrap_or(1.0);
+            engines.push(EngineState::new(i, pos_body_m, prop_diam_m, prop_dir));
+        }
+
+        // Normalize fuel tank capacities from .acf fuel_tanks (ensure symmetric L/R wing arms if .acf has 0 lateral offset)
+        let sum_rat: f32 = acf.fuel_tanks.iter().map(|t| t.ratio.max(0.0)).sum::<f32>().max(0.01);
+        let mut fuel_tanks: Vec<FuelTankState> = acf
+            .fuel_tanks
+            .iter()
+            .map(|t| {
+                let cap = fuel_max_kg * (t.ratio / sum_rat);
+                FuelTankState {
+                    index: t.index,
+                    capacity_kg: cap,
+                    fuel_kg: cap * 0.75,
+                    pos_rel_cg: t.pos_m - acf.cg_m,
+                }
+            })
+            .collect();
+        if fuel_tanks.len() < 2 || fuel_tanks.iter().all(|t| t.pos_rel_cg.x.abs() < 0.05) {
+            let wing_arm = (wingspan_m * 0.18).clamp(1.5, 14.0);
+            fuel_tanks = vec![
+                FuelTankState {
+                    index: 0,
+                    capacity_kg: fuel_max_kg * 0.5,
+                    fuel_kg: fuel_max_kg * 0.375,
+                    pos_rel_cg: Vec3::new(-wing_arm, 0.0, 0.0),
+                },
+                FuelTankState {
+                    index: 1,
+                    capacity_kg: fuel_max_kg * 0.5,
+                    fuel_kg: fuel_max_kg * 0.375,
+                    pos_rel_cg: Vec3::new(wing_arm, 0.0, 0.0),
+                },
+            ];
         }
 
         Self {
@@ -877,6 +958,10 @@ impl BladeElementFdm {
             engine_kind: acf.engine_kind,
             num_engines: acf.num_engines,
             engines,
+            fuel_tanks,
+            vne_kts: acf.vne_kts,
+            vfe_kts: acf.vfe_kts,
+            mmo: acf.mmo,
             max_power_watts: acf.max_power_watts,
             max_thrust_lbf: acf.max_thrust_lbf,
             max_reverse_ratio: acf.max_reverse_ratio,
@@ -1208,7 +1293,26 @@ impl BladeElementFdm {
         } else {
             0.0
         };
-        let wind_world = self.weather.wind_velocity_world() + turb_gust + Vec3::Y * thermal_up;
+        // Low-altitude convective microburst / severe wind-shear layer (< 350 m AGL)
+        let mb = self.weather.microburst_intensity.clamp(0.0, 1.0);
+        let agl_now = self.state.altitude_agl_m();
+        let microburst_vec = if mb > 0.05 && !self.state.on_ground && agl_now < 350.0 {
+            let layer = (1.0 - (agl_now / 350.0)).clamp(0.15, 1.0);
+            let shear_phase = (self.turb_phase * 0.85).sin();
+            self.state.windshear_warning = true;
+            Vec3::new(
+                shear_phase * 9.0 * mb * layer,
+                -12.5 * mb * layer,
+                (self.turb_phase * 0.65).cos() * 14.0 * mb * layer,
+            )
+        } else {
+            self.state.windshear_warning = false;
+            Vec3::ZERO
+        };
+        let wind_world = self.weather.wind_velocity_world()
+            + turb_gust
+            + Vec3::Y * thermal_up
+            + microburst_vec;
         // Air-relative velocity of the aircraft in body coordinates
         let v_body = q_inv * (self.state.velocity_world - wind_world);
         let omega = self.state.omega_body;
@@ -1419,14 +1523,40 @@ impl BladeElementFdm {
             force_body.x += f_side;
             torque_body.y -= beta_sin * q_fuse * size_scale * 0.45;
         }
-        // Dynamic longitudinal CG shift as fuel burns (wing/center tank burn shifts CG up to ±0.14m)
+        // Dynamic 3D CG shift (longitudinal + lateral fuel-tank balance)
         let fuel_frac = if self.state.fuel_max_kg > 1.0 {
             (self.state.fuel_kg / self.state.fuel_max_kg).clamp(0.0, 1.0)
         } else {
             0.5
         };
+        let mut tank_mass = 0.0f32;
+        let mut tank_moment_x = 0.0f32;
+        for t in &self.fuel_tanks {
+            tank_mass += t.fuel_kg;
+            tank_moment_x += t.fuel_kg * t.pos_rel_cg.x;
+        }
         self.state.cg_shift_z_m = (0.5 - fuel_frac) * 0.28;
+        self.state.cg_shift_x_m = if tank_mass > 1.0 {
+            (tank_moment_x / self.mass_kg.max(200.0)).clamp(-1.2, 1.2)
+        } else {
+            0.0
+        };
         torque_body.x += force_body.y * self.state.cg_shift_z_m * 0.15;
+        // Lateral CG imbalance (+X right heavy) produces right-wing-down roll torque (-Z in body frame)
+        torque_body.z -= force_body.y * self.state.cg_shift_x_m * 0.65;
+        // Airframe Overspeed (Vne / Mmo) warning, structural buffet & Flap Overspeed Jam
+        let ias_est_kts = (speed * (rho / 1.225).sqrt()) * 1.943_844;
+        self.state.overspeed_warning = !self.state.on_ground
+            && (ias_est_kts > self.vne_kts || mach_cur > self.mmo);
+        if self.state.overspeed_warning {
+            let os_phase = self.turb_phase * 48.0;
+            let os_scale = (self.mass_kg / 1050.0).clamp(0.5, 180.0);
+            torque_body.x += os_phase.sin() * 240.0 * os_scale;
+            torque_body.z += (os_phase * 1.31).cos() * 210.0 * os_scale;
+        }
+        if !self.state.on_ground && controls.flaps > 0.2 && ias_est_kts > self.vfe_kts + 18.0 {
+            self.failures.flaps_jammed = true;
+        }
         let damp_scale = (self.mass_kg / 1050.0).clamp(0.5, 250.0);
         torque_body -= omega
             * Vec3::new(1400.0, 1600.0, 1200.0)
@@ -1633,7 +1763,8 @@ impl BladeElementFdm {
                     eng.prop_rpm += (target_rpm - eng.prop_rpm) * (3.0 * dt).min(1.0);
                     let n_rps = (eng.prop_rpm / 60.0).max(1.0);
                     let v_axial = (-v_body.z).max(0.0);
-                    let advance_j = (v_axial / (n_rps * prop_diam_m)).clamp(0.0, 1.8);
+                    let d_prop = eng.prop_diam_m.max(prop_diam_m * 0.6);
+                    let advance_j = (v_axial / (n_rps * d_prop)).clamp(0.0, 1.8);
                     // Classic blade-element propeller efficiency curve peaking near J = 0.65
                     let eta_j = (0.72 + 0.14 * (1.0 - ((advance_j - 0.65) / 0.75).powi(2))).clamp(0.58, 0.86);
                     let power_avail = self.max_power_watts * eng.throttle_cmd * (rho / 1.225);
@@ -1642,7 +1773,7 @@ impl BladeElementFdm {
                     } else {
                         // Windmilling drag when failed; feathering reduces drag by 80%
                         let q_prop = 0.5 * rho * v_axial * v_axial;
-                        let disc_area = std::f32::consts::FRAC_PI_4 * prop_diam_m * prop_diam_m;
+                        let disc_area = std::f32::consts::FRAC_PI_4 * d_prop * d_prop;
                         let drag_cd = if eng.feathered { 0.04 } else { 0.22 };
                         -(q_prop * disc_area * drag_cd)
                     };
@@ -1656,19 +1787,18 @@ impl BladeElementFdm {
 
                     if eng.prop_rpm > 500.0 && eng_fuel_ok {
                         let omega_prop = (eng.prop_rpm * std::f32::consts::TAU / 60.0).max(50.0);
-                        // Reactive torque roll & spiral slipstream yaw
-                        if eng_count == 1 {
-                            let prop_torque = (power_avail / omega_prop) * 0.28;
-                            torque_body.z += prop_torque;
-                            torque_body.y += prop_torque * 0.18;
-                            // Gyroscopic precession: omega x L_prop
-                            let l_prop = Vec3::new(0.0, 0.0, -omega_prop * 2.4);
-                            let gyro = omega.cross(l_prop);
-                            torque_body.x += gyro.x;
-                            torque_body.y += gyro.y;
-                        }
-                        // P-factor: descending right blade sees higher AoA when aircraft nose is pitched up (alpha > 0)
-                        let p_factor_arm = 0.22 * prop_diam_m * aoa_rad.sin().clamp(-0.4, 0.5);
+                        let dir = eng.prop_dir;
+                        // Reactive torque roll & spiral slipstream yaw (counter-rotating twins cancel out!)
+                        let prop_torque = (power_avail / omega_prop) * 0.28 * dir;
+                        torque_body.z += prop_torque;
+                        torque_body.y += prop_torque * 0.18;
+                        // Gyroscopic precession: omega x L_prop
+                        let l_prop = Vec3::new(0.0, 0.0, -omega_prop * 2.4 * dir);
+                        let gyro = omega.cross(l_prop);
+                        torque_body.x += gyro.x;
+                        torque_body.y += gyro.y;
+                        // P-factor: descending blade sees higher AoA when aircraft nose is pitched up (alpha > 0)
+                        let p_factor_arm = 0.22 * d_prop * aoa_rad.sin().clamp(-0.4, 0.5) * dir;
                         if p_factor_arm.abs() > 1e-4 {
                             eng_thrust_torque.y += t_e.max(0.0) * p_factor_arm;
                         }
@@ -1677,11 +1807,12 @@ impl BladeElementFdm {
 
                 let f_eng = Vec3::new(0.0, 0.0, -eng.thrust_n);
                 eng_thrust_force += f_eng;
-                // True 3D lever-arm asymmetric yaw & roll moment from each engine's body position
+                // True 3D lever-arm asymmetric yaw, subtle underslung pitch-up & induced roll moment
                 let m_eng = eng.pos_body_m.cross(f_eng);
+                let pitch_lim = self.inertia_body.x * 0.25;
+                eng_thrust_torque.x += (m_eng.x * 0.03).clamp(-pitch_lim, pitch_lim);
                 eng_thrust_torque.y += m_eng.y;
                 if eng.pos_body_m.x.abs() > 0.5 {
-                    // Induced roll coupling toward failed wing engine (swept wing + slipstream loss)
                     eng_thrust_torque.z -= eng.pos_body_m.x * eng.thrust_n * 0.18;
                 }
                 total_thrust_n += eng.thrust_n;
@@ -1766,7 +1897,41 @@ impl BladeElementFdm {
         }
 
         self.state.fuel_flow_kg_s = burn_rate;
-        self.state.fuel_kg = (self.state.fuel_kg - burn_rate * dt).max(0.0);
+        let burn_kg = burn_rate * dt;
+        if !self.fuel_tanks.is_empty() && burn_kg > 0.0 {
+            // Respect external caller updates to `self.state.fuel_kg` (e.g. refueling or weight tests)
+            let tank_sum: f32 = self.fuel_tanks.iter().map(|t| t.fuel_kg).sum();
+            if (self.state.fuel_kg - tank_sum).abs() > 1.0 && tank_sum > 0.1 {
+                let scale = (self.state.fuel_kg / tank_sum).clamp(0.0, 2.0);
+                for t in &mut self.fuel_tanks {
+                    t.fuel_kg = (t.fuel_kg * scale).min(t.capacity_kg);
+                }
+            }
+            let matching: Vec<usize> = self
+                .fuel_tanks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| {
+                    t.fuel_kg > 0.001
+                        && match self.systems.fuel_selector {
+                            FuelSelector::Off => false,
+                            FuelSelector::Left => t.pos_rel_cg.x <= 0.15,
+                            FuelSelector::Right => t.pos_rel_cg.x >= -0.15,
+                            FuelSelector::Both => true,
+                        }
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if !matching.is_empty() {
+                let per_tank = burn_kg / (matching.len() as f32);
+                for idx in matching {
+                    self.fuel_tanks[idx].fuel_kg = (self.fuel_tanks[idx].fuel_kg - per_tank).max(0.0);
+                }
+            }
+            self.state.fuel_kg = self.fuel_tanks.iter().map(|t| t.fuel_kg).sum();
+        } else {
+            self.state.fuel_kg = (self.state.fuel_kg - burn_kg).max(0.0);
+        }
         self.mass_kg = self.empty_plus_pilot_kg + self.payload_kg + self.state.fuel_kg;
 
         if record_vectors && thrust_n > 1.0 {
@@ -1876,9 +2041,28 @@ impl BladeElementFdm {
                     } else {
                         side_brake
                     };
+                    // Thermal brake fade above 500°C (carbon/steel discs lose grip when overheated)
+                    let brake_fade = if self.state.brake_temp_c > 500.0 {
+                        (1.0 - (self.state.brake_temp_c - 500.0) / 720.0).clamp(0.45, 1.0)
+                    } else {
+                        1.0
+                    };
                     // Anti-skid ABS caps braking coefficient smoothly to available wet/icy runway grip
-                    let mu_roll = 0.025 + if gear.has_brakes { eff_brakes * 0.55 * surface_mu_scale } else { 0.0 };
+                    let mu_roll = 0.025
+                        + if gear.has_brakes {
+                            eff_brakes * 0.55 * surface_mu_scale * brake_fade
+                        } else {
+                            0.0
+                        };
                     let f_lon = (-v_lon * 3.0 * fn_up).clamp(-mu_roll * fn_up, mu_roll * fn_up);
+                    if gear.has_brakes && eff_brakes > 0.05 && v_lon.abs() > 1.0 {
+                        // Kinetic energy absorbed by carbon/steel brake packs heats discs (°C)
+                        let brake_power_w = f_lon.abs() * v_lon.abs() * eff_brakes;
+                        let heat_cap_j_per_c = (self.mass_kg * 4.5).max(8_000.0);
+                        self.state.brake_temp_c = (self.state.brake_temp_c
+                            + (brake_power_w / heat_cap_j_per_c) * dt)
+                            .min(950.0);
+                    }
 
                     let f_horiz_body = right_dir * f_lat + fwd_dir * f_lon;
                     f_gear_world += self.state.orientation * f_horiz_body;
@@ -1893,6 +2077,10 @@ impl BladeElementFdm {
         }
         self.state.on_ground = on_ground;
         self.state.on_water = on_water;
+        // Convective brake disc cooling toward ambient OAT (faster in airflow)
+        let cool_rate = 0.012 + (speed / 90.0).min(0.08);
+        self.state.brake_temp_c +=
+            (self.state.oat_c.max(-40.0) - self.state.brake_temp_c) * (cool_rate * dt).min(1.0);
 
         // 6. Semi-implicit Euler integration
         let accel_world = force_world / self.mass_kg;
@@ -2129,6 +2317,7 @@ impl BladeElementFdm {
             "sim/graphics/misc/blackout_ratio",
             press.hypoxia_ratio.max(g_blackout),
         );
+        dr.set("sim/flightmodel2/gear/brake_temp_c", self.state.brake_temp_c);
 
         dr.set("sim/flightmodel/position/indicated_airspeed", self.state.ias_kts);
         dr.set("sim/flightmodel2/controls/thrust_vector_ratio", controls.vector_ratio);
@@ -3388,6 +3577,182 @@ mod tests {
             "Depressurization at FL350 must climb cabin >13,000ft & trigger hypoxia (cab={:.0}, hyp={:.3})",
             fdm.systems.pressurization.cabin_alt_ft,
             fdm.systems.pressurization.hypoxia_ratio
+        );
+    }
+
+    #[test]
+    fn outer_vs_inner_engine_failure_lever_arm() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse B747-400");
+        let run_fail = |eng_idx: usize| -> f32 {
+            let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+            let mut dr = DataRefStore::new();
+            fdm.state.position_m = Vec3::new(0.0, 1500.0, 0.0);
+            fdm.state.velocity_world = Vec3::new(0.0, 0.0, -135.0);
+            fdm.state.on_ground = false;
+            fdm.n1_pct = 95.0;
+            fdm.failures.engine_failed[eng_idx] = true;
+            let ctrl = FlightControls {
+                throttle: 1.0,
+                brakes: 0.0,
+                ..Default::default()
+            };
+            for _ in 0..45 {
+                fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+            }
+            fdm.state.omega_body.y
+        };
+        let yaw_outer = run_fail(0); // outer left engine (-69.1 ft)
+        let yaw_inner = run_fail(1); // inner left engine (-39.1 ft)
+        assert!(
+            yaw_outer > yaw_inner * 1.35,
+            "Outer B747 engine failure ({yaw_outer:.4} rad/s) must induce stronger yaw than inner ({yaw_inner:.4} rad/s)"
+        );
+    }
+
+    #[test]
+    fn fuel_tank_imbalance_lateral_cg_roll() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Cessna 172SP");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.state.position_m = Vec3::new(0.0, 1000.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -52.0);
+        fdm.state.on_ground = false;
+        // Empty left wing tank while keeping right wing tank full -> lateral CG shifts right (+X)
+        for t in &mut fdm.fuel_tanks {
+            if t.pos_rel_cg.x < 0.0 {
+                t.fuel_kg = 0.0;
+            } else {
+                t.fuel_kg = t.capacity_kg;
+            }
+        }
+        let ctrl = FlightControls {
+            throttle: 0.65,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..30 {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.cg_shift_x_m > 0.02,
+            "Right-heavy fuel imbalance should shift lateral CG right (+X, got {:.4} m)",
+            fdm.state.cg_shift_x_m
+        );
+    }
+
+    #[test]
+    fn brake_thermal_heating_fade_and_cooling() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse B747-400");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 130.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -82.0); // 160 kt RTO!
+        fdm.state.on_ground = true;
+        fdm.systems.autobrake = AutobrakeMode::Rto;
+
+        let rto_ctrl = FlightControls {
+            throttle: 0.0,
+            brakes: 1.0,
+            ..Default::default()
+        };
+        for _ in 0..(12 * 60) {
+            fdm.step(1.0 / 60.0, &rto_ctrl, 130.0, &mut dr);
+        }
+        let peak_temp = fdm.state.brake_temp_c;
+        assert!(
+            peak_temp > 120.0,
+            "High-speed RTO braking should heat brakes substantially (got {peak_temp:.1}°C)"
+        );
+        // Cool down while parked (release autobrake & stop)
+        fdm.systems.autobrake = AutobrakeMode::Off;
+        fdm.state.velocity_world = Vec3::ZERO;
+        let park_ctrl = FlightControls {
+            throttle: 0.0,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..(10 * 60) {
+            fdm.step(1.0 / 60.0, &park_ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.state.brake_temp_c < peak_temp - 5.0,
+            "Brakes should cool convectively after stopping ({:.1}°C -> {:.1}°C)",
+            peak_temp,
+            fdm.state.brake_temp_c
+        );
+    }
+
+    #[test]
+    fn overspeed_vne_clacker_and_microburst_windshear() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Cessna 172SP");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        // 1) Overspeed above Vne (163 kt -> ~95 m/s = 185 kt)
+        fdm.state.position_m = Vec3::new(0.0, 500.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -98.0);
+        fdm.state.on_ground = false;
+        let ctrl = FlightControls {
+            throttle: 0.5,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
+        assert!(
+            fdm.state.overspeed_warning,
+            "Flying above Vne ({:.0} kt) must trigger overspeed_warning",
+            fdm.vne_kts
+        );
+
+        // 2) Low-altitude microburst windshear at 120 m AGL
+        fdm.state.position_m = Vec3::new(0.0, 120.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -40.0);
+        fdm.weather.microburst_intensity = 0.9;
+        for _ in 0..30 {
+            fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
+        }
+        assert!(
+            fdm.state.windshear_warning && fdm.state.velocity_world.y < -1.0,
+            "Microburst below 350m AGL must trigger windshear_warning and downdraft (ws={}, vy={:.2})",
+            fdm.state.windshear_warning,
+            fdm.state.velocity_world.y
         );
     }
 }

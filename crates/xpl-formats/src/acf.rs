@@ -27,6 +27,8 @@ pub struct AcfWing {
     pub dihedral_deg: f32,
     pub sweep_deg: f32,
     pub incidence_deg: f32,
+    /// Per-element spanwise incidence twist (washout) from `_wing/{idx}/_incid_el/{e}`
+    pub incidences_deg: Vec<f32>,
     /// -1.0 for left wing, +1.0 for right wing
     pub side_mult: f32,
     pub elements: usize,
@@ -145,6 +147,28 @@ impl EngineKind {
     }
 }
 
+/// True per-engine 3D mounting & propeller geometry parsed from `_part/{0..7}` and `_prop/{0..7}`.
+#[derive(Debug, Clone)]
+pub struct AcfEngineSpec {
+    pub index: usize,
+    /// Mounting position in meters (+X right, +Y up, +Z aft)
+    pub pos_m: Vec3,
+    /// Propeller radius in meters (`_part/{i}/_part_rad`)
+    pub prop_radius_m: f32,
+    /// Propeller rotation direction (`+1.0` CW, `-1.0` CCW for counter-rotating twins)
+    pub prop_dir: f32,
+    pub num_blades: f32,
+}
+
+/// Fuel tank geometry & capacity fraction parsed from `acf/_tank_*`.
+#[derive(Debug, Clone)]
+pub struct AcfFuelTank {
+    pub index: usize,
+    pub ratio: f32,
+    /// Tank CG in meters (+X right, +Y up, +Z aft)
+    pub pos_m: Vec3,
+}
+
 #[derive(Debug, Clone)]
 pub struct AcfAircraft {
     pub version: u32,
@@ -169,6 +193,13 @@ pub struct AcfAircraft {
     pub is_seaplane: bool,
     pub is_glider: bool,
     pub design_prop_rpm: f32,
+    /// Airframe structural & flap operating limits from `.acf`
+    pub vne_kts: f32,
+    pub vfe_kts: f32,
+    pub vso_kts: f32,
+    pub mmo: f32,
+    pub engine_specs: Vec<AcfEngineSpec>,
+    pub fuel_tanks: Vec<AcfFuelTank>,
     pub wings: Vec<AcfWing>,
     pub gears: Vec<AcfGear>,
     pub attached_objs: Vec<AcfAttachedObj>,
@@ -261,6 +292,65 @@ impl AcfAircraft {
         let is_seaplane = get_i32("acf/_start_on_water", 0) != 0;
         let is_glider = raw_num_engines == 0 && !is_helicopter;
         let design_prop_rpm = get_f32("_prop/0/_des_rpm_prp", 2550.0).max(1000.0);
+        let vne_kts = get_f32("acf/_Vne_kts", if engine_kind == EngineKind::Jet { 360.0 } else { 170.0 }).max(90.0);
+        let vfe_kts = get_f32("acf/_Vfe1_kts", get_f32("acf/_Vfem_kts", 110.0)).max(65.0);
+        let vso_kts = get_f32("acf/_Vso_kts", 50.0).max(25.0);
+        let mmo = get_f32("acf/_Mmo", if engine_kind == EngineKind::Jet { 0.86 } else { 0.45 }).max(0.25);
+
+        // Extract true per-engine 3D positions & propeller geometry from `_part/0..7` and `_prop/0..7`
+        let mut engine_specs = Vec::with_capacity(num_engines.min(8));
+        for i in 0..num_engines.min(8) {
+            let pos_m = Vec3::new(
+                get_f32(&format!("_part/{i}/_part_x"), 0.0) * FT_TO_M,
+                get_f32(&format!("_part/{i}/_part_y"), 0.0) * FT_TO_M,
+                get_f32(&format!("_part/{i}/_part_z"), 0.0) * FT_TO_M,
+            );
+            let prop_radius_m = (get_f32(&format!("_part/{i}/_part_rad"), 3.1) * FT_TO_M).clamp(0.45, 4.5);
+            let prop_dir = if get_f32(&format!("_prop/{i}/_prop_dir"), 1.0) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            let num_blades = get_f32(&format!("_prop/{i}/_num_blades"), 2.0).clamp(2.0, 8.0);
+            engine_specs.push(AcfEngineSpec {
+                index: i,
+                pos_m,
+                prop_radius_m,
+                prop_dir,
+                num_blades,
+            });
+        }
+
+        // Extract fuel tanks (`acf/_tank_rat/{i}`, `acf/_tank_lat/vert/long/{i}`)
+        let mut fuel_tanks = Vec::new();
+        for i in 0..9 {
+            let ratio = get_f32(&format!("acf/_tank_rat/{i}"), 0.0);
+            if ratio > 0.001 {
+                let pos_m = Vec3::new(
+                    get_f32(&format!("acf/_tank_lat/{i}"), 0.0) * FT_TO_M,
+                    get_f32(&format!("acf/_tank_vert/{i}"), cg_m.y / FT_TO_M) * FT_TO_M,
+                    get_f32(&format!("acf/_tank_long/{i}"), cg_m.z / FT_TO_M) * FT_TO_M,
+                );
+                fuel_tanks.push(AcfFuelTank {
+                    index: i,
+                    ratio,
+                    pos_m,
+                });
+            }
+        }
+        if fuel_tanks.is_empty() {
+            // Default symmetric left & right wing tanks
+            fuel_tanks.push(AcfFuelTank {
+                index: 0,
+                ratio: 0.5,
+                pos_m: Vec3::new(-1.8, cg_m.y, cg_m.z),
+            });
+            fuel_tanks.push(AcfFuelTank {
+                index: 1,
+                ratio: 0.5,
+                pos_m: Vec3::new(1.8, cg_m.y, cg_m.z),
+            });
+        }
 
         // Extract wings (indices 8..56 are aerodynamic surfaces; 0..7 are propellers/rotors)
         let mut wing_indices: BTreeMap<usize, ()> = BTreeMap::new();
@@ -295,6 +385,9 @@ impl AcfAircraft {
             let dihedral_deg = get_f32(&format!("_wing/{idx}/_dihed_design"), 0.0);
             let sweep_deg = get_f32(&format!("_wing/{idx}/_sweep_design"), 0.0);
             let incidence_deg = get_f32(&format!("_wing/{idx}/_incid_el/0"), 0.0);
+            let incidences_deg: Vec<f32> = (0..elements)
+                .map(|e| get_f32(&format!("_wing/{idx}/_incid_el/{e}"), incidence_deg))
+                .collect();
             let side_mult = get_f32(&format!("_wing/{idx}/_is_right_mult"), 1.0);
             let airfoil_root = get_str(&format!("_wing/{idx}/_afl_file_R0"));
             let airfoil_tip = get_str(&format!("_wing/{idx}/_afl_file_T0"));
@@ -314,6 +407,7 @@ impl AcfAircraft {
                 dihedral_deg,
                 sweep_deg,
                 incidence_deg,
+                incidences_deg,
                 side_mult,
                 elements,
                 airfoil_root,
@@ -421,6 +515,12 @@ impl AcfAircraft {
             is_seaplane,
             is_glider,
             design_prop_rpm,
+            vne_kts,
+            vfe_kts,
+            vso_kts,
+            mmo,
+            engine_specs,
+            fuel_tanks,
             wings,
             gears,
             attached_objs,

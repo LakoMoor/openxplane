@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.1.0] - 2026-12-06 (Deep 1:1 Fidelity — True `.acf` Geometry & Physics)
+
+### Added & Improved
+- **True `.acf` Per-Engine 3D Coordinates, Prop Geometry, Wing Twist & V-Speeds (`xpl-formats/src/acf.rs`)**:
+  - Parsed real `_part/{0..7}/_part_{x,y,z}` 3D engine mounting positions (e.g. B747-400 outer `±69.1 ft` vs inner `±39.1 ft`), `_part/{i}/_part_rad`, `_prop/{i}/_prop_dir`, `_prop/{i}/_num_blades`, per-element spanwise wing washout `_wing/{idx}/_incid_el/{e}`, multi-tank `AcfFuelTank`, and real `Vne`/`Vfe`/`Vso`/`Mmo` airframe limits (+1 test `parse_real_acf_engines_tanks_twist_and_vspeeds`).
+- **Deep 1:1 Flight Physics (`xpl-fdm/src/lib.rs`)**:
+  - Real 3D engine lever-arm yaw, underslung thrust-line pitch moment, and counter-rotating propeller torque cancellation (`outer_vs_inner_engine_failure_lever_arm`).
+  - Multi-tank `FuelTankState` selective burn (`Left`/`Right`/`Both`) with lateral `cg_shift_x_m` wing-imbalance roll torque (`fuel_tank_imbalance_lateral_cg_roll`).
+  - Carbon/steel wheel brake thermal heating (`brake_temp_c`), thermal brake fade above 500°C, and convective airflow cooling (`brake_thermal_heating_fade_and_cooling`).
+  - Airframe `Vne`/`Mmo` overspeed warning + buffet, `Vfe` flap overspeed jam, and low-altitude convective microburst / wind-shear downdraft (`overspeed_vne_clacker_and_microburst_windshear` — **71/71 workspace tests passing**).
+
 ## [3.0.0] - 2026-12-06 (Phase 7 of 1:1 Master Plan — Complete 1:1 Parity Milestone)
 
 ### Added & Improved
