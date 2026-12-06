@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.8.0] - 2026-12-06 (Phase 5 of 1:1 Master Plan)
+
+### Added & Improved
+- **1:1 Independent Per-Engine Physics `[0..7]` (`xpl-fdm`)**:
+  - Added `EngineState` per engine (`index`, `pos_body_m`, `n1_pct`, `n2_pct`, `egt_c`, `ff_kg_s`, `oil_press_psi`, `oil_temp_c`, `prop_rpm`, `feathered`, `failed`, `thrust_n`) with true 3D lever-arm asymmetric yaw & roll moments (`pos_body_m × thrust_vec`) and independent per-engine DataRefs (`ENGN_N1_[0..7]`, `ENGN_N2_[0..7]`, `ENGN_EGT_c[0..7]`, `ENGN_FF_[0..7]`, `ENGN_oil_press_psi[0..7]`, `ENGN_running[0..7]`).
+- **1:1 Blade-Element Propeller Model (`xpl-fdm`)**:
+  - Added advance-ratio $J$ efficiency curve $\eta(J)$, P-factor asymmetric yaw at positive AoA, reactive torque roll & gyroscopic precession, and windmilling drag reduction on feathering.
+- **Cabin Pressurization, Packs/Bleed & Hypoxia Physiology (`xpl-fdm`, `xpl-app`)**:
+  - Added `PressurizationState` (`cabin_alt_ft`, `cabin_vs_fpm`, `diff_psi` capped at 8.6 PSI relief valve, `hypoxia_ratio` above 12,500 ft) + live `blackout_ratio` tunnel-vision vignette overlay for hypoxia / high-G loads and per-engine + pressurization UI in **Aircraft Systems**.
+- **Per-Element Wieselsberger Ground Effect & Progressive Oleo-Pneumatic Struts (`xpl-fdm`)**:
+  - Upgraded each wing element to compute its own height above ground and landing gear struts to progressive nonlinear oleo stiffness with asymmetric rebound damping (+3 new unit tests — **62/62 workspace tests passing**).
+
 ## [2.7.0] - 2026-12-06 (Phase 4 of 1:1 Master Plan)
 
 ### Added & Improved

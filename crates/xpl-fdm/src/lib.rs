@@ -404,6 +404,71 @@ impl AutobrakeMode {
     }
 }
 
+/// Independent per-engine physical & thermodynamic state (`[0..7]`).
+#[derive(Debug, Clone, Copy)]
+pub struct EngineState {
+    pub index: usize,
+    /// Engine mounting position relative to aircraft CG in body frame (m)
+    pub pos_body_m: Vec3,
+    pub running: bool,
+    pub failed: bool,
+    pub feathered: bool,
+    pub throttle_cmd: f32,
+    pub n1_pct: f32,
+    pub n2_pct: f32,
+    pub egt_c: f32,
+    pub ff_kg_s: f32,
+    pub oil_press_psi: f32,
+    pub oil_temp_c: f32,
+    pub prop_rpm: f32,
+    pub thrust_n: f32,
+}
+
+impl EngineState {
+    pub fn new(index: usize, pos_body_m: Vec3) -> Self {
+        Self {
+            index,
+            pos_body_m,
+            running: true,
+            failed: false,
+            feathered: false,
+            throttle_cmd: 0.0,
+            n1_pct: 22.0,
+            n2_pct: 62.0,
+            egt_c: 420.0,
+            ff_kg_s: 0.0,
+            oil_press_psi: 52.0,
+            oil_temp_c: 82.0,
+            prop_rpm: 750.0,
+            thrust_n: 0.0,
+        }
+    }
+}
+
+/// Cabin pressurization, environmental control (packs/bleed) & hypoxia physiology.
+#[derive(Debug, Clone, Copy)]
+pub struct PressurizationState {
+    pub pack_bleed_on: bool,
+    pub target_cabin_alt_ft: f32,
+    pub cabin_alt_ft: f32,
+    pub cabin_vs_fpm: f32,
+    pub diff_psi: f32,
+    pub hypoxia_ratio: f32,
+}
+
+impl Default for PressurizationState {
+    fn default() -> Self {
+        Self {
+            pack_bleed_on: true,
+            target_cabin_alt_ft: 7000.0,
+            cabin_alt_ft: 430.0,
+            cabin_vs_fpm: 0.0,
+            diff_psi: 0.0,
+            hypoxia_ratio: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AircraftSystems {
     pub battery_on: bool,
@@ -420,6 +485,7 @@ pub struct AircraftSystems {
     pub autobrake: AutobrakeMode,
     pub auto_spoilers_armed: bool,
     pub auto_spoilers_deployed: bool,
+    pub pressurization: PressurizationState,
 }
 
 impl Default for AircraftSystems {
@@ -439,6 +505,7 @@ impl Default for AircraftSystems {
             autobrake: AutobrakeMode::Off,
             auto_spoilers_armed: false,
             auto_spoilers_deployed: false,
+            pressurization: PressurizationState::default(),
         }
     }
 }
@@ -535,6 +602,8 @@ pub struct FailureState {
     pub engine_fail: bool,
     /// Single-engine failure on port/left engine for multi-engine Vmc asymmetric yaw & roll
     pub engine_fail_left: bool,
+    /// Independent per-engine failures for engines 0..7
+    pub engine_failed: [bool; 8],
     pub electrical_fail: bool,
     pub pitot_blocked: bool,
     pub flaps_jammed: bool,
@@ -604,6 +673,7 @@ pub struct BladeElementFdm {
     pub cg_m: Vec3,
     pub engine_kind: EngineKind,
     pub num_engines: usize,
+    pub engines: Vec<EngineState>,
     pub max_power_watts: f32,
     pub max_thrust_lbf: f32,
     pub max_reverse_ratio: f32,
@@ -781,6 +851,20 @@ impl BladeElementFdm {
             egt_c: 420.0,
         };
 
+        let engine_count = acf.num_engines.clamp(1, 8);
+        let mut engines = Vec::with_capacity(engine_count);
+        for i in 0..engine_count {
+            let lat_x = if engine_count == 1 || (engine_count % 2 == 1 && i == engine_count - 1) {
+                0.0
+            } else {
+                let pair = (i / 2) as f32 + 1.0;
+                let sign = if i % 2 == 0 { -1.0 } else { 1.0 };
+                let frac = (0.16 * pair).min(0.42);
+                sign * (wingspan_m * frac).clamp(1.8, 18.0)
+            };
+            engines.push(EngineState::new(i, Vec3::new(lat_x, -0.35, -1.2)));
+        }
+
         Self {
             aircraft_name: acf.name.clone(),
             empty_plus_pilot_kg,
@@ -790,6 +874,7 @@ impl BladeElementFdm {
             cg_m: acf.cg_m,
             engine_kind: acf.engine_kind,
             num_engines: acf.num_engines,
+            engines,
             max_power_watts: acf.max_power_watts,
             max_thrust_lbf: acf.max_thrust_lbf,
             max_reverse_ratio: acf.max_reverse_ratio,
@@ -1229,8 +1314,9 @@ impl BladeElementFdm {
                 0.0
             };
 
-            // True Wieselsberger Ground Effect (h/b) + Finite-Wing Induced Drag + Wing Icing
-            let agl = self.state.altitude_agl_m();
+            // True Per-Element Wieselsberger Ground Effect (h_el/b) + Finite-Wing Induced Drag + Wing Icing
+            let el_world_y_off = (self.state.orientation * el.pos_rel_cg).y;
+            let agl = (self.state.altitude_agl_m() + el_world_y_off).max(0.2);
             let h_over_b = (agl / self.wingspan_m.max(6.0)).clamp(0.015, 2.0);
             let k_ge = (16.0 * h_over_b).powi(2) / (1.0 + (16.0 * h_over_b).powi(2));
             let ice = self.state.wing_ice_ratio;
@@ -1391,137 +1477,229 @@ impl BladeElementFdm {
             torque_body.z -= (controls.roll * 1.4 + omega.z) * kd_r;
         }
 
-        // 3. Multi-engine Jet / Turboprop / Piston / Helicopter Rotor propulsion & Fuel burn
-        let has_fuel = self.systems.engine_running
+        // 3. Per-Engine [0..7] Jet / Turboprop / Blade-Element Piston / Helicopter Rotor propulsion & Fuel burn
+        let master_fuel_ok = self.systems.engine_running
             && self.systems.fuel_selector != FuelSelector::Off
             && !self.failures.engine_fail
             && self.state.fuel_kg > 0.01
             && controls.mixture > 0.05;
         let mix_factor = controls.mixture.clamp(0.0, 1.0);
-        let eff_throttle = if has_fuel {
+        let eff_throttle = if master_fuel_ok {
             controls.throttle * (0.35 + 0.65 * mix_factor)
         } else {
             0.0
         };
-        let (thrust_n, burn_rate) = if self.is_glider {
+        let mut total_thrust_n = 0.0f32;
+        let mut total_burn = 0.0f32;
+        let mut any_ab = false;
+        let mut eng_thrust_force = Vec3::ZERO;
+        let mut eng_thrust_torque = Vec3::ZERO;
+
+        if self.is_glider {
             self.state.prop_rpm = 0.0;
             self.state.afterburner_active = false;
-            (0.0, 0.0)
+            for eng in &mut self.engines {
+                eng.running = false;
+                eng.thrust_n = 0.0;
+                eng.prop_rpm = 0.0;
+                eng.n1_pct = 0.0;
+                eng.ff_kg_s = 0.0;
+            }
         } else if self.is_helicopter {
             // Helicopter Main Rotor (Collective = throttle, Cyclic = pitch/roll, Tail Rotor = yaw)
-            let target_rpm = if has_fuel { 395.0 } else { 0.0 };
+            let target_rpm = if master_fuel_ok { 395.0 } else { 0.0 };
             self.state.prop_rpm += (target_rpm - self.state.prop_rpm) * (2.5 * dt).min(1.0);
             let rotor_frac = (self.state.prop_rpm / 395.0).clamp(0.0, 1.0);
             let agl = self.state.altitude_agl_m();
             let ige_boost = 1.0 + 0.18 * (1.0 - (agl / 10.0).clamp(0.0, 1.0));
             let max_lift = self.mass_kg * GRAVITY * 1.48 * (rho / 1.225) * ige_boost;
             let collective_lift = max_lift * eff_throttle * rotor_frac * rotor_frac;
-            // Tilt rotor disc slightly with cyclic stick
             let cyc_pitch = controls.pitch * 0.14;
             let cyc_roll = controls.roll * 0.14;
             force_body.y += collective_lift * (1.0 - 0.5 * (cyc_pitch * cyc_pitch + cyc_roll * cyc_roll));
             force_body.z += collective_lift * cyc_pitch;
             force_body.x += collective_lift * cyc_roll;
-            // Cyclic & tail rotor control moments
             let m_scale = self.mass_kg * 1.8;
             torque_body.x += controls.pitch * m_scale;
             torque_body.z -= controls.roll * m_scale;
             torque_body.y -= controls.yaw * m_scale * 1.2;
-            let burn = if has_fuel { 0.012 + eff_throttle * 0.025 } else { 0.0 };
-            (0.0, burn)
+            total_burn = if master_fuel_ok { 0.012 + eff_throttle * 0.025 } else { 0.0 };
+            if let Some(eng) = self.engines.first_mut() {
+                eng.running = master_fuel_ok;
+                eng.prop_rpm = self.state.prop_rpm;
+                eng.ff_kg_s = total_burn;
+                eng.n1_pct = rotor_frac * 100.0;
+            }
         } else {
-            match self.engine_kind {
-                EngineKind::Jet | EngineKind::Rocket => {
-                    let target_n1 = if has_fuel {
-                        22.0 + eff_throttle * 78.0
+            let eng_count = self.engines.len().max(1);
+            let is_rocket = self.engine_kind == EngineKind::Rocket;
+            let is_jet = matches!(self.engine_kind, EngineKind::Jet | EngineKind::Rocket);
+            let per_eng_max_n = if self.max_thrust_lbf > 10.0 {
+                self.max_thrust_lbf * 4.448_221_6
+            } else {
+                self.mass_kg * GRAVITY * 0.30 / (eng_count as f32)
+            };
+            let alt_scale = if is_rocket { 1.0 } else { (rho / 1.225).powf(0.75) };
+            let ram_boost = if self.has_afterburner && !is_rocket {
+                1.0 + 0.42 * mach_cur.min(2.0)
+            } else {
+                1.0
+            };
+            let prop_diam_m = if self.engine_kind == EngineKind::Turboprop {
+                2.55
+            } else {
+                1.90
+            };
+            let aoa_rad = self.state.aoa_deg.to_radians();
+
+            // Respect external caller initialization of `self.n1_pct` (e.g., in-air spawns & tests)
+            if self.n1_pct > 45.0 && self.engines.iter().all(|e| (e.n1_pct - 22.0).abs() < 1.0) {
+                for eng in &mut self.engines {
+                    eng.n1_pct = self.n1_pct;
+                }
+            }
+            let mut sum_n1 = 0.0f32;
+            let mut sum_rpm = 0.0f32;
+            for (idx, eng) in self.engines.iter_mut().enumerate() {
+                let single_fail = self.failures.engine_failed.get(idx).copied().unwrap_or(false)
+                    || (self.failures.engine_fail_left && idx == 0);
+                eng.failed = self.failures.engine_fail || single_fail;
+                let eng_fuel_ok = master_fuel_ok && !eng.failed;
+                eng.running = eng_fuel_ok;
+                eng.throttle_cmd = if eng_fuel_ok { eff_throttle } else { 0.0 };
+
+                if is_jet {
+                    let target_n1 = if eng_fuel_ok {
+                        22.0 + eng.throttle_cmd * 78.0
                     } else {
                         0.0
                     };
-                    // Nonlinear turbofan N1 spool dynamics (sluggish idle-to-50%, snappy 50%-to-95%)
-                    let spool_rate = if target_n1 > self.n1_pct {
-                        0.65 + 1.95 * (self.n1_pct / 100.0).powi(2)
+                    let spool_rate = if eng.failed {
+                        6.0
+                    } else if target_n1 > eng.n1_pct {
+                        0.65 + 1.95 * (eng.n1_pct / 100.0).powi(2)
                     } else {
                         1.45
                     };
-                    self.n1_pct += (target_n1 - self.n1_pct) * (spool_rate * dt).min(1.0);
-                    self.state.prop_rpm = self.n1_pct * 30.0;
-                    let n1_frac = ((self.n1_pct - 20.0) / 80.0).clamp(0.0, 1.0);
-                    let per_eng_n = if self.max_thrust_lbf > 10.0 {
-                        self.max_thrust_lbf * 4.448_221_6
+                    eng.n1_pct += (target_n1 - eng.n1_pct) * (spool_rate * dt).min(1.0);
+                    let target_n2 = if eng_fuel_ok {
+                        58.0 + eng.throttle_cmd * 41.0
                     } else {
-                        self.mass_kg * GRAVITY * 0.30 / (self.num_engines.max(1) as f32)
+                        0.0
                     };
-                    let total_max_n = per_eng_n * (self.num_engines as f32);
-                    let is_rocket = self.engine_kind == EngineKind::Rocket;
-                    // Rocket engines carry their own oxidizer (full vacuum thrust at Karman line!)
-                    let alt_scale = if is_rocket {
-                        1.0
+                    eng.n2_pct += (target_n2 - eng.n2_pct) * (1.2 * dt).min(1.0);
+                    let target_egt = if eng_fuel_ok {
+                        390.0 + eng.throttle_cmd * 490.0
                     } else {
-                        (rho / 1.225).powf(0.75)
+                        self.state.oat_c.max(15.0)
                     };
-                    let ram_boost = if self.has_afterburner && !is_rocket {
-                        1.0 + 0.42 * mach_cur.min(2.0)
+                    eng.egt_c += (target_egt - eng.egt_c) * (0.9 * dt).min(1.0);
+                    eng.oil_press_psi = if eng_fuel_ok { 42.0 + eng.n2_pct * 0.28 } else { 0.0 };
+                    eng.oil_temp_c = if eng_fuel_ok { 78.0 + eng.throttle_cmd * 28.0 } else { 25.0 };
+                    eng.prop_rpm = eng.n1_pct * 30.0;
+
+                    let n1_frac = if eng.failed {
+                        0.0
                     } else {
-                        1.0
+                        ((eng.n1_pct - 20.0) / 80.0).clamp(0.0, 1.0)
                     };
-                    let mut t_n = total_max_n * n1_frac.powf(1.6) * alt_scale * ram_boost;
-                    // Orbital Reaction Control System (RCS) attitude thrusters in upper atmosphere / vacuum
-                    if is_rocket && rho < 0.08 && !self.state.on_ground {
-                        let m_rcs = self.mass_kg * 2.2;
-                        torque_body.x += controls.pitch * m_rcs - omega.x * self.inertia_body.x * 3.5;
-                        torque_body.z -= controls.roll * m_rcs + omega.z * self.inertia_body.z * 3.5;
-                        torque_body.y -= controls.yaw * m_rcs + omega.y * self.inertia_body.y * 3.0;
-                    }
+                    let mut t_e = per_eng_max_n * n1_frac.powf(1.6) * alt_scale * ram_boost;
                     let ab_on = self.has_afterburner
-                        && has_fuel
+                        && eng_fuel_ok
                         && controls.throttle > 0.90
                         && !controls.reverse_thrust;
-                    self.state.afterburner_active = ab_on;
                     if ab_on {
-                        t_n *= 1.48;
+                        any_ab = true;
+                        t_e *= 1.48;
                     }
                     if controls.reverse_thrust && self.state.on_ground && self.max_reverse_ratio > 0.01 {
-                        t_n = -t_n * self.max_reverse_ratio;
+                        t_e = -t_e * self.max_reverse_ratio;
                     }
-                    let idle_burn = if has_fuel { 0.04 * (self.num_engines as f32) } else { 0.0 };
-                    let ab_burn_mult = if ab_on { 2.4 } else { 1.0 };
-                    let burn = idle_burn + t_n.abs() * 1.6e-5 * ab_burn_mult;
-                    (t_n, burn)
-                }
-                EngineKind::Turboprop | EngineKind::Piston | EngineKind::Electric => {
-                    let target_rpm = if has_fuel {
-                        700.0 + eff_throttle * (self.design_prop_rpm - 700.0)
-                    } else {
+                    eng.thrust_n = t_e;
+                    let idle_burn = if eng_fuel_ok { 0.04 } else { 0.0 };
+                    eng.ff_kg_s = idle_burn + t_e.abs() * 1.6e-5 * if ab_on { 2.4 } else { 1.0 };
+                } else {
+                    // 1:1 Blade-Element Propeller model (advance ratio J, dynamic eta(J), P-factor, torque roll & feathering)
+                    let target_rpm = if eng_fuel_ok {
+                        700.0 + eng.throttle_cmd * (self.design_prop_rpm - 700.0)
+                    } else if eng.feathered {
                         0.0
+                    } else {
+                        // Unfeathered windmilling RPM proportional to forward airspeed
+                        ((-v_body.z).max(0.0) * 14.0).min(self.design_prop_rpm * 0.45)
                     };
-                    self.state.prop_rpm += (target_rpm - self.state.prop_rpm) * (3.0 * dt).min(1.0);
-                    let power_avail =
-                        self.max_power_watts * (self.num_engines as f32) * eff_throttle * (rho / 1.225);
-                    let prop_eff = 0.78;
-                    let v_eff = (-v_body.z).max(16.0);
-                    let t_n = (prop_eff * power_avail) / v_eff;
-                    // Propeller reactive torque roll, P-factor yaw & gyroscopic precession (omega x L_prop)
-                    if self.num_engines == 1 && self.state.prop_rpm > 500.0 {
-                        let omega_prop = (self.state.prop_rpm * std::f32::consts::TAU / 60.0).max(50.0);
-                        let prop_torque = (power_avail / omega_prop) * 0.28;
-                        torque_body.z += prop_torque; // left-roll reaction to clockwise prop
-                        torque_body.y += prop_torque * 0.18; // mild left-yaw slipstream spiral
-                        // Gyroscopic precession: pitch-down (+pitch rate) induces yaw; yaw induces pitch
-                        let l_prop = Vec3::new(0.0, 0.0, -omega_prop * 2.4);
-                        let gyro = omega.cross(l_prop);
-                        torque_body.x += gyro.x;
-                        torque_body.y += gyro.y;
+                    eng.prop_rpm += (target_rpm - eng.prop_rpm) * (3.0 * dt).min(1.0);
+                    let n_rps = (eng.prop_rpm / 60.0).max(1.0);
+                    let v_axial = (-v_body.z).max(0.0);
+                    let advance_j = (v_axial / (n_rps * prop_diam_m)).clamp(0.0, 1.8);
+                    // Classic blade-element propeller efficiency curve peaking near J = 0.65
+                    let eta_j = (0.72 + 0.14 * (1.0 - ((advance_j - 0.65) / 0.75).powi(2))).clamp(0.58, 0.86);
+                    let power_avail = self.max_power_watts * eng.throttle_cmd * (rho / 1.225);
+                    let t_e = if eng_fuel_ok {
+                        (eta_j * power_avail) / v_axial.max(16.0)
+                    } else {
+                        // Windmilling drag when failed; feathering reduces drag by 80%
+                        let q_prop = 0.5 * rho * v_axial * v_axial;
+                        let disc_area = std::f32::consts::FRAC_PI_4 * prop_diam_m * prop_diam_m;
+                        let drag_cd = if eng.feathered { 0.04 } else { 0.22 };
+                        -(q_prop * disc_area * drag_cd)
+                    };
+                    eng.thrust_n = t_e;
+                    eng.n1_pct = (eng.prop_rpm / self.design_prop_rpm.max(1000.0) * 100.0).clamp(0.0, 110.0);
+                    eng.n2_pct = eng.n1_pct;
+                    eng.egt_c = if eng_fuel_ok { 340.0 + eng.throttle_cmd * 420.0 } else { 30.0 };
+                    eng.oil_press_psi = if eng_fuel_ok { 45.0 + eng.n1_pct * 0.35 } else { 0.0 };
+                    eng.oil_temp_c = if eng_fuel_ok { 75.0 + eng.throttle_cmd * 30.0 } else { 25.0 };
+                    eng.ff_kg_s = if eng_fuel_ok { 0.0012 + power_avail * 7.5e-8 } else { 0.0 };
+
+                    if eng.prop_rpm > 500.0 && eng_fuel_ok {
+                        let omega_prop = (eng.prop_rpm * std::f32::consts::TAU / 60.0).max(50.0);
+                        // Reactive torque roll & spiral slipstream yaw
+                        if eng_count == 1 {
+                            let prop_torque = (power_avail / omega_prop) * 0.28;
+                            torque_body.z += prop_torque;
+                            torque_body.y += prop_torque * 0.18;
+                            // Gyroscopic precession: omega x L_prop
+                            let l_prop = Vec3::new(0.0, 0.0, -omega_prop * 2.4);
+                            let gyro = omega.cross(l_prop);
+                            torque_body.x += gyro.x;
+                            torque_body.y += gyro.y;
+                        }
+                        // P-factor: descending right blade sees higher AoA when aircraft nose is pitched up (alpha > 0)
+                        let p_factor_arm = 0.22 * prop_diam_m * aoa_rad.sin().clamp(-0.4, 0.5);
+                        if p_factor_arm.abs() > 1e-4 {
+                            eng_thrust_torque.y += t_e.max(0.0) * p_factor_arm;
+                        }
                     }
-                    let idle_burn = if has_fuel {
-                        0.0012 * (self.num_engines as f32)
-                    } else {
-                        0.0
-                    };
-                    let burn = idle_burn + power_avail * 7.5e-8;
-                    (t_n, burn)
                 }
+
+                let f_eng = Vec3::new(0.0, 0.0, -eng.thrust_n);
+                eng_thrust_force += f_eng;
+                // True 3D lever-arm asymmetric yaw & roll moment from each engine's body position
+                let m_eng = eng.pos_body_m.cross(f_eng);
+                eng_thrust_torque.y += m_eng.y;
+                if eng.pos_body_m.x.abs() > 0.5 {
+                    // Induced roll coupling toward failed wing engine (swept wing + slipstream loss)
+                    eng_thrust_torque.z -= eng.pos_body_m.x * eng.thrust_n * 0.18;
+                }
+                total_thrust_n += eng.thrust_n;
+                total_burn += eng.ff_kg_s;
+                sum_n1 += eng.n1_pct;
+                sum_rpm += eng.prop_rpm;
             }
-        };
+            self.n1_pct = sum_n1 / (eng_count as f32);
+            self.state.prop_rpm = sum_rpm / (eng_count as f32);
+            self.state.afterburner_active = any_ab;
+            if is_rocket && rho < 0.08 && !self.state.on_ground {
+                let m_rcs = self.mass_kg * 2.2;
+                torque_body.x += controls.pitch * m_rcs - omega.x * self.inertia_body.x * 3.5;
+                torque_body.z -= controls.roll * m_rcs + omega.z * self.inertia_body.z * 3.5;
+                torque_body.y -= controls.yaw * m_rcs + omega.y * self.inertia_body.y * 3.0;
+            }
+        }
+
+        let thrust_n = total_thrust_n;
+        let burn_rate = total_burn;
         let vtol_angle = if self.has_vtol {
             controls.vector_ratio.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2
         } else {
@@ -1529,33 +1707,51 @@ impl BladeElementFdm {
         };
         if self.has_vtol && vtol_angle > 0.05 {
             // Vector jet exhaust from horizontal (-Z) to vertical (+Y) for VTOL hover & STOVL
-            let hover_boost = if self.has_vtol {
-                let min_hover_n = self.mass_kg * GRAVITY * 1.32;
-                let n1_frac = ((self.n1_pct - 20.0) / 80.0).clamp(0.0, 1.0);
-                thrust_n.max(min_hover_n * n1_frac.powf(1.4))
-            } else {
-                thrust_n
-            };
+            let min_hover_n = self.mass_kg * GRAVITY * 1.32;
+            let n1_frac = ((self.n1_pct - 20.0) / 80.0).clamp(0.0, 1.0);
+            let hover_boost = thrust_n.max(min_hover_n * n1_frac.powf(1.4));
             force_body.z -= hover_boost * vtol_angle.cos();
             force_body.y += hover_boost * vtol_angle.sin();
-            // Reaction Control System (RCS) puff-jets for hover attitude authority
             let rcs_blend = (vtol_angle / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0);
             let m_rcs = self.mass_kg * 3.2 * rcs_blend;
             torque_body.x += controls.pitch * m_rcs - omega.x * self.inertia_body.x * 6.0 * rcs_blend;
             torque_body.z -= controls.roll * m_rcs + omega.z * self.inertia_body.z * 6.0 * rcs_blend;
             torque_body.y -= controls.yaw * m_rcs + omega.y * self.inertia_body.y * 5.0 * rcs_blend;
         } else {
-            // Single-engine failure on multi-engine aircraft: reduce thrust & apply Vmc asymmetric yaw/roll
-            if self.failures.engine_fail_left && self.num_engines >= 2 && thrust_n > 1.0 {
-                let per_eng = thrust_n / (self.num_engines as f32);
-                let live_thrust = thrust_n - per_eng;
-                force_body.z -= live_thrust;
-                let eng_arm_x = (self.wingspan_m * 0.16).clamp(1.8, 12.0);
-                // Live right engine(s) pull nose left (+Y yaw) & induce left roll (+Z roll) toward dead engine
-                torque_body.y += per_eng * eng_arm_x;
-                torque_body.z += per_eng * eng_arm_x * 0.18;
+            force_body += eng_thrust_force;
+            torque_body += eng_thrust_torque;
+        }
+
+        // 3b. Cabin Pressurization, Environmental Control (Packs/Bleed) & Hypoxia Physiology
+        {
+            let alt_msl_ft = self.state.altitude_msl_ft(airport_elev_m).max(0.0);
+            let p_out_psi = atm.pressure_pa / 6894.757;
+            let any_running = self.engines.iter().any(|e| e.running) || self.systems.apu_on;
+            let is_pressurized = !self.is_glider && !self.is_helicopter && self.mass_kg > 3500.0;
+            let press = &mut self.systems.pressurization;
+            if is_pressurized && press.pack_bleed_on && any_running {
+                let target_ft = alt_msl_ft.min(press.target_cabin_alt_ft.max(0.0));
+                let diff_ft = target_ft - press.cabin_alt_ft;
+                let max_rate_fpm = 500.0;
+                let vs_fpm = (diff_ft * 6.0).clamp(-max_rate_fpm, max_rate_fpm);
+                press.cabin_vs_fpm = vs_fpm;
+                press.cabin_alt_ft = (press.cabin_alt_ft + (vs_fpm / 60.0) * dt).max(0.0);
             } else {
-                force_body.z -= thrust_n;
+                // Unpressurized aircraft or pack/bleed failure -> rapid cabin climb toward ambient altitude
+                let diff_ft = alt_msl_ft - press.cabin_alt_ft;
+                let max_rate_fpm = if is_pressurized { 42_000.0 } else { 18_000.0 };
+                let vs_fpm = (diff_ft * 12.0).clamp(-max_rate_fpm, max_rate_fpm);
+                press.cabin_vs_fpm = vs_fpm;
+                press.cabin_alt_ft = (press.cabin_alt_ft + (vs_fpm / 60.0) * dt).max(0.0);
+            }
+            let p_cab_psi = IsaAtmosphere::at_altitude_m(press.cabin_alt_ft * 0.3048).pressure_pa / 6894.757;
+            // Structural positive relief valve caps cabin differential pressure at 8.6 PSI
+            press.diff_psi = (p_cab_psi - p_out_psi).clamp(0.0, 8.6);
+            if press.cabin_alt_ft > 12_500.0 {
+                let severity = ((press.cabin_alt_ft - 12_500.0) / 15_000.0).clamp(0.15, 1.5);
+                press.hypoxia_ratio = (press.hypoxia_ratio + 0.085 * severity * dt).min(1.0);
+            } else {
+                press.hypoxia_ratio = (press.hypoxia_ratio - 0.12 * dt).max(0.0);
             }
         }
         // Steam Catapult launch stroke (0 -> 165 kt in ~2.5s) & Carrier Arrestor Hook deceleration
@@ -1627,7 +1823,12 @@ impl BladeElementFdm {
                     let vel_wheel_world = self.state.velocity_world
                         + (self.state.orientation * omega.cross(gear.wheel_rel_cg));
 
-                    let fn_up = (gear.spring_k * pen - gear.damper_c * vel_wheel_world.y).max(0.0);
+                    // Progressive nonlinear oleo-pneumatic strut stiffness + asymmetric rebound damping
+                    let oleo_prog = 1.0 + 1.4 * (pen / 0.35).min(1.5);
+                    let damp_mult = if vel_wheel_world.y > 0.0 { 1.35 } else { 1.0 };
+                    let fn_up = (gear.spring_k * oleo_prog * pen
+                        - gear.damper_c * damp_mult * vel_wheel_world.y)
+                        .max(0.0);
                     let mut f_gear_world = Vec3::new(0.0, fn_up, 0.0);
 
                     // Wheel horizontal velocity in body frame
@@ -1878,9 +2079,54 @@ impl BladeElementFdm {
             controls.speedbrakes
         };
         dr.set("sim/flightmodel2/controls/speedbrake_ratio", eff_sb);
+        for (i, eng) in self.engines.iter().enumerate() {
+            dr.set(&format!("sim/flightmodel/engine/ENGN_N1_[{i}]"), eng.n1_pct);
+            dr.set(&format!("sim/flightmodel/engine/ENGN_N2_[{i}]"), eng.n2_pct);
+            dr.set(&format!("sim/flightmodel/engine/ENGN_EGT_c[{i}]"), eng.egt_c);
+            dr.set(&format!("sim/flightmodel/engine/ENGN_FF_[{i}]"), eng.ff_kg_s);
+            dr.set(
+                &format!("sim/flightmodel/engine/ENGN_oil_press_psi[{i}]"),
+                eng.oil_press_psi,
+            );
+            dr.set(
+                &format!("sim/flightmodel/engine/ENGN_running[{i}]"),
+                if eng.running { 1.0 } else { 0.0 },
+            );
+            dr.set(
+                &format!("sim/cockpit2/engine/indicators/N1_percent[{i}]"),
+                eng.n1_pct,
+            );
+            dr.set(
+                &format!("sim/cockpit2/engine/indicators/N2_percent[{i}]"),
+                eng.n2_pct,
+            );
+            dr.set(
+                &format!("sim/cockpit2/engine/indicators/EGT_deg_C[{i}]"),
+                eng.egt_c,
+            );
+        }
         dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", self.n1_pct);
         dr.set("sim/cockpit2/engine/indicators/N2_percent[0]", self.state.n2_pct);
         dr.set("sim/cockpit2/engine/indicators/EGT_deg_C[0]", self.state.egt_c);
+        // Cabin pressurization & hypoxia/G-load blackout
+        let press = &self.systems.pressurization;
+        dr.set(
+            "sim/cockpit2/pressurization/indicators/cabin_altitude_ft",
+            press.cabin_alt_ft,
+        );
+        dr.set(
+            "sim/cockpit2/pressurization/indicators/cabin_vvi_fpm",
+            press.cabin_vs_fpm,
+        );
+        dr.set(
+            "sim/cockpit2/pressurization/indicators/pressure_diffential_psi",
+            press.diff_psi,
+        );
+        let g_blackout = ((self.state.g_load - 5.5) / 3.5).clamp(0.0, 1.0);
+        dr.set(
+            "sim/graphics/misc/blackout_ratio",
+            press.hypoxia_ratio.max(g_blackout),
+        );
 
         dr.set("sim/flightmodel/position/indicated_airspeed", self.state.ias_kts);
         dr.set("sim/flightmodel2/controls/thrust_vector_ratio", controls.vector_ratio);
@@ -2998,6 +3244,148 @@ mod tests {
             fdm.state.omega_body.y > 0.04,
             "Left toe brake during taxi should pivot aircraft left (+Y yaw, got {:.4} rad/s)",
             fdm.state.omega_body.y
+        );
+    }
+
+    #[test]
+    fn per_engine_asymmetric_thrust_and_feathering() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse B747-400");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        assert!(fdm.engines.len() >= 2, "B747 should have multi-engine array");
+        let mut dr = DataRefStore::new();
+        fdm.state.position_m = Vec3::new(0.0, 1500.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -135.0);
+        fdm.state.on_ground = false;
+
+        // Fail engine 0 (left) while keeping engine 1 (right) running at full power
+        fdm.failures.engine_failed[0] = true;
+        let ctrl = FlightControls {
+            throttle: 1.0,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..180 {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        let n1_eng0 = dr.get("sim/flightmodel/engine/ENGN_N1_[0]");
+        let n1_eng1 = dr.get("sim/flightmodel/engine/ENGN_N1_[1]");
+        assert!(
+            n1_eng0 < 15.0 && n1_eng1 > 75.0,
+            "Engine 0 should spool down ({n1_eng0:.1}%) while Engine 1 stays high ({n1_eng1:.1}%)"
+        );
+        assert!(
+            fdm.state.omega_body.y > 0.005,
+            "Left engine failure must induce left (+Y) asymmetric yaw, got {:.5}",
+            fdm.state.omega_body.y
+        );
+    }
+
+    #[test]
+    fn blade_element_propeller_p_factor_and_torque() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path =
+            xplane_dir.join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Cessna 172SP");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        fdm.state.position_m = Vec3::new(0.0, 800.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, -4.5, -36.0); // positive AoA climb attitude
+        fdm.state.on_ground = false;
+
+        let ctrl = FlightControls {
+            throttle: 1.0,
+            brakes: 0.0,
+            pitch_trim: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..60 {
+            fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.engines[0].thrust_n > 1500.0,
+            "Blade-element prop should produce positive climb thrust, got {:.1} N",
+            fdm.engines[0].thrust_n
+        );
+        // Check feathering reduces failed-engine windmilling drag
+        fdm.failures.engine_failed[0] = true;
+        fdm.engines[0].feathered = false;
+        fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        let drag_unfeathered = -fdm.engines[0].thrust_n;
+        fdm.engines[0].feathered = true;
+        fdm.step(1.0 / 60.0, &ctrl, 130.0, &mut dr);
+        let drag_feathered = -fdm.engines[0].thrust_n;
+        assert!(
+            drag_feathered < drag_unfeathered * 0.35,
+            "Feathering should slash windmilling prop drag ({drag_feathered:.1} N vs {drag_unfeathered:.1} N)"
+        );
+    }
+
+    #[test]
+    fn pressurization_cabin_altitude_and_hypoxia() {
+        let xplane_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let acf_path = xplane_dir.join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let aircraft_dir = acf_path.parent().unwrap();
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse B747-400");
+        let mut fdm = BladeElementFdm::from_acf(&acf, &xplane_dir, aircraft_dir);
+        let mut dr = DataRefStore::new();
+        // Cruise at FL350 (10,668 m)
+        fdm.state.position_m = Vec3::new(0.0, 10_668.0, 0.0);
+        fdm.state.velocity_world = Vec3::new(0.0, 0.0, -230.0);
+        fdm.state.on_ground = false;
+        fdm.systems.pressurization.pack_bleed_on = true;
+        fdm.systems.pressurization.cabin_alt_ft = 7000.0;
+
+        let ctrl = FlightControls {
+            throttle: 0.85,
+            brakes: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..120 {
+            fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
+        }
+        assert!(
+            fdm.systems.pressurization.cabin_alt_ft <= 7500.0
+                && fdm.systems.pressurization.diff_psi > 5.0
+                && fdm.systems.pressurization.hypoxia_ratio < 0.01,
+            "Pressurized FL350 cruise should hold cabin <= 7500ft & diff > 5 PSI (cab={:.0}, dP={:.2})",
+            fdm.systems.pressurization.cabin_alt_ft,
+            fdm.systems.pressurization.diff_psi
+        );
+
+        // Turn off packs -> rapid decompression -> cabin climbs above 12,500 ft -> hypoxia accumulates
+        fdm.systems.pressurization.pack_bleed_on = false;
+        for _ in 0..(12 * 60) {
+            fdm.state.position_m.y = 10_668.0;
+            fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
+        }
+        assert!(
+            fdm.systems.pressurization.cabin_alt_ft > 13_000.0
+                && fdm.systems.pressurization.hypoxia_ratio > 0.05,
+            "Depressurization at FL350 must climb cabin >13,000ft & trigger hypoxia (cab={:.0}, hyp={:.3})",
+            fdm.systems.pressurization.cabin_alt_ft,
+            fdm.systems.pressurization.hypoxia_ratio
         );
     }
 }

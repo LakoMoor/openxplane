@@ -1954,8 +1954,55 @@ impl OpenXPlaneApp {
                         self.fdm.state.egt_c,
                         if self.fdm.systems.engine_running { "RUNNING" } else { "STOPPED" }
                     ));
+                    ui.separator();
+                    ui.strong("Cabin Pressurization & Packs");
+                    ui.horizontal(|ui| {
+                        ui.checkbox(
+                            &mut self.fdm.systems.pressurization.pack_bleed_on,
+                            "Packs / Bleed ON",
+                        );
+                        ui.monospace(format!(
+                            "CAB {:.0} ft | dP {:.1} PSI | HYP {:.0}%",
+                            self.fdm.systems.pressurization.cabin_alt_ft,
+                            self.fdm.systems.pressurization.diff_psi,
+                            self.fdm.systems.pressurization.hypoxia_ratio * 100.0
+                        ));
+                    });
+                    ui.separator();
+                    ui.strong(format!("Engines ({}):", self.fdm.engines.len()));
+                    for i in 0..self.fdm.engines.len() {
+                        let eng = self.fdm.engines[i];
+                        ui.horizontal(|ui| {
+                            ui.monospace(format!(
+                                "E{} N1:{:4.0}% EGT:{:3.0}C OIL:{:2.0}",
+                                i + 1,
+                                eng.n1_pct,
+                                eng.egt_c,
+                                eng.oil_press_psi
+                            ));
+                            if i < self.fdm.failures.engine_failed.len() {
+                                ui.checkbox(&mut self.fdm.failures.engine_failed[i], "Fail");
+                            }
+                            ui.checkbox(&mut self.fdm.engines[i].feathered, "Feather");
+                        });
+                    }
                 });
             self.show_aircraft_systems = open;
+        }
+
+        // Hypoxia / High-G Blackout visual vignette overlay
+        let blackout = self.datarefs.get("sim/graphics/misc/blackout_ratio").clamp(0.0, 0.92);
+        if blackout > 0.05 {
+            let screen = self.egui_ctx.screen_rect();
+            let alpha = (blackout * 235.0) as u8;
+            self.egui_ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("hypoxia_blackout_overlay"),
+            )).rect_filled(
+                screen,
+                0.0,
+                egui::Color32::from_rgba_unmultiplied(4, 6, 10, alpha),
+            );
         }
 
         // X-Plane 10 Plugin Admin & XPLM 2.10 Catalog Dialog
