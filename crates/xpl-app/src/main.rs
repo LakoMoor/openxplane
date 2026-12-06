@@ -27,7 +27,7 @@ use xpl_render::{
     CARRIER_DECK_POS,
 };
 use xpl_world::RunwayScene;
-use xpl_xplm::{discover_xpl_plugins, XplmCatalog};
+use xpl_xplm::{inspect_xpl_plugins, LoadedPluginInfo, PluginStatus, XluaRuntime, XplmCatalog};
 
 #[derive(Parser, Debug)]
 #[command(name = "openxplane", about = "OpenXPlane clean-room Rust flight simulator")]
@@ -134,7 +134,8 @@ struct OpenXPlaneApp {
     transponder: u16,
     atc_log: Vec<String>,
     xplm_catalog: XplmCatalog,
-    discovered_plugins: Vec<PathBuf>,
+    discovered_plugins: Vec<LoadedPluginInfo>,
+    xlua: XluaRuntime,
     replay_active: bool,
     replay_playing: bool,
     replay_index: usize,
@@ -249,15 +250,20 @@ impl OpenXPlaneApp {
         let scenery_packs = load_scenery_packs(&xplane_dir);
         let scenery_library = SceneryLibrary::load(&xplane_dir);
         let xplm_catalog = XplmCatalog::load_from_xplane(&xplane_dir);
-        let discovered_plugins = discover_xpl_plugins(&xplane_dir);
+        let discovered_plugins = inspect_xpl_plugins(&xplane_dir);
+        let mut datarefs = DataRefStore::new();
+        let xlua = XluaRuntime::load_from_aircraft(&aircraft_dir, &mut datarefs);
         let lights_catalog = xpl_formats::LightsCatalog::load_from_xplane(&xplane_dir);
         log::info!(
-            "Indexed {} virtual scenery assets, {} lights.txt specs, {} XPLM DataRefs, {} Commands, {} .xpl plugins",
+            "Indexed {} virtual scenery assets, {} lights.txt specs, {} XPLM DataRefs, {} Commands, {} .xpl plugins, {} XLua scripts ({} DRs, {} cmds)",
             scenery_library.len(),
             lights_catalog.len(),
             xplm_catalog.datarefs.len(),
             xplm_catalog.commands.len(),
-            discovered_plugins.len()
+            discovered_plugins.len(),
+            xlua.script_count(),
+            xlua.dataref_count(),
+            xlua.command_count()
         );
         let liveries = discover_liveries(&aircraft_dir);
         let selected_livery_idx = liveries
@@ -310,7 +316,7 @@ impl OpenXPlaneApp {
             nearby_navaids,
             nearby_fixes,
             fdm,
-            datarefs: DataRefStore::new(),
+            datarefs,
             controls: FlightControls::default(),
             canopy_target: 0.0,
             show_force_vectors: false,
@@ -353,6 +359,7 @@ impl OpenXPlaneApp {
             atc_log: vec!["KSEA Tower (119.90): Ready for IFR/VFR clearance.".to_string()],
             xplm_catalog,
             discovered_plugins,
+            xlua,
             replay_active: false,
             replay_playing: false,
             replay_index: 0,
@@ -560,6 +567,7 @@ impl OpenXPlaneApp {
                 self.aircraft_path = acf_path;
                 self.acf = new_acf;
                 self.fdm = new_fdm;
+                self.xlua = XluaRuntime::load_from_aircraft(&aircraft_dir, &mut self.datarefs);
                 self.controls = FlightControls::default();
                 self.canopy_target = 0.0;
             }
@@ -1963,10 +1971,21 @@ impl OpenXPlaneApp {
                         self.xplm_catalog.datarefs.len(),
                         self.xplm_catalog.commands.len()
                     ));
+                    ui.label(format!(
+                        "Embedded XLua Engine: {} scripts, {} DataRefs, {} Commands",
+                        self.xlua.script_count(),
+                        self.xlua.dataref_count(),
+                        self.xlua.command_count()
+                    ));
                     ui.separator();
                     ui.strong(format!("Discovered .xpl Plugins ({}):", self.discovered_plugins.len()));
                     for p in &self.discovered_plugins {
-                        ui.small(p.file_name().and_then(|s| s.to_str()).unwrap_or("plugin.xpl"));
+                        let status_txt = match &p.status {
+                            PluginStatus::Compatible(arch) => format!("Compatible [{arch}]"),
+                            PluginStatus::ArchMismatch(info) => format!("Arch mismatch [{info}]"),
+                            PluginStatus::UnsupportedFormat(fmt) => format!("Unsupported [{fmt}]"),
+                        };
+                        ui.small(format!("{} — {}", p.name, status_txt));
                     }
                 });
             self.show_plugins_dialog = open;
@@ -2531,10 +2550,13 @@ impl ApplicationHandler for OpenXPlaneApp {
                                         );
                                     }
                                     Obj8Manipulator::Command { command, .. } => {
-                                        // Toggle or pulse command-backed cockpit buttons (e.g. Zibo 737 / XP11)
-                                        let cur = self.datarefs.get(command);
-                                        let next = if cur > 0.5 { 0.0 } else { 1.0 };
-                                        self.datarefs.set(command, next);
+                                        // Execute embedded XLua command handler if registered, otherwise toggle fallback
+                                        let handled = self.xlua.invoke_command(command, &mut self.datarefs);
+                                        if !handled {
+                                            let cur = self.datarefs.get(command);
+                                            let next = if cur > 0.5 { 0.0 } else { 1.0 };
+                                            self.datarefs.set(command, next);
+                                        }
                                         if command.contains("gear_toggle") {
                                             self.controls.gear_down = !self.controls.gear_down;
                                         } else if command.contains("flaps_down") {
@@ -2780,6 +2802,7 @@ impl ApplicationHandler for OpenXPlaneApp {
                     );
                 }
                 xpl_xplm::tick_xplm(dt, &mut self.datarefs);
+                self.xlua.tick(dt, &mut self.datarefs);
                 if let Some(mp) = self.mp_client.as_mut() {
                     mp.send_state(
                         &self.profile.callsign,

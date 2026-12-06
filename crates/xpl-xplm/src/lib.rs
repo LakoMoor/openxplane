@@ -4,6 +4,9 @@
 //! `xpl-dataref::DataRefStore`, allowing native plugins or Rust integrations to
 //! read/write DataRefs and register flight-loop callbacks.
 
+pub mod xlua;
+pub use xlua::XluaRuntime;
+
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::fs;
@@ -342,6 +345,102 @@ extern "C" {
     fn dlclose(handle: *mut c_void) -> c_int;
 }
 
+/// Status of an inspected `.xpl` native plugin binary on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginStatus {
+    /// Compatible architecture for this host (ready to load / loaded via `dlopen`).
+    Compatible(String),
+    /// Binary architecture does not match the current host CPU (e.g. `x86_64` on `arm64`).
+    ArchMismatch(String),
+    /// Non-native binary format (e.g. Windows PE `.xpl` or Linux ELF `.xpl`).
+    UnsupportedFormat(String),
+}
+
+/// Metadata & compatibility report for a discovered `.xpl` plugin binary.
+#[derive(Debug, Clone)]
+pub struct LoadedPluginInfo {
+    pub name: String,
+    pub path: PathBuf,
+    pub status: PluginStatus,
+}
+
+/// Inspect the binary header (Mach-O / ELF / PE) of a `.xpl` plugin file without executing it.
+pub fn inspect_plugin_binary(path: &Path) -> PluginStatus {
+    let Ok(bytes) = fs::read(path) else {
+        return PluginStatus::UnsupportedFormat("unreadable".to_string());
+    };
+    if bytes.len() < 8 {
+        return PluginStatus::UnsupportedFormat("truncated".to_string());
+    }
+    let magic_le = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let magic_be = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let cputype_le = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+
+    let host_arch = std::env::consts::ARCH; // "aarch64" or "x86_64"
+    match (magic_le, magic_be) {
+        // 64-bit Mach-O little-endian
+        (0xfeed_facf, _) => {
+            let arch = match cputype_le {
+                0x0100_000c => "aarch64",
+                0x0100_0007 => "x86_64",
+                _ => "mach-o-64",
+            };
+            if cfg!(target_os = "macos") && arch == host_arch {
+                PluginStatus::Compatible(arch.to_string())
+            } else {
+                PluginStatus::ArchMismatch(format!("{arch} (host: {host_arch})"))
+            }
+        }
+        // 32-bit Mach-O
+        (0xfeed_face, _) => PluginStatus::ArchMismatch(format!("i386 32-bit (host: {host_arch})")),
+        // Universal / Fat Mach-O
+        (_, 0xcafe_babe) => {
+            if cfg!(target_os = "macos") {
+                PluginStatus::Compatible("universal-mach-o".to_string())
+            } else {
+                PluginStatus::UnsupportedFormat("macOS universal Mach-O".to_string())
+            }
+        }
+        // Linux ELF
+        (_, 0x7f45_4c46) => {
+            if cfg!(target_os = "linux") {
+                PluginStatus::Compatible("linux-elf".to_string())
+            } else {
+                PluginStatus::UnsupportedFormat("Linux ELF".to_string())
+            }
+        }
+        // Windows PE ("MZ")
+        _ if bytes[0] == b'M' && bytes[1] == b'Z' => {
+            if cfg!(target_os = "windows") {
+                PluginStatus::Compatible("windows-pe".to_string())
+            } else {
+                PluginStatus::UnsupportedFormat("Windows PE".to_string())
+            }
+        }
+        _ => PluginStatus::UnsupportedFormat("unknown binary".to_string()),
+    }
+}
+
+/// Discover and safely inspect all `.xpl` plugins in `Resources/plugins/`.
+pub fn inspect_xpl_plugins(xplane_dir: &Path) -> Vec<LoadedPluginInfo> {
+    discover_xpl_plugins(xplane_dir)
+        .into_iter()
+        .map(|path| {
+            let name = path
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .map(|parent| {
+                    let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("plugin.xpl");
+                    format!("{parent}/{fname}")
+                })
+                .unwrap_or_else(|| path.display().to_string());
+            let status = inspect_plugin_binary(&path);
+            LoadedPluginInfo { name, path, status }
+        })
+        .collect()
+}
+
 /// Dynamically loaded native X-Plane `.xpl` plugin handle (POSIX `dlopen`).
 pub struct LoadedXplPlugin {
     pub path: PathBuf,
@@ -574,7 +673,7 @@ mod tests {
             "expected > 1000 official X-Plane 10 Commands, got {}",
             cat.commands.len()
         );
-        let plugins = discover_xpl_plugins(xp);
+        let plugins = inspect_xpl_plugins(xp);
         assert!(!plugins.is_empty(), "expected at least one .xpl plugin in Resources/plugins");
     }
 
@@ -588,5 +687,92 @@ mod tests {
         let (drs, cmds) = discover_aircraft_xlua_scripts(zibo_dir, &mut store);
         assert!(drs > 100, "expected >100 Zibo 737-800X DataRefs, got {drs}");
         assert!(cmds > 100, "expected >100 Zibo 737-800X Commands, got {cmds}");
+    }
+
+    #[test]
+    fn xlua_runtime_executes_dataref_logic_and_commands() {
+        let mut store = DataRefStore::new();
+        store.set("sim/cockpit/electrical/battery_on", 1.0);
+
+        let mut rt = XluaRuntime::new();
+        rt.load_script_str(
+            "test_elec.lua",
+            r#"
+            simDR_bat = find_dataref("sim/cockpit/electrical/battery_on")
+            b738_bus = create_dataref("laminar/B738/electric/dc_bus1", "number")
+            b738_sw = create_dataref("laminar/B738/switches/taxi_light", "number")
+
+            function flight_start()
+                b738_sw = 0
+            end
+
+            function after_physics()
+                if simDR_bat == 1 then
+                    b738_bus = 28.0
+                else
+                    b738_bus = 0.0
+                end
+            end
+
+            function toggle_taxi_CMDhandler(phase, duration)
+                if phase == 0 then
+                    if b738_sw == 0 then
+                        b738_sw = 1
+                    else
+                        b738_sw = 0
+                    end
+                end
+            end
+
+            cmd_taxi = create_command("laminar/B738/toggle_switch/taxi_light", "Toggle Taxi", toggle_taxi_CMDhandler)
+            "#,
+            &mut store,
+        );
+
+        assert_eq!(rt.script_count(), 1);
+        assert_eq!(rt.dataref_count(), 3);
+        assert_eq!(rt.command_count(), 1);
+
+        rt.tick(1.0 / 60.0, &mut store);
+        assert!((store.get("laminar/B738/electric/dc_bus1") - 28.0).abs() < 1e-3);
+
+        // Toggle switch via XLua command
+        assert!(rt.invoke_command("laminar/B738/toggle_switch/taxi_light", &mut store));
+        assert!((store.get("laminar/B738/switches/taxi_light") - 1.0).abs() < 1e-3);
+        assert!(rt.invoke_command("laminar/B738/toggle_switch/taxi_light", &mut store));
+        assert!((store.get("laminar/B738/switches/taxi_light") - 0.0).abs() < 1e-3);
+
+        // Turn battery off -> bus drops to 0V
+        store.set("sim/cockpit/electrical/battery_on", 0.0);
+        rt.tick(1.0 / 60.0, &mut store);
+        assert!((store.get("laminar/B738/electric/dc_bus1") - 0.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn xlua_runtime_loads_real_zibo_scripts_safely() {
+        let zibo_dir = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10/Aircraft/Heavy Metal/B737-800X");
+        if !zibo_dir.is_dir() {
+            return;
+        }
+        let mut store = DataRefStore::new();
+        let mut rt = XluaRuntime::load_from_aircraft(zibo_dir, &mut store);
+        assert!(
+            rt.script_count() >= 10,
+            "expected >=10 Zibo XLua scripts, got {}",
+            rt.script_count()
+        );
+        assert!(
+            rt.dataref_count() > 1000,
+            "expected >1000 Zibo XLua DataRefs, got {}",
+            rt.dataref_count()
+        );
+        assert!(
+            rt.command_count() > 400,
+            "expected >400 Zibo XLua Commands, got {}",
+            rt.command_count()
+        );
+        // Must tick cleanly without panicking on real Zibo 737-800X Lua scripts
+        rt.tick(1.0 / 60.0, &mut store);
+        rt.tick(1.0 / 60.0, &mut store);
     }
 }

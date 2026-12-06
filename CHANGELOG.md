@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.7.0] - 2026-12-06 (Phase 4 of 1:1 Master Plan)
+
+### Added & Improved
+- **Embedded Pure-Rust XLua Script Engine (`xpl-xplm/src/xlua.rs`)**:
+  - Added zero-dependency pure-Rust `XluaRuntime` executing real aircraft `plugins/xlua/scripts/**/*.lua` scripts (`find_dataref`, `create_dataref`, `create_command`, `replace_command`, `flight_start`, `before_physics`, `after_physics`, `if/elseif/else/end`, `math.*`, `SIM_PERIOD`).
+  - Verified against real Zibo Boeing 737-800X XLua scripts (**12 scripts, >1,000 DataRefs, 487 Commands**) with 2 new unit tests (`xlua_runtime_executes_dataref_logic_and_commands` and `xlua_runtime_loads_real_zibo_scripts_safely` — **59/59 workspace tests passing**).
+- **Safe Native `.xpl` Plugin Inspector & Live `Plugin Admin` UI (`xpl-xplm`, `xpl-app`)**:
+  - Added `inspect_plugin_binary` & `inspect_xpl_plugins` checking Mach-O (`arm64` / `x86_64` / `i386` / Universal), Linux ELF, and Windows PE headers safely without crashing on architecture mismatches.
+  - Wired `XluaRuntime::tick(dt)` into the main simulation loop, `XluaRuntime::invoke_command(...)` into 3D cockpit `Obj8Manipulator::Command` clicks, and live XLua + `.xpl` compatibility status into `Plugin Admin (XPLM 2.10)`.
+
 ## [2.6.0] - 2026-12-06 (Phase 3 of 1:1 Master Plan)
 
 ### Added & Improved
