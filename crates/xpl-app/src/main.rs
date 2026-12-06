@@ -27,7 +27,7 @@ use xpl_formats::{
     discover_aircraft, find_airport, find_nearby_fixes, find_nearby_navaids, find_terrain_dsf,
     AcfAircraft, DiscoveredAircraft, NavFix, Navaid, Obj8Manipulator, SceneryLibrary,
 };
-use xpl_net::MultiplayerClient;
+use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan};
 use xpl_render::{
     append_runway_lighting_lines, carrier_deck_y_at, save_animated_gif, SceneRenderer,
     CARRIER_DECK_POS,
@@ -125,6 +125,13 @@ struct OpenXPlaneApp {
     show_plugins_dialog: bool,
     show_joystick_dialog: bool,
     show_keyboard_ref: bool,
+    show_vatsim_dialog: bool,
+    vatsim: Option<VatsimClient>,
+    vatsim_password: String,
+    vatsim_chat_input: String,
+    vatsim_dest: String,
+    vatsim_route: String,
+    vatsim_mode_c: bool,
     launcher_search: String,
     launcher_cold_dark: bool,
     show_rendering_options: bool,
@@ -366,6 +373,13 @@ impl OpenXPlaneApp {
             show_plugins_dialog: false,
             show_joystick_dialog: false,
             show_keyboard_ref: false,
+            show_vatsim_dialog: false,
+            vatsim: None,
+            vatsim_password: String::new(),
+            vatsim_chat_input: String::new(),
+            vatsim_dest: "KSFO".to_string(),
+            vatsim_route: "SEA J1 LMT RBL".to_string(),
+            vatsim_mode_c: true,
             launcher_search: String::new(),
             launcher_cold_dark: false,
             show_rendering_options: false,
@@ -1185,6 +1199,7 @@ impl OpenXPlaneApp {
                 });
                 ui.menu_button("Plugins", |ui| {
                     ui.checkbox(&mut self.show_plugins_dialog, "Plugin Admin & XPLM Catalog");
+                    ui.checkbox(&mut self.show_vatsim_dialog, "VATSIM / FSD Online Network...");
                 });
                 ui.menu_button("Settings", |ui| {
                     ui.checkbox(&mut self.show_rendering_options, "Rendering Options...");
@@ -2464,6 +2479,124 @@ impl OpenXPlaneApp {
             self.show_keyboard_ref = open;
         }
 
+        // VATSIM / FSD Online Network Client Dialog
+        if self.show_vatsim_dialog {
+            let mut open = self.show_vatsim_dialog;
+            egui::Window::new("VATSIM / FSD Online Network")
+                .open(&mut open)
+                .default_pos([340.0, 90.0])
+                .default_width(430.0)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    egui::Grid::new("vatsim_grid").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+                        ui.label("FSD Server:");
+                        ui.text_edit_singleline(&mut self.profile.vatsim_server);
+                        ui.end_row();
+                        ui.label("Callsign / ICAO:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.profile.callsign).desired_width(90.0));
+                            ui.add(egui::TextEdit::singleline(&mut self.profile.vatsim_aircraft_icao).desired_width(60.0));
+                        });
+                        ui.end_row();
+                        ui.label("CID / Password:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.profile.vatsim_cid).desired_width(95.0));
+                            ui.add(egui::TextEdit::singleline(&mut self.vatsim_password).password(true).desired_width(110.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.horizontal(|ui| {
+                        if self.vatsim.is_some() {
+                            if ui.button("Disconnect").clicked() {
+                                self.vatsim = None;
+                                self.status_msg = "Disconnected from VATSIM / FSD".to_string();
+                            }
+                            ui.checkbox(&mut self.vatsim_mode_c, "Mode C");
+                            if ui.button("IDENT").clicked() {
+                                let (lat, lon) = self.runway_scene.projection.local_to_latlon(
+                                    self.fdm.state.position_m.x,
+                                    self.fdm.state.position_m.z,
+                                );
+                                let alt_ft = self.fdm.state.altitude_msl_ft(self.runway_scene.elevation_m);
+                                if let Some(v) = self.vatsim.as_mut() {
+                                    v.send_position(
+                                        self.vatsim_mode_c,
+                                        true,
+                                        self.transponder,
+                                        lat,
+                                        lon,
+                                        alt_ft,
+                                        self.fdm.state.ias_kts,
+                                        self.fdm.state.pitch_deg,
+                                        self.fdm.state.roll_deg,
+                                        self.fdm.state.heading_deg,
+                                        self.fdm.state.on_ground,
+                                    );
+                                }
+                            }
+                        } else if ui.button("Connect to FSD").clicked() {
+                            match VatsimClient::connect(
+                                &self.profile.vatsim_server,
+                                &self.profile.callsign,
+                                &self.profile.vatsim_cid,
+                                &self.vatsim_password,
+                                &self.profile.profile_name,
+                            ) {
+                                Ok(c) => {
+                                    self.vatsim = Some(c);
+                                    self.status_msg = format!("Connected to FSD {}", self.profile.vatsim_server);
+                                }
+                                Err(e) => {
+                                    self.status_msg = format!("VATSIM FSD error: {e}");
+                                }
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("Dest:");
+                        ui.add(egui::TextEdit::singleline(&mut self.vatsim_dest).desired_width(55.0));
+                        ui.label("Route:");
+                        ui.add(egui::TextEdit::singleline(&mut self.vatsim_route).desired_width(150.0));
+                        if ui.button("File FP").clicked() {
+                            if let Some(v) = self.vatsim.as_mut() {
+                                v.file_flight_plan(&VatsimFlightPlan {
+                                    callsign: self.profile.callsign.clone(),
+                                    aircraft_icao: self.profile.vatsim_aircraft_icao.clone(),
+                                    dep_icao: self.runway_scene.airport_icao.clone(),
+                                    dest_icao: self.vatsim_dest.clone(),
+                                    cruise_alt_ft: 35000,
+                                    tas_kts: 450,
+                                    route: self.vatsim_route.clone(),
+                                    remarks: "/V/ OpenXPlane".to_string(),
+                                });
+                            }
+                        }
+                    });
+                    if let Some(v) = self.vatsim.as_mut() {
+                        ui.small(format!(
+                            "Online Nearby: {} Pilots | {} ATC Controllers | COM1 {:.3}",
+                            v.pilots.len(),
+                            v.controllers.len(),
+                            self.com1_mhz
+                        ));
+                        egui::ScrollArea::vertical().max_height(100.0).show(ui, |ui| {
+                            for msg in v.chat_log.iter().rev().take(12) {
+                                ui.small(msg);
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.text_edit_singleline(&mut self.vatsim_chat_input);
+                            if ui.button("Transmit").clicked() && !self.vatsim_chat_input.trim().is_empty() {
+                                let txt = std::mem::take(&mut self.vatsim_chat_input);
+                                v.send_text(self.com1_mhz, &txt);
+                            }
+                        });
+                    }
+                });
+            self.show_vatsim_dialog = open;
+        }
+
         // X-Plane 10 Rendering Options Dialog
         if self.show_rendering_options {
             let mut open = self.show_rendering_options;
@@ -3322,6 +3455,34 @@ impl ApplicationHandler for OpenXPlaneApp {
                         self.fdm.state.prop_angle_deg,
                     );
                     mp.poll(&self.profile.callsign);
+                }
+                if let Some(v) = self.vatsim.as_mut() {
+                    let (lat, lon) = self.runway_scene.projection.local_to_latlon(
+                        self.fdm.state.position_m.x,
+                        self.fdm.state.position_m.z,
+                    );
+                    let alt_ft = self.fdm.state.altitude_msl_ft(self.runway_scene.elevation_m);
+                    let gs_kts = Vec3::new(
+                        self.fdm.state.velocity_world.x,
+                        0.0,
+                        self.fdm.state.velocity_world.z,
+                    )
+                    .length()
+                        * 1.943_844;
+                    v.send_position(
+                        self.vatsim_mode_c,
+                        false,
+                        self.transponder,
+                        lat,
+                        lon,
+                        alt_ft,
+                        gs_kts,
+                        self.fdm.state.pitch_deg,
+                        self.fdm.state.roll_deg,
+                        self.fdm.state.heading_deg,
+                        self.fdm.state.on_ground,
+                    );
+                    v.poll();
                 }
                 let joy = self.joystick.poll(&self.profile.joystick);
                 if joy.active {

@@ -1,5 +1,10 @@
 //! Native UDP multiplayer networking (`OXPL` v1 binary protocol) for OpenXPlane.
 
+pub mod vatsim;
+pub use vatsim::{
+    decode_fsd_pbh, encode_fsd_pbh, VatsimClient, VatsimController, VatsimFlightPlan, VatsimPilot,
+};
+
 use glam::{Quat, Vec3};
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};

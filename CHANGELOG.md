@@ -2,6 +2,14 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.6.0] - 2026-12-06 (Native VATSIM / FSD Online Network Client)
+
+### Added & Improved
+- **Pure-Rust VATSIM / IVAO FSD TCP Protocol Client (`xpl-net/src/vatsim.rs`)**:
+  - Implemented non-blocking FSD TCP client (`VatsimClient`) with `#AP` login, `@N`/`@S`/`@Y` pilot position packets, exact 32-bit FSD **PBH** (Pitch/Bank/Heading/On-Ground) bitfield codec, `$FP` flight plan filing, `#TM` COM1 radio text chat, `$AX` METAR queries, and `%` ATC controller tracking (+1 test `vatsim_fsd_pbh_and_packet_roundtrip`).
+- **VATSIM / FSD Online Network UI (`xpl-app`)**:
+  - Added **Plugins → VATSIM / FSD Online Network...** dialog with Server/CID/Callsign/ICAO, Mode C, IDENT, Flight Plan filing, live COM1 text radio, and nearby online pilot & ATC counts (**76/76 workspace tests passing**).
+
 ## [3.5.0] - 2026-12-06 (openOMSI + X-Plane 11 Flight Configuration UI & 1:1 Controls)
 
 ### Added & Improved
