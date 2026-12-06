@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-83%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-87%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| Zibo 737-800X `NORMAL_METALNESS` PBR (KLM) | Live 3D Glass ND: FMS Route & TCAS/VATSIM |
+| :---: | :---: |
+| ![Zibo 737-800X PBR Metal](docs/assets/screenshots/zibo_737_pbr_metal.png) | ![Zibo 737-800X Live ND FMS/TCAS](docs/assets/screenshots/zibo_nd_fms_route.png) |
+| *Cook-Torrance GGX PBR (`NORMAL_METALNESS`), metallic intakes & KSEA skyline* | *Live magenta FMS/Airways route (`KSEA→SEA→OLM→BTG`) & TCAS blips on 3D ND* |
+
+| 3D ATC A\* Taxi Ribbon & Shaded Traffic (GIF) | Wet-Runway PBR & 3D Touchdown Tire Smoke (GIF) |
+| :---: | :---: |
+| ![3D Traffic & ATC Taxi GIF](docs/assets/screenshots/traffic_and_taxi_live.gif) | ![Touchdown Smoke & Wet Runway GIF](docs/assets/screenshots/touchdown_smoke_and_rain.gif) |
+| *Glowing green ATC A\* taxiway path + shaded 3D AI/VATSIM airliners & HDR beacons* | *3D touchdown tire smoke particles + rain-slicked wet-runway PBR reflections* |
 
 | Zibo Boeing 737-800X (XP11 Study-Level, KLM Livery) | Zibo 737-800X 1:1 3D Flight Deck (PBR `*_NML` + 6 CRT) |
 | :---: | :---: |
@@ -107,7 +117,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v4.2.0` — 83/83 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v4.4.0` — 87/87 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -174,7 +184,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 83 workspace unit & integration tests
+# Run all 87 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

@@ -155,6 +155,11 @@ pub struct Obj8Model {
     pub texture: Option<String>,
     pub texture_lit: Option<String>,
     pub texture_normal: Option<String>,
+    /// X-Plane 11 `NORMAL_METALNESS`: blue channel of `TEXTURE_NORMAL` encodes metalness,
+    /// alpha channel encodes glossiness (smoothness).
+    pub normal_metalness: bool,
+    /// X-Plane `GLOBAL_specular <val>` multiplier (default `1.0`).
+    pub global_specular: f32,
     pub vertices: Vec<Obj8Vertex>,
     pub indices: Vec<u32>,
     pub commands: Vec<Obj8Command>,
@@ -171,6 +176,8 @@ impl Obj8Model {
         let mut texture = None;
         let mut texture_lit = None;
         let mut texture_normal = None;
+        let mut normal_metalness = false;
+        let mut global_specular = 1.0_f32;
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
         let mut commands = Vec::new();
@@ -204,6 +211,14 @@ impl Obj8Model {
                     let rest = line["TEXTURE_NORMAL".len()..].trim();
                     if !rest.is_empty() {
                         texture_normal = Some(rest.to_string());
+                    }
+                }
+                "NORMAL_METALNESS" => {
+                    normal_metalness = true;
+                }
+                "GLOBAL_specular" => {
+                    if let Some(val) = parts.next().and_then(|t| t.parse::<f32>().ok()) {
+                        global_specular = val.clamp(0.0, 2.0);
                     }
                 }
                 "POINT_COUNTS" => {
@@ -526,6 +541,8 @@ impl Obj8Model {
             texture,
             texture_lit,
             texture_normal,
+            normal_metalness,
+            global_specular,
             vertices,
             indices,
             commands,

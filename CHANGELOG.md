@@ -2,6 +2,21 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [4.4.0] - 2026-12-07 (XP11 `NORMAL_METALNESS` PBR, FMOD `.snd`, Airway Auto-Router, Live 3D ND & Visual Showcase)
+
+### Added & Improved
+- **X-Plane 11 `NORMAL_METALNESS` Cook-Torrance GGX PBR & Wet-Runway Reflections (`xpl-formats`, `xpl-render`)**:
+  - Parsed `NORMAL_METALNESS` and `GLOBAL_specular` in `Obj8Model` (+1 test `obj8_parses_normal_metalness_and_global_specular`).
+  - Upgraded `shader.wgsl` to Cook-Torrance GGX microfacet specular, metallic Fresnel `F0`, sky/horizon IBL reflections, and rain-slicked wet-runway tarmac reflections (`camera.weather_fx.x`).
+- **X-Plane 11 FMOD `.snd` & `GUIDs.txt` Parser + Live DataRef Trigger Engine (`xpl-formats/src/snd.rs`, `xpl-app`)**:
+  - Pure-Rust parser for `ACF_SOUNDS 1000` (`REQUIRES_BANK`, `BEGIN_SOUND_SPACE`/`AABB`, `BEGIN_SOUND_ATTACHMENT`, `EVENT_START_COND`/`EVENT_END_COND`/`DELTA`/`ABS_DELTA`) + `GUIDs.txt` lookup (+1 test `parse_zibo_fmod_snd_and_evaluate_conditions` verified against real Zibo `b738.snd`).
+  - Auto-loads `<aircraft_dir>/fmod/<stem>.snd` on startup, evaluates live DataRef triggers into `xpl-audio`, and displays active bank/trigger counts in **Plugins**.
+- **`earth_awy.dat` A\* Airway Auto-Router & Live 3D Glass ND Overlay (`xpl-formats`, `xpl-render`, `xpl-app`)**:
+  - Added `find_airway_route` A\* solver over worldwide `earth_awy.dat` airways (+1 test `airway_auto_router_finds_path_in_earth_awy`) + 1-click **Plugins → Auto-Route Airways** presets (`KSEA → KPDX`, `CYVR`, `KGEG`).
+  - Added `NdOverlay` & `SceneRenderer::set_nd_overlay` drawing live **magenta FMS/Airways route legs, waypoint diamonds & TCAS/VATSIM traffic blips** directly onto both B747-400 and Zibo 737-800X 3D Glass Cockpit NDs (+1 test `nd_renders_fms_route_and_tcas_blips` — **87/87 workspace tests passing**).
+- **Metal GPU Showcase Suite (`--capture-showcase`)**:
+  - Captured and published `zibo_737_pbr_metal.png`, `zibo_nd_fms_route.png`, `atc_taxi_traffic_ksea.png`, `traffic_and_taxi_live.gif`, and `touchdown_smoke_and_rain.gif`.
+
 ## [4.2.0] - 2026-12-06 (XPLM Custom Data Accessors, System Path & Moving Map VATSIM/FMS Overlay)
 
 ### Added & Improved

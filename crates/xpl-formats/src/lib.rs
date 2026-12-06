@@ -10,6 +10,7 @@ pub mod lights;
 pub mod nav_dat;
 pub mod obj8;
 pub mod scenery_defs;
+pub mod snd;
 
 pub use acf::{
     AcfAircraft, AcfAttachedObj, AcfEngineSpec, AcfError, AcfFuelTank, AcfGear, AcfPanelInstrument,
@@ -20,7 +21,7 @@ pub use apt_dat::{
     find_airport, search_airports, Airport, AirportBeacon, AirportGate, AirportWindsock,
     AptDatError, PaintedLine, Runway, TaxiEdge, TaxiNode, TaxiRoute, TaxiSign, TaxiwayPoly,
 };
-pub use awy_dat::{find_airways_for_fix, AirwaySegment, AwyDatError};
+pub use awy_dat::{find_airway_route, find_airways_for_fix, AirwayRouteFix, AirwaySegment, AwyDatError};
 pub use dsf::{
     dsf_relative_path, find_overlay_dsfs, find_terrain_dsf, DemRaster, DsfError,
     DsfObjectPlacement, DsfPolygonPlacement, DsfRoadChain, DsfTile,
@@ -32,6 +33,10 @@ pub use lights::{LightSpec, LightsCatalog};
 pub use nav_dat::{find_nearby_navaids, haversine_nm_bearing, NavDatError, Navaid, NavaidKind};
 pub use obj8::{Obj8Command, Obj8Error, Obj8Manipulator, Obj8Model, Obj8Vertex};
 pub use scenery_defs::{FacadeDef, ForestDef, ForestTreeSpec, SceneryDefError};
+pub use snd::{
+    discover_aircraft_snd, parse_fmod_guids, parse_snd_file, parse_snd_str, SndError, SndFile,
+    SoundAttachment, SoundCondOp, SoundCondition, SoundSpace,
+};
 
 use std::path::{Path, PathBuf};
 
@@ -573,5 +578,79 @@ NUMENR 4
         assert_eq!(plan.waypoints.len(), 4);
         assert_eq!(plan.waypoints[2].ident, "LMT");
         assert!((plan.waypoints[2].alt_ft - 35000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn obj8_parses_normal_metalness_and_global_specular() {
+        let sample = "\
+I
+800
+OBJ
+TEXTURE fuselage.dds
+TEXTURE_NORMAL fuselage_NML.png
+NORMAL_METALNESS
+GLOBAL_specular 0.85
+POINT_COUNTS 3 0 0 3
+VT 0 0 0 0 1 0 0 0
+VT 1 0 0 0 1 0 1 0
+VT 0 0 1 0 1 0 0 1
+IDX 0 1 2
+TRIS 0 3
+";
+        let model = Obj8Model::parse(sample).expect("parse PBR OBJ8");
+        assert!(model.normal_metalness, "NORMAL_METALNESS should be true");
+        assert!((model.global_specular - 0.85).abs() < 1e-4);
+    }
+
+    #[test]
+    fn parse_zibo_fmod_snd_and_evaluate_conditions() {
+        let synthetic = "\
+A
+1000
+ACF_SOUNDS
+DISABLE_LEGACY_ALERT_SOUNDS
+REQUIRES_BANK E_1.bank
+BEGIN_SOUND_SPACE
+  SOUND_INDEX 0
+  AABB -2.0 -0.3 -17.0 2.0 1.7 15.5
+END_SOUND_SPACE
+BEGIN_SOUND_ATTACHMENT
+  EVENT_NAME /switches/landing_light
+  VEH_PART cockpit 0
+  EVENT_START_COND ABS_DELTA=sim/cockpit2/switches/landing_lights_on > 0.5
+  EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+";
+        let snd = parse_snd_str(synthetic);
+        assert!(snd.disable_legacy_alerts);
+        assert_eq!(snd.required_banks, vec!["E_1.bank"]);
+        assert_eq!(snd.sound_spaces.len(), 1);
+        assert_eq!(snd.attachments.len(), 1);
+        assert!(snd.attachments[0].should_start(|_| (1.0, 0.0)));
+        assert!(!snd.attachments[0].should_start(|_| (1.0, 1.0)));
+
+        // If real Zibo 737-800X is installed, verify real b738.snd parsing too
+        let zibo_snd = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10/Aircraft/Heavy Metal/B737-800X/fmod/b738.snd");
+        if zibo_snd.is_file() {
+            let real = parse_snd_file(zibo_snd).expect("parse real Zibo b738.snd");
+            assert!(real.required_banks.len() >= 10, "Zibo b738.snd has 13+ FMOD banks");
+            assert!(real.attachments.len() >= 100, "Zibo b738.snd has hundreds of attachments");
+            assert!(!real.event_guids.is_empty(), "Zibo GUIDs.txt should be indexed");
+        }
+    }
+
+    #[test]
+    fn airway_auto_router_finds_path_in_earth_awy() {
+        let awy_path = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10/Resources/default data/earth_awy.dat");
+        if !awy_path.is_file() {
+            return;
+        }
+        // KSEA (47.45, -122.31) -> KPDX (45.59, -122.60)
+        let route = find_airway_route(awy_path, 47.449, -122.309, 45.589, -122.597, 24)
+            .expect("auto-route KSEA -> KPDX");
+        assert!(
+            route.len() >= 2,
+            "Airway auto-router should find real airway waypoints between KSEA and KPDX"
+        );
     }
 }

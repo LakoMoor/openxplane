@@ -3,7 +3,7 @@ mod joystick;
 use clap::Parser;
 use glam::{Quat, Vec3};
 use joystick::JoystickManager;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -24,13 +24,13 @@ use xpl_fdm::{
     FuelSelector,
 };
 use xpl_formats::{
-    discover_aircraft, discover_fms_plans, find_airport, find_nearby_fixes, find_nearby_navaids,
-    find_terrain_dsf, parse_fms_plan, AcfAircraft, DiscoveredAircraft, NavFix, Navaid,
-    Obj8Manipulator, SceneryLibrary,
+    discover_aircraft, discover_aircraft_snd, discover_fms_plans, find_airport, find_airway_route,
+    find_nearby_fixes, find_nearby_navaids, find_terrain_dsf, parse_fms_plan, parse_snd_file,
+    AcfAircraft, DiscoveredAircraft, NavFix, Navaid, Obj8Manipulator, SceneryLibrary, SndFile,
 };
 use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan, XplaneUdpBridge};
 use xpl_render::{
-    append_runway_lighting_lines, carrier_deck_y_at, save_animated_gif, SceneRenderer,
+    append_runway_lighting_lines, carrier_deck_y_at, save_animated_gif, NdOverlay, SceneRenderer,
     TrafficAircraftInstance, CARRIER_DECK_POS,
 };
 use xpl_world::RunwayScene;
@@ -54,6 +54,10 @@ struct Cli {
     /// Render real GPU screenshots headlessly to this directory and exit
     #[arg(long)]
     capture_screenshots: Option<PathBuf>,
+
+    /// Render the v4.3–v4.4 showcase PNGs & animated GIFs headlessly to this directory and exit
+    #[arg(long)]
+    capture_showcase: Option<PathBuf>,
 
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
@@ -130,6 +134,9 @@ struct OpenXPlaneApp {
     vatsim: Option<VatsimClient>,
     udp_bridge: Option<XplaneUdpBridge>,
     fms_plan_files: Vec<PathBuf>,
+    active_fmod_snd: Option<SndFile>,
+    fmod_prev_drefs: HashMap<String, f32>,
+    fmod_fired_events: usize,
     vatsim_password: String,
     vatsim_chat_input: String,
     vatsim_dest: String,
@@ -282,6 +289,20 @@ impl OpenXPlaneApp {
         let scenery_packs = load_scenery_packs(&xplane_dir);
         let scenery_library = SceneryLibrary::load(&xplane_dir);
         let fms_plan_files = discover_fms_plans(&xplane_dir);
+        let acf_stem = aircraft_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let active_fmod_snd = discover_aircraft_snd(&aircraft_dir, acf_stem)
+            .and_then(|p| parse_snd_file(&p).ok());
+        if let Some(ref snd) = active_fmod_snd {
+            log::info!(
+                "Loaded FMOD .snd: {} banks, {} sound attachments, {} GUIDs",
+                snd.required_banks.len(),
+                snd.attachments.len(),
+                snd.event_guids.len()
+            );
+        }
         xpl_xplm::set_xplm_system_path(&xplane_dir);
         xpl_xplm::set_xplm_world_origin(
             runway_scene.projection.origin_lat_deg,
@@ -321,7 +342,8 @@ impl OpenXPlaneApp {
             .iter()
             .position(|l| l == &profile.last_livery)
             .unwrap_or(0);
-        let in_launcher = !cli.quick_start && cli.capture_screenshots.is_none();
+        let in_launcher =
+            !cli.quick_start && cli.capture_screenshots.is_none() && cli.capture_showcase.is_none();
 
         let aircraft_catalog = discover_aircraft(&xplane_dir);
         let selected_aircraft_idx = aircraft_catalog
@@ -394,6 +416,9 @@ impl OpenXPlaneApp {
             vatsim: None,
             udp_bridge: XplaneUdpBridge::bind("0.0.0.0:49000").ok(),
             fms_plan_files,
+            active_fmod_snd,
+            fmod_prev_drefs: HashMap::new(),
+            fmod_fired_events: 0,
             vatsim_password: String::new(),
             vatsim_chat_input: String::new(),
             vatsim_dest: "KSFO".to_string(),
@@ -1328,6 +1353,45 @@ impl OpenXPlaneApp {
                                 Err(e) => self.status_msg = e,
                             }
                         }
+                    }
+                    ui.menu_button("Auto-Route Airways (earth_awy.dat)", |ui| {
+                        let presets = [
+                            ("KSEA -> KPDX (Portland)", 45.5887_f64, -122.5975_f64),
+                            ("KSEA -> CYVR (Vancouver)", 49.1939_f64, -123.1844_f64),
+                            ("KSEA -> KGEG (Spokane)", 47.6199_f64, -117.5338_f64),
+                        ];
+                        for (label, dlat, dlon) in presets {
+                            if ui.button(label).clicked() {
+                                let awy_path = self.xplane_dir.join("Resources/default data/earth_awy.dat");
+                                let (olat, olon) = self.runway_scene.projection.local_to_latlon(
+                                    self.fdm.state.position_m.x,
+                                    self.fdm.state.position_m.z,
+                                );
+                                if let Ok(fixes) = find_airway_route(&awy_path, olat, olon, dlat, dlon, 24) {
+                                    if !fixes.is_empty() {
+                                        self.fms_route.clear();
+                                        for f in &fixes {
+                                            self.fms_route.add_waypoint(&f.ident, f.lat_deg, f.lon_deg, 18_000.0);
+                                        }
+                                        self.status_msg = format!(
+                                            "Auto-Routed Airways: {} ({} fixes)",
+                                            label,
+                                            fixes.len()
+                                        );
+                                    }
+                                }
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    if let Some(ref snd) = self.active_fmod_snd {
+                        ui.separator();
+                        ui.label(format!(
+                            "FMOD .snd: {} banks, {} triggers ({} fired)",
+                            snd.required_banks.len(),
+                            snd.attachments.len(),
+                            self.fmod_fired_events
+                        ));
                     }
                     if !self.fms_plan_files.is_empty() {
                         ui.menu_button("Load SimBrief .fms Plan", |ui| {
@@ -4070,10 +4134,73 @@ impl ApplicationHandler for OpenXPlaneApp {
                     });
                 }
 
+                // Evaluate FMOD .snd DataRef triggers against live DataRefStore
+                if let Some(ref snd) = self.active_fmod_snd {
+                    let mut fired_now = false;
+                    for att in &snd.attachments {
+                        if att.event_name.is_none() || att.start_conds.is_empty() {
+                            continue;
+                        }
+                        let triggered = att.should_start(|dr_name| {
+                            let cur = self.datarefs.get(dr_name);
+                            let prev = *self.fmod_prev_drefs.get(dr_name).unwrap_or(&cur);
+                            (cur, prev)
+                        });
+                        if triggered {
+                            fired_now = true;
+                            self.fmod_fired_events = self.fmod_fired_events.saturating_add(1);
+                        }
+                        for c in &att.start_conds {
+                            self.fmod_prev_drefs
+                                .insert(c.dataref.clone(), self.datarefs.get(&c.dataref));
+                        }
+                    }
+                    if fired_now {
+                        if let Some(audio) = self.audio.as_mut() {
+                            audio.play_switch_click();
+                        }
+                    }
+                }
+
+                // Build live 3D Glass Cockpit ND overlay (FMS/Airway magenta route + TCAS/VATSIM traffic)
+                let nd_overlay = {
+                    let own_pos = self.fdm.state.position_m;
+                    let own_fwd = (self.fdm.state.orientation * Vec3::NEG_Z).normalize_or_zero();
+                    let own_right = (self.fdm.state.orientation * Vec3::X).normalize_or_zero();
+                    let m_per_nm = 1852.0_f32;
+                    let route_pts_nm: Vec<(f32, f32, String)> = self
+                        .fms_route
+                        .waypoints
+                        .iter()
+                        .map(|wp| {
+                            let wp_pos = self
+                                .runway_scene
+                                .projection
+                                .latlon_to_local(wp.lat_deg, wp.lon_deg, 0.0);
+                            let d = Vec3::new(wp_pos.x - own_pos.x, 0.0, wp_pos.z - own_pos.z);
+                            (d.dot(own_right) / m_per_nm, d.dot(own_fwd) / m_per_nm, wp.ident.clone())
+                        })
+                        .collect();
+                    let traffic_nm: Vec<(f32, f32, i32)> = traffic_3d
+                        .iter()
+                        .map(|t| {
+                            let d = t.position - own_pos;
+                            let rel_fl = ((d.y / 0.3048) / 100.0).round() as i32;
+                            (d.dot(own_right) / m_per_nm, d.dot(own_fwd) / m_per_nm, rel_fl)
+                        })
+                        .collect();
+                    NdOverlay {
+                        route_pts_nm,
+                        traffic_nm,
+                        range_nm: 20.0,
+                    }
+                };
+
                 if let (Some(surface), Some(renderer)) =
                     (self.surface.as_ref(), self.renderer.as_mut())
                 {
                     renderer.set_traffic_aircraft(&traffic_3d);
+                    renderer.set_nd_overlay(nd_overlay);
                     // Live GPWS altitude & sink-rate callouts + Procedural Audio Alerts + Logbook tracking
                     let agl_ft = self.fdm.state.altitude_agl_m() / 0.3048;
                     let alt_msl_ft = self.fdm.state.altitude_msl_ft(self.runway_scene.elevation_m);
@@ -5566,11 +5693,267 @@ fn capture_screenshots(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+fn capture_showcase(app: OpenXPlaneApp, out_dir: &Path) {
+    let _ = std::fs::create_dir_all(out_dir);
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for showcase capture");
+
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+    renderer.update_windsocks(225.0, 12.0);
+
+    // 1. Zibo 737-800X NORMAL_METALNESS PBR Metallic Showcase + Live 3D Glass ND FMS/TCAS Overlay
+    let zibo_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if zibo_path.is_file() {
+        if let Ok(zibo_acf) = AcfAircraft::from_file(&zibo_path) {
+            let zibo_dir = zibo_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft_with_livery(
+                &zibo_acf,
+                &zibo_dir,
+                Some("AXP KLM PH-BXW 737-800"),
+            );
+            let mut zibo_fdm = BladeElementFdm::from_acf(&zibo_acf, &app.xplane_dir, &zibo_dir);
+            let mut zibo_dr = DataRefStore::new();
+            let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+            zibo_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+            let ctrl = FlightControls {
+                throttle: 0.45,
+                flaps: 0.25,
+                gear_down: true,
+                landing_light: true,
+                strobe_light: true,
+                ..Default::default()
+            };
+            for _ in 0..30 {
+                zibo_fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut zibo_dr);
+            }
+            for i in 0..6 {
+                zibo_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 1.0);
+            }
+            let pz = zibo_fdm.state.position_m;
+            let rz = zibo_fdm.state.orientation;
+            let fwd_z = (rz * Vec3::NEG_Z).normalize_or_zero();
+            let right_z = (rz * Vec3::X).normalize_or_zero();
+
+            // 1a. zibo_737_pbr_metal.png (golden late-afternoon sun showcasing GGX metallic sheen)
+            let cam_pbr = pz + fwd_z * 23.0 + right_z * 19.0 + Vec3::Y * 5.2;
+            renderer
+                .render_to_png(
+                    cam_pbr,
+                    pz + Vec3::Y * 1.8,
+                    pz,
+                    rz,
+                    &zibo_dr,
+                    16.4,
+                    &[],
+                    &out_dir.join("zibo_737_pbr_metal.png"),
+                )
+                .expect("save zibo_737_pbr_metal.png");
+            log::info!("Saved zibo_737_pbr_metal.png");
+
+            // 1b. zibo_nd_fms_route.png (live magenta FMS/Airways route + TCAS/VATSIM traffic on 3D ND)
+            renderer.set_nd_overlay(NdOverlay {
+                route_pts_nm: vec![
+                    (0.0, 0.0, "KSEA".to_string()),
+                    (1.2, 5.5, "SEA".to_string()),
+                    (-2.8, 12.2, "OLM".to_string()),
+                    (2.4, 17.5, "BTG".to_string()),
+                ],
+                traffic_nm: vec![(3.8, 6.0, 4), (-5.2, 9.8, -8), (6.4, 13.5, 14)],
+                range_nm: 20.0,
+            });
+            let z_eye = zibo_acf.pilot_eye_m - zibo_acf.cg_m;
+            let cam_nd = pz + rz * (z_eye + Vec3::new(0.20, -0.05, 0.24));
+            let fwd_nd = rz * Vec3::new(0.05, -0.26, -1.0).normalize();
+            renderer
+                .render_to_png(
+                    cam_nd,
+                    cam_nd + fwd_nd * 25.0,
+                    pz,
+                    rz,
+                    &zibo_dr,
+                    15.2,
+                    &[],
+                    &out_dir.join("zibo_nd_fms_route.png"),
+                )
+                .expect("save zibo_nd_fms_route.png");
+            log::info!("Saved zibo_nd_fms_route.png");
+            renderer.set_nd_overlay(NdOverlay::default());
+
+            // 2. atc_taxi_traffic_ksea.png + traffic_and_taxi_live.gif (3D shaded AI/VATSIM traffic + glowing green ATC A* taxi ribbon)
+            let taxi_pts: Vec<Vec3> = if let (Some(g0), Some(r0)) =
+                (app.runway_scene.gates.first(), app.runway_scene.runways.first())
+            {
+                app.runway_scene
+                    .compute_taxi_route_local(g0.position, r0.end1)
+                    .map(|(_, pts)| pts)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let ribbon = if taxi_pts.len() >= 2 {
+                taxi_pts
+            } else {
+                vec![
+                    pz + right_z * 18.0,
+                    pz + right_z * 18.0 + fwd_z * 60.0,
+                    pz + fwd_z * 110.0,
+                    pz + fwd_z * 240.0,
+                ]
+            };
+            renderer.set_active_taxi_route(&ribbon);
+
+            let make_traffic = |t: f32| -> Vec<TrafficAircraftInstance> {
+                vec![
+                    // Airliner departing overhead climbing out
+                    TrafficAircraftInstance {
+                        position: pz + fwd_z * (45.0 + t * 55.0) - right_z * 28.0 + Vec3::Y * (14.0 + t * 12.0),
+                        orientation: rz * Quat::from_rotation_x(0.14),
+                        is_heavy: true,
+                        livery_color: [0.16, 0.48, 0.88, 1.0],
+                    },
+                    // Airliner taxiing on parallel taxiway
+                    TrafficAircraftInstance {
+                        position: pz + right_z * 32.0 + fwd_z * (-25.0 + t * 18.0) + Vec3::Y * 1.4,
+                        orientation: rz,
+                        is_heavy: true,
+                        livery_color: [0.88, 0.24, 0.22, 1.0],
+                    },
+                    // GA Cessna on short final in background
+                    TrafficAircraftInstance {
+                        position: pz + fwd_z * (180.0 - t * 38.0) + right_z * 14.0 + Vec3::Y * (34.0 - t * 6.0),
+                        orientation: rz * Quat::from_rotation_y(std::f32::consts::PI),
+                        is_heavy: false,
+                        livery_color: [0.95, 0.78, 0.18, 1.0],
+                    },
+                ]
+            };
+
+            let traffic_snap = make_traffic(0.35);
+            renderer.set_traffic_aircraft(&traffic_snap);
+            let cam_atc = pz - fwd_z * 28.0 + right_z * 32.0 + Vec3::Y * 18.0;
+            let tgt_atc = pz + fwd_z * 48.0 + right_z * 4.0 + Vec3::Y * 4.0;
+            renderer
+                .render_to_png(
+                    cam_atc,
+                    tgt_atc,
+                    pz,
+                    rz,
+                    &zibo_dr,
+                    15.6,
+                    &[],
+                    &out_dir.join("atc_taxi_traffic_ksea.png"),
+                )
+                .expect("save atc_taxi_traffic_ksea.png");
+            log::info!("Saved atc_taxi_traffic_ksea.png");
+
+            let mut traffic_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                let tr = make_traffic(t);
+                renderer.set_traffic_aircraft(&tr);
+                let cam_anim = pz - fwd_z * (32.0 - t * 8.0) + right_z * (30.0 + t * 6.0) + Vec3::Y * 17.5;
+                let rgba = renderer
+                    .render_to_rgba(cam_anim, tgt_atc, pz, rz, &zibo_dr, 15.6 + t * 0.05, &[])
+                    .expect("render traffic_and_taxi_live frame");
+                traffic_frames.push(rgba);
+            }
+            save_animated_gif(
+                &traffic_frames,
+                1600,
+                900,
+                720,
+                405,
+                90,
+                &out_dir.join("traffic_and_taxi_live.gif"),
+            )
+            .expect("save traffic_and_taxi_live.gif");
+            log::info!("Saved traffic_and_taxi_live.gif (24 frames)");
+            renderer.set_active_taxi_route(&[]);
+            renderer.set_traffic_aircraft(&[]);
+
+            // 3. touchdown_smoke_and_rain.gif (wet-runway PBR reflections + 3D tire smoke particles)
+            renderer.precipitation = 0.85;
+            let mut td_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                let ac_pos = pz + fwd_z * (t * 95.0) + Vec3::Y * ((1.0 - (t * 3.5).min(1.0)) * 3.2);
+                let pitch = (1.0 - (t * 2.5).min(1.0)) * 0.085;
+                let ac_rot = rz * Quat::from_rotation_x(pitch);
+                if (4..=14).contains(&fi) {
+                    renderer
+                        .particles
+                        .spawn_touchdown_smoke(ac_pos - fwd_z * 2.5 - right_z * 2.8);
+                    renderer
+                        .particles
+                        .spawn_touchdown_smoke(ac_pos - fwd_z * 2.5 + right_z * 2.8);
+                }
+                renderer.particles.step(0.08);
+                let cam_td = ac_pos + fwd_z * 22.0 + right_z * 24.0 + Vec3::Y * 4.8;
+                let rgba = renderer
+                    .render_to_rgba(
+                        cam_td,
+                        ac_pos + Vec3::Y * 1.4,
+                        ac_pos,
+                        ac_rot,
+                        &zibo_dr,
+                        16.8,
+                        &[],
+                    )
+                    .expect("render touchdown_smoke_and_rain frame");
+                td_frames.push(rgba);
+            }
+            save_animated_gif(
+                &td_frames,
+                1600,
+                900,
+                720,
+                405,
+                90,
+                &out_dir.join("touchdown_smoke_and_rain.gif"),
+            )
+            .expect("save touchdown_smoke_and_rain.gif");
+            log::info!("Saved touchdown_smoke_and_rain.gif (24 frames)");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
     let capture_dir = cli.capture_screenshots.clone();
+    let showcase_dir = cli.capture_showcase.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_dir {
+        capture_showcase(app, &dir);
+        return;
+    }
     if let Some(dir) = capture_dir {
         capture_screenshots(app, &dir);
         return;

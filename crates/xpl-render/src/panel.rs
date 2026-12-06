@@ -81,6 +81,28 @@ struct PlacedInstrument {
 /// `<aircraft_dir>/cockpit/` and `<aircraft_dir>/cockpit_3d/` overrides, composites all
 /// static layers onto `Panel.png` and `Panel_LIT`, and animates live flight instruments
 /// from `DataRefStore` every frame.
+/// Live FMS/Airway/SimBrief route & TCAS/VATSIM traffic data projected into aircraft-relative
+/// NM coordinates `(right_nm, fwd_nm)` for 3D Glass Cockpit Navigation Displays (ND).
+#[derive(Debug, Clone)]
+pub struct NdOverlay {
+    /// Active route waypoints: `(right_nm, fwd_nm, ident)`.
+    pub route_pts_nm: Vec<(f32, f32, String)>,
+    /// Nearby AI / VATSIM / TCAS traffic: `(right_nm, fwd_nm, rel_alt_hundreds_ft)`.
+    pub traffic_nm: Vec<(f32, f32, i32)>,
+    /// Active ND display range in nautical miles (e.g. `20.0` or `40.0`).
+    pub range_nm: f32,
+}
+
+impl Default for NdOverlay {
+    fn default() -> Self {
+        Self {
+            route_pts_nm: Vec::new(),
+            traffic_nm: Vec::new(),
+            range_nm: 20.0,
+        }
+    }
+}
+
 pub struct DynamicCockpitPanel {
     width: u32,
     height: u32,
@@ -89,6 +111,7 @@ pub struct DynamicCockpitPanel {
     base_lit_rgba: Vec<u8>,
     frame_lit_rgba: Vec<u8>,
     animated: Vec<PlacedInstrument>,
+    pub nd_overlay: NdOverlay,
     texture: wgpu::Texture,
     lit_texture: wgpu::Texture,
     pub bind_group: Arc<wgpu::BindGroup>,
@@ -486,6 +509,7 @@ impl DynamicCockpitPanel {
             base_lit_rgba,
             frame_lit_rgba,
             animated,
+            nd_overlay: NdOverlay::default(),
             texture,
             lit_texture,
             bind_group,
@@ -681,6 +705,21 @@ impl DynamicCockpitPanel {
                             draw_text_5x7(buf, w, h, tx, ty, &hdg_str, 1, [60, 255, 110, 255]);
                             draw_text_5x7(buf, w, h, (inst.cx + clip_r * 0.16) as i32, (inst.cy - clip_r * 0.45) as i32, "KSEA", 1, [70, 235, 255, 255]);
                             draw_text_5x7(buf, w, h, (inst.cx - clip_r * 0.65) as i32, (inst.cy - clip_r * 0.25) as i32, "SEA", 1, [70, 235, 255, 255]);
+                            draw_nd_route_and_tcas(
+                                buf,
+                                w,
+                                h,
+                                inst.cx,
+                                inst.cy + clip_r * 0.35,
+                                clip_r * 0.90,
+                                &self.nd_overlay,
+                                Some((
+                                    (inst.cx - clip_r) as i32,
+                                    (inst.cy - clip_r) as i32,
+                                    (inst.cx + clip_r) as i32,
+                                    (inst.cy + clip_r) as i32,
+                                )),
+                            );
                         }
                     }
                 }
@@ -943,6 +982,28 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::Static => {}
+            }
+        }
+
+        // Live FMS/Airway magenta route & TCAS/VATSIM traffic overlay on study-level 2048x2048 glass NDs (e.g. Zibo 737-800X)
+        if self.animated.is_empty()
+            && w == 2048
+            && h == 2048
+            && (!self.nd_overlay.route_pts_nm.is_empty() || !self.nd_overlay.traffic_nm.is_empty())
+        {
+            for (ac_y, min_y, max_y) in [(1945.0_f32, 1555_i32, 2005_i32), (1435.0_f32, 1045_i32, 1495_i32)] {
+                for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                    draw_nd_route_and_tcas(
+                        buf,
+                        w,
+                        h,
+                        771.0,
+                        ac_y,
+                        320.0,
+                        &self.nd_overlay,
+                        Some((535, min_y, 1005, max_y)),
+                    );
+                }
             }
         }
 
@@ -1826,5 +1887,114 @@ mod tests {
         let green_px = buf.chunks_exact(4).filter(|p| p[1] > 200 && p[0] < 120).count();
         assert!(magenta_px > 20, "expected magenta FD/ILS pixels (got {magenta_px})");
         assert!(green_px > 40, "expected green PFD/FMC text pixels (got {green_px})");
+    }
+
+    #[test]
+    fn nd_renders_fms_route_and_tcas_blips() {
+        let mut buf = vec![0u8; 256 * 256 * 4];
+        let overlay = NdOverlay {
+            route_pts_nm: vec![
+                (0.0, 0.0, "KSEA".to_string()),
+                (2.5, 8.0, "SEA".to_string()),
+                (-3.0, 16.0, "OLM".to_string()),
+            ],
+            traffic_nm: vec![(3.0, 4.5, 5), (-6.0, 11.0, -12)],
+            range_nm: 20.0,
+        };
+        draw_nd_route_and_tcas(&mut buf, 256, 256, 128.0, 220.0, 180.0, &overlay, Some((8, 8, 248, 248)));
+        let magenta_px = buf.chunks_exact(4).filter(|p| p[0] > 210 && p[2] > 200 && p[1] < 100).count();
+        let amber_px = buf.chunks_exact(4).filter(|p| p[0] > 210 && p[1] > 150 && p[2] < 80).count();
+        assert!(magenta_px > 40, "ND must draw magenta FMS route legs (got {magenta_px})");
+        assert!(amber_px > 10, "ND must draw amber TCAS proximate traffic blip (got {amber_px})");
+    }
+}
+
+/// Draw live FMS/Airway/SimBrief magenta route legs, waypoint diamonds + labels, and
+/// TCAS/VATSIM traffic blips onto a 3D glass cockpit Navigation Display buffer.
+#[allow(clippy::too_many_arguments)]
+fn draw_nd_route_and_tcas(
+    buf: &mut [u8],
+    w: u32,
+    h: u32,
+    ac_x: f32,
+    ac_y: f32,
+    radius_px: f32,
+    overlay: &NdOverlay,
+    clip: Option<(i32, i32, i32, i32)>,
+) {
+    let range_nm = overlay.range_nm.max(5.0);
+    let px_per_nm = radius_px / range_nm;
+    let in_clip = |x: f32, y: f32| -> bool {
+        if let Some((x0, y0, x1, y1)) = clip {
+            let xi = x as i32;
+            let yi = y as i32;
+            xi >= x0 && xi <= x1 && yi >= y0 && yi <= y1
+        } else {
+            true
+        }
+    };
+
+    let magenta = [250, 68, 240, 255];
+    let white = [240, 245, 250, 255];
+    let amber = [255, 190, 40, 255];
+    let cyan = [85, 235, 255, 255];
+
+    // 1. Active FMS / Airway route legs (double-pixel bold magenta)
+    for pair in overlay.route_pts_nm.windows(2) {
+        let (r0, f0, _) = &pair[0];
+        let (r1, f1, _) = &pair[1];
+        let x0 = ac_x + r0 * px_per_nm;
+        let y0 = ac_y - f0 * px_per_nm;
+        let x1 = ac_x + r1 * px_per_nm;
+        let y1 = ac_y - f1 * px_per_nm;
+        if in_clip(x0, y0) || in_clip(x1, y1) {
+            draw_line(buf, w, h, x0, y0, x1, y1, magenta);
+            draw_line(buf, w, h, x0 + 1.0, y0, x1 + 1.0, y1, magenta);
+        }
+    }
+
+    // 2. Waypoint diamonds + ident labels
+    for (idx, (r, f, ident)) in overlay.route_pts_nm.iter().enumerate() {
+        let x = ac_x + r * px_per_nm;
+        let y = ac_y - f * px_per_nm;
+        if !in_clip(x, y) {
+            continue;
+        }
+        let col = if idx <= 1 { magenta } else { white };
+        let s = if radius_px > 200.0 { 6.0 } else { 4.0 };
+        draw_line(buf, w, h, x, y - s, x + s, y, col);
+        draw_line(buf, w, h, x + s, y, x, y + s, col);
+        draw_line(buf, w, h, x, y + s, x - s, y, col);
+        draw_line(buf, w, h, x - s, y, x, y - s, col);
+        let text_scale = if radius_px > 200.0 { 2 } else { 1 };
+        draw_text_5x7(buf, w, h, (x + s + 4.0) as i32, (y - 4.0) as i32, ident, text_scale, col);
+    }
+
+    // 3. TCAS / VATSIM traffic diamonds with relative altitude tag
+    for (r, f, rel_fl) in &overlay.traffic_nm {
+        let x = ac_x + r * px_per_nm;
+        let y = ac_y - f * px_per_nm;
+        if !in_clip(x, y) {
+            continue;
+        }
+        let dist_nm = (r * r + f * f).sqrt();
+        let is_ta = dist_nm < 6.5 && rel_fl.abs() <= 12;
+        let col = if is_ta { amber } else { cyan };
+        let s = if radius_px > 200.0 { 7.0 } else { 4.0 };
+        if is_ta {
+            fill_rect(buf, w, h, (x - s * 0.7) as i32, (y - s * 0.7) as i32, (s * 1.4) as i32, (s * 1.4) as i32, col);
+        } else {
+            draw_line(buf, w, h, x, y - s, x + s, y, col);
+            draw_line(buf, w, h, x + s, y, x, y + s, col);
+            draw_line(buf, w, h, x, y + s, x - s, y, col);
+            draw_line(buf, w, h, x - s, y, x, y - s, col);
+        }
+        let tag = if *rel_fl >= 0 {
+            format!("+{:02}", (*rel_fl).min(99))
+        } else {
+            format!("-{:02}", (-*rel_fl).min(99))
+        };
+        let text_scale = if radius_px > 200.0 { 2 } else { 1 };
+        draw_text_5x7(buf, w, h, (x - 10.0) as i32, (y + s + 3.0) as i32, &tag, text_scale, col);
     }
 }

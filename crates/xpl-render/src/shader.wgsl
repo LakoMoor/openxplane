@@ -197,19 +197,42 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let hemi_ao = mix(0.76, 1.0, hemi) * contact_ao;
     let ambient = mix(vec3<f32>(0.22, 0.21, 0.19), vec3<f32>(0.42, 0.52, 0.68), hemi) * daylight * hemi_ao;
 
-    // Specular highlight, PBR Clearcoat & Fresnel Schlick sky reflection modulated by NML alpha glossiness
+    // X-Plane 11 NORMAL_METALNESS PBR (Cook-Torrance GGX specular + Metallic Fresnel F0 + Sky IBL)
+    // plus Wet-Runway specular reflections when rain_intensity (camera.weather_fx.x) > 0.08
     let v = normalize(camera.camera_pos.xyz - in.world_pos);
     let h = normalize(l + v);
-    let gloss = clamp(nml_tex.a, 0.15, 1.0);
-    let spec_pow = select(mix(16.0, 96.0, gloss), 140.0, is_water);
-    let spec_str = select(mix(0.10, 0.55, gloss), 1.45, is_water);
+    let rain_wet = clamp(camera.weather_fx.x, 0.0, 1.0);
+    let is_wet_ground = (n.y > 0.88) && !is_water && (rain_wet > 0.08);
+    let metalness = select(clamp(nml_tex.b, 0.0, 1.0), 0.0, is_water || is_wet_ground);
+    let gloss_raw = clamp(nml_tex.a, 0.15, 1.0);
+    let gloss = select(
+        select(gloss_raw, clamp(mix(gloss_raw, 0.88, rain_wet * 0.85), 0.15, 0.96), is_wet_ground),
+        0.95,
+        is_water,
+    );
+    let roughness = clamp(1.0 - gloss, 0.06, 0.92);
+    let a2 = roughness * roughness * roughness * roughness;
     let ndoth = max(dot(n, h), 0.0);
-    let spec = pow(ndoth, spec_pow) * spec_str * daylight * shadow;
     let ndotv = clamp(dot(n, v), 0.0, 1.0);
-    let fresnel_base = select(mix(0.03, 0.34, pow(1.0 - ndotv, 4.0)) * gloss, mix(0.08, 0.72, pow(1.0 - ndotv, 4.0)), is_water);
-    let fresnel = fresnel_base;
-    let clearcoat = pow(ndoth, 160.0) * fresnel * 0.95 * daylight * shadow;
-    let sky_refl = mix(vec3<f32>(0.30, 0.34, 0.40), vec3<f32>(0.55, 0.72, 0.95), hemi) * fresnel * daylight * (0.45 + 0.55 * shadow);
+    let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    let d_ggx = a2 / max(3.14159265 * denom * denom, 0.001);
+    let f0 = select(
+        mix(vec3<f32>(0.04), base.rgb, metalness),
+        vec3<f32>(0.06, 0.07, 0.08),
+        is_water,
+    );
+    let fresnel_rgb = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - ndotv, 5.0);
+    let spec_rgb = fresnel_rgb * clamp(d_ggx * 0.28, 0.0, 4.0) * ndotl * daylight * shadow
+        * select(1.0, 1.65, is_water || is_wet_ground);
+    let clearcoat = pow(ndoth, 160.0) * fresnel_rgb * (0.45 + 0.55 * gloss) * daylight * shadow;
+    let env_horizon = mix(vec3<f32>(0.24, 0.27, 0.32), vec3<f32>(0.58, 0.74, 0.96), hemi);
+    let ibl_str = select(
+        mix(0.32, 1.15, metalness) * gloss,
+        select(0.95, 0.85 * rain_wet, is_wet_ground),
+        is_water || is_wet_ground,
+    );
+    let sky_refl = env_horizon * fresnel_rgb * ibl_str * daylight * (0.45 + 0.55 * shadow);
+    let diffuse_scale = 1.0 - metalness * 0.72;
 
     // Night emissive *_LIT texture contribution (cabin windows, logo lights, backlit gauges)
     let night_glow = clamp(1.15 - daylight * 1.15, 0.0, 1.0);
@@ -270,8 +293,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         rain_glint = vec3<f32>(0.78, 0.86, 0.96) * drop_mask * camera.weather_fx.x * 0.45;
     }
 
-    let lit = base_rgb * (ambient + lightning + point_lit + camera.sun_color.rgb * ndotl * 0.92 * shadow * contact_ao + spot)
-        + camera.sun_color.rgb * vec3<f32>(spec + clearcoat)
+    let lit = base_rgb * diffuse_scale * (ambient + lightning + point_lit + camera.sun_color.rgb * ndotl * 0.92 * shadow * contact_ao + spot)
+        + camera.sun_color.rgb * (spec_rgb + clearcoat)
         + sky_refl
         + rain_glint
         + emissive;

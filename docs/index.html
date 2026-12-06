@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v4.2.0 &middot; RUST &middot; WGPU &middot; 83/83 TESTS PASSING</div>
+          <div class="pill">v4.4.0 &middot; RUST &middot; WGPU &middot; 87/87 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/zibo_nd_fms_route.png" alt="Zibo 737-800X 3D Glass Flight Deck with live magenta FMS route and TCAS traffic blips on both NDs" data-lightbox="Zibo 737-800X 3D Glass Flight Deck (v4.4.0) — live magenta FMS/Airways route (KSEA → SEA → OLM → BTG) and amber/cyan TCAS/VATSIM traffic blips rendered directly on both Captain & First Officer 3D Navigation Displays." />
+            <figcaption>
+              <strong>Live 3D Glass ND: FMS Route &amp; TCAS (v4.4.0)</strong>
+              <span>Real-time magenta FMS/Airways route legs, waypoint diamonds &amp; TCAS/VATSIM traffic blips on Zibo 737-800X &amp; B747 NDs.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/zibo_737_pbr_metal.png" alt="Zibo 737-800X KLM with X-Plane 11 NORMAL_METALNESS Cook-Torrance GGX PBR metallic reflections at KSEA" data-lightbox="Zibo 737-800X KLM (PH-BXW) at KSEA — true X-Plane 11 NORMAL_METALNESS Cook-Torrance GGX PBR metallic reflections, sky IBL, and soft ground contact shadows." />
+            <figcaption>
+              <strong>XP11 <code>NORMAL_METALNESS</code> PBR (v4.3.0)</strong>
+              <span>Cook-Torrance GGX specular + metallic Fresnel reflections on bare aluminum intakes, fuselage &amp; wings.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/traffic_and_taxi_live.gif" alt="Animated GIF of 3D shaded AI and VATSIM airliner traffic with glowing green ATC A* taxi-route ribbon at KSEA" data-lightbox="Live 3D Traffic & ATC A* Taxi Ribbon (24-frame Metal GPU capture) — shaded 3D airliner & GA traffic meshes with HDR nav/beacon lights and glowing green A* taxiway guidance at KSEA." />
+            <figcaption>
+              <strong>3D Traffic &amp; ATC A* Taxi Ribbon (GIF)</strong>
+              <span>Batched 3D shaded airliner/GA traffic meshes, HDR nav/beacon lights &amp; glowing green A* ATC taxi route.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/touchdown_smoke_and_rain.gif" alt="Animated GIF of Zibo 737-800X wet-runway PBR touchdown with 3D tire smoke particles in rain at KSEA" data-lightbox="Wet-Runway PBR Touchdown & 3D Tire Smoke (24-frame Metal GPU capture) — Zibo 737-800X touching down on rain-slicked KSEA Runway 16L with 3D tire smoke particles and wet tarmac specular reflections." />
+            <figcaption>
+              <strong>Wet-Runway PBR &amp; 3D Tire Smoke (GIF)</strong>
+              <span>Dynamic rain-slicked tarmac reflections paired with 3D touchdown tire smoke particle plumes.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/cockpit_switches.gif" alt="Animated GIF of 3D Cessna 172SP cockpit yokes, throttle, mixture, flaps, switches and live gauges" data-lightbox="Live 3D Cockpit Animation (24-frame Metal GPU capture) — moving yokes, throttle, red mixture knob, flaps lever, toggle switches, and live dynamic Six-Pack gauges." />
             <figcaption>
@@ -297,8 +325,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v4.2)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>83/83 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v4.4)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>87/87 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -340,7 +368,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 83 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 87 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

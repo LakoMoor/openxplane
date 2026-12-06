@@ -1,4 +1,5 @@
-mod panel;
+pub mod panel;
+pub use panel::NdOverlay;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3};
@@ -698,7 +699,7 @@ impl SceneRenderer {
             &queue,
             1,
             1,
-            &[128, 128, 255, 110],
+            &[128, 128, 0, 110],
             "flat_normal_1x1",
         );
 
@@ -1026,6 +1027,13 @@ impl SceneRenderer {
             false,
         ));
         self.update_windsocks(210.0, 5.0);
+    }
+
+    /// Update live FMS/Airway magenta route & TCAS/VATSIM traffic overlay on the 3D Glass Cockpit ND.
+    pub fn set_nd_overlay(&mut self, overlay: NdOverlay) {
+        if let Some(panel) = self.aircraft.as_mut().and_then(|a| a.dynamic_panel.as_mut()) {
+            panel.nd_overlay = overlay;
+        }
     }
 
     /// Build or clear the glowing green 3D ATC taxi-route guidance ribbon (`Show Taxi Route`).
@@ -1866,7 +1874,7 @@ impl SceneRenderer {
                         .texture_normal
                         .as_deref()
                         .and_then(|nn| find_texture_with_ext_fallback(&search_dirs, nn));
-                    load_image_texture_bg(
+                    load_image_texture_bg_pbr(
                         &self.device,
                         &self.queue,
                         &self.texture_bind_group_layout,
@@ -1876,6 +1884,7 @@ impl SceneRenderer {
                         &candidate,
                         lit_candidate.as_deref(),
                         nml_candidate.as_deref(),
+                        model.normal_metalness,
                     )
                     .map(Arc::new)
                 })
@@ -1934,7 +1943,7 @@ impl SceneRenderer {
                                         .into_iter()
                                         .find(|c| c.is_file())
                                 });
-                                load_image_texture_bg(
+                                load_image_texture_bg_pbr(
                                     &self.device,
                                     &self.queue,
                                     &self.texture_bind_group_layout,
@@ -1944,6 +1953,7 @@ impl SceneRenderer {
                                     &candidate,
                                     lit_candidate.as_deref(),
                                     nml_candidate.as_deref(),
+                                    model.normal_metalness,
                                 )
                                 .map(Arc::new)
                             })
@@ -3212,6 +3222,33 @@ fn load_image_texture_bg(
     lit_path: Option<&Path>,
     normal_path: Option<&Path>,
 ) -> Option<wgpu::BindGroup> {
+    load_image_texture_bg_pbr(
+        device,
+        queue,
+        layout,
+        sampler,
+        default_lit_view,
+        default_normal_view,
+        path,
+        lit_path,
+        normal_path,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_image_texture_bg_pbr(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    default_lit_view: &wgpu::TextureView,
+    default_normal_view: &wgpu::TextureView,
+    path: &Path,
+    lit_path: Option<&Path>,
+    normal_path: Option<&Path>,
+    normal_metalness: bool,
+) -> Option<wgpu::BindGroup> {
     let mut img = image::open(path).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     // Soften overly opaque painted specular streaks on cockpit windshield glass textures
@@ -3248,8 +3285,15 @@ fn load_image_texture_bg(
         ))
     });
     let owned_nml = normal_path.and_then(|np| {
-        let ni = image::open(np).ok()?.to_rgba8();
+        let mut ni = image::open(np).ok()?.to_rgba8();
         let (nw, nh) = ni.dimensions();
+        // Non-NORMAL_METALNESS XP10 normal maps store Z=255 in the blue channel; zero it
+        // so only true XP11 NORMAL_METALNESS assets receive metallic Fresnel reflections.
+        if !normal_metalness {
+            for px in ni.as_mut().chunks_exact_mut(4) {
+                px[2] = 0;
+            }
+        }
         Some(create_linear_rgba_texture_view(
             device,
             queue,
