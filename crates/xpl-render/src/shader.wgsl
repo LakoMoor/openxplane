@@ -217,12 +217,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    // Multi-scale anti-tiling macro variation on horizontal ground/grass/concrete surfaces
+    // Multi-scale anti-tiling macro variation & Multi-Biome DSF Terrain Splatting (grass -> rocky slope -> alpine snow)
     let is_ground_macro = (n.y > 0.90) && !is_water;
     let macro_v = 1.0
         + 0.07 * sin(in.world_pos.x * 0.023 + sin(in.world_pos.z * 0.017))
         + 0.05 * cos(in.world_pos.z * 0.031 - in.world_pos.x * 0.019);
-    let base_rgb = select(base.rgb, base.rgb * macro_v, is_ground_macro);
+    var base_rgb = select(base.rgb, base.rgb * macro_v, is_ground_macro);
+    if !is_water && in.world_pos.y > 260.0 && n.y > 0.25 {
+        let rock_blend = smoothstep(0.88, 0.58, n.y) * smoothstep(260.0, 620.0, in.world_pos.y);
+        let snow_blend = smoothstep(1150.0, 1550.0, in.world_pos.y) * smoothstep(0.50, 0.80, n.y);
+        base_rgb = mix(base_rgb, vec3<f32>(0.36, 0.37, 0.40) * macro_v, rock_blend * 0.72);
+        base_rgb = mix(base_rgb, vec3<f32>(0.90, 0.93, 0.97), snow_blend * 0.85);
+    }
 
     let lit = base_rgb * (ambient + point_lit + camera.sun_color.rgb * ndotl * 0.92 * shadow * contact_ao + spot)
         + camera.sun_color.rgb * vec3<f32>(spec + clearcoat)

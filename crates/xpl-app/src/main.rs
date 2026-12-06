@@ -3242,6 +3242,7 @@ fn fallback_runway_scene() -> RunwayScene {
         }],
         taxiways: Vec::new(),
         gates: Vec::new(),
+        ..Default::default()
     };
     RunwayScene::from_airport(&ap)
 }

@@ -704,6 +704,101 @@ impl SceneRenderer {
                 .push(self.upload_mesh(&rwy_surf_verts, &rwy_surf_idxs, runway_bg, false));
         }
         if !rwy_mark_verts.is_empty() {
+            // 3b. Painted apt.dat v1000 Yellow Taxiway Centerlines (120 records), 3D Windsocks (19),
+            // 3D Rotating Airport Beacons (18), and 3D Illuminated Taxiway Signs (20)!
+            let yellow = [0.95, 0.78, 0.14, 1.0];
+            let white_line = [0.92, 0.92, 0.90, 1.0];
+            for pl in &scene.painted_lines {
+                let col = if pl.line_type >= 20 && pl.line_type <= 29 {
+                    white_line
+                } else {
+                    yellow
+                };
+                let half_w = if pl.line_type == 3 || pl.line_type == 4 { 0.24 } else { 0.14 };
+                for seg in pl.points.windows(2) {
+                    let a = seg[0] + Vec3::Y * 0.035;
+                    let b = seg[1] + Vec3::Y * 0.035;
+                    let d = Vec3::new(b.x - a.x, 0.0, b.z - a.z);
+                    let len = d.length();
+                    if !(0.2..=500.0).contains(&len) {
+                        continue;
+                    }
+                    let right = Vec3::new(-d.z / len, 0.0, d.x / len) * half_w;
+                    push_quad(
+                        &mut rwy_mark_verts,
+                        &mut rwy_mark_idxs,
+                        a - right,
+                        a + right,
+                        b + right,
+                        b - right,
+                        col,
+                    );
+                }
+            }
+            // 3D Windsocks (orange/white striped mast & wind cone)
+            for ws in &scene.windsocks {
+                let p = Vec3::new(ws.position.x, scene.sample_ground_y_local(ws.position.x, ws.position.z), ws.position.z);
+                let pole_ring = [
+                    p + Vec3::new(-0.08, 0.0, -0.08),
+                    p + Vec3::new(0.08, 0.0, -0.08),
+                    p + Vec3::new(0.08, 0.0, 0.08),
+                    p + Vec3::new(-0.08, 0.0, 0.08),
+                ];
+                let start_v = rwy_mark_verts.len();
+                append_extruded_facade(&mut rwy_mark_verts, &mut rwy_mark_idxs, &pole_ring, 4.8, 0);
+                for v in &mut rwy_mark_verts[start_v..] {
+                    v.color = [0.85, 0.86, 0.88, 1.0];
+                }
+                let sock_ring = [
+                    p + Vec3::new(0.0, 4.3, -0.35),
+                    p + Vec3::new(2.6, 4.3, -0.22),
+                    p + Vec3::new(2.6, 4.3, 0.22),
+                    p + Vec3::new(0.0, 4.3, 0.35),
+                ];
+                let sock_v = rwy_mark_verts.len();
+                append_extruded_facade(&mut rwy_mark_verts, &mut rwy_mark_idxs, &sock_ring, 0.55, 0);
+                for v in &mut rwy_mark_verts[sock_v..] {
+                    v.color = [0.98, 0.38, 0.06, 1.0];
+                }
+            }
+            // 3D Taxiway Signs (yellow/black airport guidance signs along taxiways)
+            for sign in scene.taxi_signs.iter().take(120) {
+                let p = Vec3::new(sign.position.x, scene.sample_ground_y_local(sign.position.x, sign.position.z), sign.position.z);
+                let hdg = sign.heading_rad;
+                let right = Vec3::new(hdg.cos(), 0.0, hdg.sin());
+                let fwd = Vec3::new(hdg.sin(), 0.0, -hdg.cos());
+                let hw = (0.65 + (sign.text.len().min(12) as f32) * 0.12).min(2.2);
+                let ring = [
+                    p - right * hw - fwd * 0.14,
+                    p + right * hw - fwd * 0.14,
+                    p + right * hw + fwd * 0.14,
+                    p - right * hw + fwd * 0.14,
+                ];
+                let sv = rwy_mark_verts.len();
+                append_extruded_facade(&mut rwy_mark_verts, &mut rwy_mark_idxs, &ring, 0.95, 0);
+                for v in &mut rwy_mark_verts[sv..] {
+                    v.color = if sign.text.contains("{@R}") {
+                        [0.85, 0.14, 0.12, 1.0]
+                    } else {
+                        [0.95, 0.78, 0.12, 1.0]
+                    };
+                }
+            }
+            // 3D Airport Rotating Beacon Towers
+            for bcn in &scene.beacons {
+                let p = Vec3::new(bcn.position.x, scene.sample_ground_y_local(bcn.position.x, bcn.position.z), bcn.position.z);
+                let ring = [
+                    p + Vec3::new(-0.45, 0.0, -0.45),
+                    p + Vec3::new(0.45, 0.0, -0.45),
+                    p + Vec3::new(0.45, 0.0, 0.45),
+                    p + Vec3::new(-0.45, 0.0, 0.45),
+                ];
+                let bv = rwy_mark_verts.len();
+                append_extruded_facade(&mut rwy_mark_verts, &mut rwy_mark_idxs, &ring, 14.0, 0);
+                for v in &mut rwy_mark_verts[bv..] {
+                    v.color = [0.68, 0.72, 0.76, 1.0];
+                }
+            }
             self.world_meshes.push(self.upload_mesh(
                 &rwy_mark_verts,
                 &rwy_mark_idxs,

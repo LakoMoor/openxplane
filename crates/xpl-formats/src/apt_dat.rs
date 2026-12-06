@@ -39,6 +39,35 @@ pub struct AirportGate {
 }
 
 #[derive(Debug, Clone)]
+pub struct PaintedLine {
+    /// X-Plane apt.dat line type (1=solid yellow centerline, 2=broken yellow, 3=double solid yellow, 4=hold short, etc.)
+    pub line_type: i32,
+    pub nodes: Vec<(f64, f64)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AirportBeacon {
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub color_code: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct AirportWindsock {
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub lit: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TaxiSign {
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub heading_deg: f32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Airport {
     pub icao: String,
     pub name: String,
@@ -46,6 +75,10 @@ pub struct Airport {
     pub runways: Vec<Runway>,
     pub taxiways: Vec<TaxiwayPoly>,
     pub gates: Vec<AirportGate>,
+    pub linear_features: Vec<PaintedLine>,
+    pub beacons: Vec<AirportBeacon>,
+    pub windsocks: Vec<AirportWindsock>,
+    pub taxi_signs: Vec<TaxiSign>,
 }
 
 impl Airport {
@@ -106,7 +139,9 @@ pub fn find_airport(apt_dat_path: &Path, icao: &str) -> Result<Airport, AptDatEr
 
     let mut current: Option<Airport> = None;
     let mut cur_taxiway: Option<TaxiwayPoly> = None;
+    let mut cur_line: Option<PaintedLine> = None;
     let mut in_outer_loop = false;
+    let mut in_linear_feature = false;
 
     for line_res in reader.lines() {
         let line = line_res?;
@@ -121,6 +156,11 @@ pub fn find_airport(apt_dat_path: &Path, icao: &str) -> Result<Airport, AptDatEr
                         ap.taxiways.push(tw);
                     }
                 }
+                if let Some(pl) = cur_line.take() {
+                    if pl.nodes.len() >= 2 {
+                        ap.linear_features.push(pl);
+                    }
+                }
                 return Ok(ap);
             }
             if let Some((code, name, elev_ft)) = parse_airport_header(trimmed) {
@@ -129,14 +169,65 @@ pub fn find_airport(apt_dat_path: &Path, icao: &str) -> Result<Airport, AptDatEr
                         icao: code,
                         name,
                         elevation_ft: elev_ft,
-                        runways: Vec::new(),
-                        taxiways: Vec::new(),
-                        gates: Vec::new(),
+                        ..Default::default()
                     });
                 }
             }
         } else if let Some(ap) = current.as_mut() {
-            if trimmed.starts_with("1300 ") {
+            if trimmed.starts_with("18 ") {
+                // 18 <lat> <lon> <color_code> <name...>
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                if parts.len() >= 4 {
+                    if let (Ok(lat), Ok(lon)) = (parts[1].parse::<f64>(), parts[2].parse::<f64>()) {
+                        ap.beacons.push(AirportBeacon {
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            color_code: parts[3].parse::<i32>().unwrap_or(1),
+                        });
+                    }
+                }
+            } else if trimmed.starts_with("19 ") {
+                // 19 <lat> <lon> <lit> <name...>
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                if parts.len() >= 4 {
+                    if let (Ok(lat), Ok(lon)) = (parts[1].parse::<f64>(), parts[2].parse::<f64>()) {
+                        ap.windsocks.push(AirportWindsock {
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            lit: parts[3].parse::<i32>().unwrap_or(0) != 0,
+                        });
+                    }
+                }
+            } else if trimmed.starts_with("20 ") {
+                // 20 <lat> <lon> <hdg> <0> <size> <text>
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                if parts.len() >= 7 {
+                    if let (Ok(lat), Ok(lon), Ok(hdg)) = (
+                        parts[1].parse::<f64>(),
+                        parts[2].parse::<f64>(),
+                        parts[3].parse::<f32>(),
+                    ) {
+                        ap.taxi_signs.push(TaxiSign {
+                            lat_deg: lat,
+                            lon_deg: lon,
+                            heading_deg: hdg,
+                            text: parts[6..].join(" "),
+                        });
+                    }
+                }
+            } else if trimmed.starts_with("120 ") {
+                if let Some(pl) = cur_line.take() {
+                    if pl.nodes.len() >= 2 {
+                        ap.linear_features.push(pl);
+                    }
+                }
+                in_outer_loop = false;
+                in_linear_feature = true;
+                cur_line = Some(PaintedLine {
+                    line_type: 1,
+                    nodes: Vec::new(),
+                });
+            } else if trimmed.starts_with("1300 ") {
                 // 1300 <lat> <lon> <hdg> <type> <equip> <name...>
                 let parts: Vec<&str> = trimmed.split_whitespace().collect();
                 if parts.len() >= 7 {
@@ -186,6 +277,12 @@ pub fn find_airport(apt_dat_path: &Path, icao: &str) -> Result<Airport, AptDatEr
                         ap.taxiways.push(tw);
                     }
                 }
+                if let Some(pl) = cur_line.take() {
+                    if pl.nodes.len() >= 2 {
+                        ap.linear_features.push(pl);
+                    }
+                }
+                in_linear_feature = false;
                 let surf = trimmed
                     .split_whitespace()
                     .nth(1)
@@ -196,6 +293,37 @@ pub fn find_airport(apt_dat_path: &Path, icao: &str) -> Result<Airport, AptDatEr
                     nodes: Vec::new(),
                 });
                 in_outer_loop = true;
+            } else if in_linear_feature
+                && (trimmed.starts_with("111 ")
+                    || trimmed.starts_with("112 ")
+                    || trimmed.starts_with("115 ")
+                    || trimmed.starts_with("116 "))
+            {
+                let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                let code = parts.first().copied().unwrap_or("");
+                if parts.len() >= 3 {
+                    if let (Ok(lat), Ok(lon)) = (parts[1].parse::<f64>(), parts[2].parse::<f64>()) {
+                        if let Some(pl) = cur_line.as_mut() {
+                            if pl.nodes.is_empty() {
+                                let style_idx = if code == "112" || code == "116" { 5 } else { 3 };
+                                if let Some(st) = parts.get(style_idx).and_then(|s| s.parse::<i32>().ok()) {
+                                    if st > 0 {
+                                        pl.line_type = st;
+                                    }
+                                }
+                            }
+                            pl.nodes.push((lat, lon));
+                        }
+                    }
+                }
+                if code == "115" || code == "116" {
+                    if let Some(pl) = cur_line.take() {
+                        if pl.nodes.len() >= 2 {
+                            ap.linear_features.push(pl);
+                        }
+                    }
+                    in_linear_feature = false;
+                }
             } else if in_outer_loop
                 && (trimmed.starts_with("111 ")
                     || trimmed.starts_with("112 ")
@@ -274,9 +402,7 @@ pub fn search_airports(
                         icao: code,
                         name,
                         elevation_ft: elev_ft,
-                        runways: Vec::new(),
-                        taxiways: Vec::new(),
-                        gates: Vec::new(),
+                        ..Default::default()
                     });
                 }
             }

@@ -15,7 +15,8 @@ pub use acf::{
 };
 pub use afl::{AflError, Airfoil, AirfoilSample};
 pub use apt_dat::{
-    find_airport, search_airports, Airport, AirportGate, AptDatError, Runway, TaxiwayPoly,
+    find_airport, search_airports, Airport, AirportBeacon, AirportGate, AirportWindsock,
+    AptDatError, PaintedLine, Runway, TaxiSign, TaxiwayPoly,
 };
 pub use awy_dat::{find_airways_for_fix, AirwaySegment, AwyDatError};
 pub use dsf::{
@@ -459,6 +460,23 @@ mod tests {
             lights.len() >= 2,
             "expected at least left/right nav LIGHT_NAMED entries in wings.obj (got {})",
             lights.len()
+        );
+    }
+
+    #[test]
+    fn parse_real_ksea_apt_dat_v1000_markings_and_signs() {
+        let apt_path = xplane_root().join("Resources/default scenery/default apt dat/Earth nav data/apt.dat");
+        if !apt_path.is_file() {
+            return;
+        }
+        let ap = find_airport(&apt_path, "KSEA").expect("find KSEA in apt.dat");
+        assert!(
+            !ap.linear_features.is_empty() || !ap.taxi_signs.is_empty() || !ap.windsocks.is_empty(),
+            "expected KSEA apt.dat v1000 markings/signs/windsocks (lines={}, signs={}, windsocks={}, beacons={})",
+            ap.linear_features.len(),
+            ap.taxi_signs.len(),
+            ap.windsocks.len(),
+            ap.beacons.len()
         );
     }
 }

@@ -102,6 +102,10 @@ pub struct RunwayScene {
     pub runways: Vec<LocalRunway>,
     pub taxiways: Vec<LocalTaxiway>,
     pub gates: Vec<LocalGate>,
+    pub painted_lines: Vec<LocalPaintedLine>,
+    pub beacons: Vec<LocalBeacon>,
+    pub windsocks: Vec<LocalWindsock>,
+    pub taxi_signs: Vec<LocalTaxiSign>,
     /// Loaded 1°×1° DSF terrain tiles keyed by `(lat.floor() as i32, lon.floor() as i32)`.
     pub dsf_tiles: HashMap<(i32, i32), DsfTile>,
     /// Coordinates already probed on disk so missing ocean/uninstalled tiles are not re-read.
@@ -132,6 +136,31 @@ pub struct LocalGate {
     pub name: String,
     pub position: Vec3,
     pub heading_rad: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalPaintedLine {
+    pub line_type: i32,
+    pub points: Vec<Vec3>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalBeacon {
+    pub position: Vec3,
+    pub color_code: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalWindsock {
+    pub position: Vec3,
+    pub lit: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalTaxiSign {
+    pub position: Vec3,
+    pub heading_rad: f32,
+    pub text: String,
 }
 
 impl RunwayScene {
@@ -177,6 +206,48 @@ impl RunwayScene {
             })
             .collect();
 
+        let painted_lines = airport
+            .linear_features
+            .iter()
+            .filter(|l| l.nodes.len() >= 2)
+            .map(|l| LocalPaintedLine {
+                line_type: l.line_type,
+                points: l
+                    .nodes
+                    .iter()
+                    .map(|&(lat, lon)| proj.latlon_to_local(lat, lon, elev_m))
+                    .collect(),
+            })
+            .collect();
+
+        let beacons = airport
+            .beacons
+            .iter()
+            .map(|b| LocalBeacon {
+                position: proj.latlon_to_local(b.lat_deg, b.lon_deg, elev_m),
+                color_code: b.color_code,
+            })
+            .collect();
+
+        let windsocks = airport
+            .windsocks
+            .iter()
+            .map(|w| LocalWindsock {
+                position: proj.latlon_to_local(w.lat_deg, w.lon_deg, elev_m),
+                lit: w.lit,
+            })
+            .collect();
+
+        let taxi_signs = airport
+            .taxi_signs
+            .iter()
+            .map(|s| LocalTaxiSign {
+                position: proj.latlon_to_local(s.lat_deg, s.lon_deg, elev_m),
+                heading_rad: s.heading_deg.to_radians(),
+                text: s.text.clone(),
+            })
+            .collect();
+
         let mut dsf_tiles = HashMap::new();
         let mut attempted_tiles = HashSet::new();
         if let Some(tile) = dsf_terrain {
@@ -193,6 +264,10 @@ impl RunwayScene {
             runways,
             taxiways,
             gates,
+            painted_lines,
+            beacons,
+            windsocks,
+            taxi_signs,
             dsf_tiles,
             attempted_tiles,
         }
@@ -393,6 +468,7 @@ mod tests {
             }],
             taxiways: Vec::new(),
             gates: Vec::new(),
+            ..Default::default()
         };
 
         let mut scene = RunwayScene::from_airport(&airport);

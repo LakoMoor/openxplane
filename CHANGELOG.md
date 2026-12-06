@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.4.0] - 2026-12-06 (Phase 1 of 1:1 Master Plan)
+
+### Added & Improved
+- **Full `apt.dat` v1000 Markings, Signs, Windsocks & Beacons (`xpl-formats`, `xpl-world`, `xpl-render`)**:
+  - Parsed `120` painted linear features (yellow taxiway centerlines, hold-short lines, white apron stripes), `20` taxiway guidance signs, `19` windsocks, and `18` rotating airport beacons in `xpl-formats/src/apt_dat.rs` (new test `parse_real_ksea_apt_dat_v1000_markings_and_signs` — **55/55 workspace tests passing**).
+  - Projected all features into `RunwayScene` (`xpl-world`) and rendered yellow painted taxiway centerlines, red/yellow 3D taxiway guidance signs, orange 3D windsocks, and airport beacon towers across KSEA (`xpl-render`).
+- **Multi-Biome DSF Terrain Splatting (`xpl-render/src/shader.wgsl`)**:
+  - Added altitude & slope-aware terrain blending from lowland Pacific Northwest grass/forest to rocky Cascade slopes and snow-capped alpine peaks above 1,350 m.
+
 ## [2.3.0] - 2026-12-06
 
 ### Added & Improved
