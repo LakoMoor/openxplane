@@ -508,6 +508,10 @@ pub struct FlightState {
     pub oat_c: f32,
     /// Dynamic longitudinal CG shift (meters, +aft) as fuel burns
     pub cg_shift_z_m: f32,
+    /// High-pressure turbine core N2 (%) for Cold & Dark jet start sequence
+    pub n2_pct: f32,
+    /// Exhaust Gas Temperature (EGT, °C) during start & cruise
+    pub egt_c: f32,
 }
 
 impl FlightState {
@@ -767,6 +771,8 @@ impl BladeElementFdm {
             wing_ice_ratio: 0.0,
             oat_c: 15.0,
             cg_shift_z_m: 0.0,
+            n2_pct: 62.0,
+            egt_c: 420.0,
         };
 
         Self {
@@ -901,10 +907,28 @@ impl BladeElementFdm {
             && self.state.fuel_kg > 0.01
             && controls.mixture > 0.05
             && !self.failures.engine_fail;
+        // Realistic Cold & Dark turbine N2/EGT spool-up & lightoff sequence (Starter + APU/Battery -> N2 >= 20% + Fuel -> Lightoff)
+        let starter_power = self.systems.starter_on && (self.systems.bus_volts >= 18.0 || self.systems.apu_on);
         if !fuel_ok {
             self.systems.engine_running = false;
-        } else if self.systems.starter_on && self.systems.bus_volts >= 18.0 {
-            self.systems.engine_running = true;
+            let target_n2 = if starter_power { 26.0 } else { 0.0 };
+            self.state.n2_pct += (target_n2 - self.state.n2_pct) * (0.45 * clamped_dt).min(1.0);
+            self.state.egt_c += (self.state.oat_c - self.state.egt_c) * (0.35 * clamped_dt).min(1.0);
+        } else if self.systems.engine_running {
+            let target_n2 = 60.0 + controls.throttle.clamp(0.0, 1.0) * 40.0;
+            let target_egt = 415.0 + controls.throttle.clamp(0.0, 1.0) * 430.0;
+            self.state.n2_pct += (target_n2 - self.state.n2_pct) * (1.2 * clamped_dt).min(1.0);
+            self.state.egt_c += (target_egt - self.state.egt_c) * (0.9 * clamped_dt).min(1.0);
+        } else if starter_power {
+            self.state.n2_pct += (28.0 - self.state.n2_pct) * (0.55 * clamped_dt).min(1.0);
+            if self.state.n2_pct >= 18.0 {
+                // Fuel ignition lightoff!
+                self.systems.engine_running = true;
+                self.state.egt_c = self.state.egt_c.max(540.0);
+            }
+        } else {
+            self.state.n2_pct += (0.0 - self.state.n2_pct) * (0.4 * clamped_dt).min(1.0);
+            self.state.egt_c += (self.state.oat_c - self.state.egt_c) * (0.35 * clamped_dt).min(1.0);
         }
         self.systems.hydraulic_psi = if self.systems.engine_running {
             3000.0
@@ -1836,6 +1860,8 @@ impl BladeElementFdm {
         };
         dr.set("sim/flightmodel2/controls/speedbrake_ratio", eff_sb);
         dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", self.n1_pct);
+        dr.set("sim/cockpit2/engine/indicators/N2_percent[0]", self.state.n2_pct);
+        dr.set("sim/cockpit2/engine/indicators/EGT_deg_C[0]", self.state.egt_c);
 
         dr.set("sim/flightmodel/position/indicated_airspeed", self.state.ias_kts);
         dr.set("sim/flightmodel2/controls/thrust_vector_ratio", controls.vector_ratio);
@@ -2832,6 +2858,64 @@ mod tests {
             fdm.state.beta_deg.abs() < init_beta,
             "Fuselage sideslip should weathervane & damp beta_deg (init={init_beta:.2} deg, now={:.2} deg)",
             fdm.state.beta_deg.abs()
+        );
+    }
+
+    #[test]
+    fn cold_and_dark_apu_starter_n2_egt_lightoff() {
+        let xp = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10");
+        let acf_path = xp.join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+        if !acf_path.is_file() {
+            return;
+        }
+        let acf = AcfAircraft::from_file(&acf_path).expect("parse Zibo 737-800X");
+        let dir = acf_path.parent().unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, xp, dir);
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 130.0);
+
+        // Start completely Cold & Dark
+        fdm.systems.battery_on = false;
+        fdm.systems.alternator_on = false;
+        fdm.systems.apu_on = false;
+        fdm.systems.engine_running = false;
+        fdm.n1_pct = 0.0;
+        fdm.state.n2_pct = 0.0;
+        fdm.state.egt_c = 15.0;
+
+        // 1) Turn on Battery + APU + Starter with fuel cutoff (mixture = 0) -> N2 motoring up to >20%
+        fdm.systems.battery_on = true;
+        fdm.systems.apu_on = true;
+        fdm.systems.starter_on = true;
+        let motor_ctrl = FlightControls {
+            throttle: 0.0,
+            mixture: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..(5 * 60) {
+            fdm.step(1.0 / 60.0, &motor_ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            !fdm.systems.engine_running && fdm.state.n2_pct > 20.0,
+            "Starter should motor N2 > 20% before fuel introduction (N2={:.1}%)",
+            fdm.state.n2_pct
+        );
+
+        // 2) Introduce fuel (mixture = 1.0) -> lightoff, EGT spike > 400C, N2 spools to idle > 55%
+        let idle_ctrl = FlightControls {
+            throttle: 0.0,
+            mixture: 1.0,
+            ..Default::default()
+        };
+        for _ in 0..(4 * 60) {
+            fdm.step(1.0 / 60.0, &idle_ctrl, 130.0, &mut dr);
+        }
+        assert!(
+            fdm.systems.engine_running && fdm.state.n2_pct > 55.0 && fdm.state.egt_c > 400.0,
+            "Engine should light off to stable idle (running={}, N2={:.1}%, EGT={:.0}C)",
+            fdm.systems.engine_running,
+            fdm.state.n2_pct,
+            fdm.state.egt_c
         );
     }
 }

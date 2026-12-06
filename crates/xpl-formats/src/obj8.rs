@@ -139,6 +139,15 @@ pub enum Obj8Command {
         v2: f32,
         dataref: String,
     },
+    LightNamed {
+        name: String,
+        pos: Vec3,
+    },
+    LightCustom {
+        pos: Vec3,
+        color: [f32; 4],
+        size: f32,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -484,6 +493,27 @@ impl Obj8Model {
                         });
                     }
                 }
+                "LIGHT_NAMED" => {
+                    let toks: Vec<&str> = parts.collect();
+                    if toks.len() >= 4 {
+                        let p = |i: usize| toks[i].parse::<f32>().unwrap_or(0.0);
+                        commands.push(Obj8Command::LightNamed {
+                            name: toks[0].to_string(),
+                            pos: Vec3::new(p(1), p(2), p(3)),
+                        });
+                    }
+                }
+                "LIGHT_CUSTOM" => {
+                    let toks: Vec<&str> = parts.collect();
+                    if toks.len() >= 8 {
+                        let p = |i: usize| toks[i].parse::<f32>().unwrap_or(0.0);
+                        commands.push(Obj8Command::LightCustom {
+                            pos: Vec3::new(p(0), p(1), p(2)),
+                            color: [p(3).clamp(0.0, 1.0), p(4).clamp(0.0, 1.0), p(5).clamp(0.0, 1.0), p(6).clamp(0.0, 1.0)],
+                            size: p(7).clamp(0.08, 4.0),
+                        });
+                    }
+                }
                 _ => {}
             }
         }
@@ -670,10 +700,126 @@ impl Obj8Model {
                         draws.push((m, *offset, *count, current_manip.clone(), use_cockpit_panel));
                     }
                 }
+                Obj8Command::LightNamed { .. } | Obj8Command::LightCustom { .. } => {}
             }
         }
 
         draws
+    }
+
+    /// Evaluate native OBJ8 `LIGHT_NAMED` and `LIGHT_CUSTOM` commands with full `ANIM_*` transforms,
+    /// returning `(local_pos, radius_m, rgba)` for HDR additive billboard glow rendering.
+    pub fn evaluate_lights<F>(&self, mut get_dataref: F, time_sec: f32) -> Vec<(Vec3, f32, [f32; 4])>
+    where
+        F: FnMut(&str) -> f32,
+    {
+        let mut lights = Vec::new();
+        let mut mat_stack = vec![Mat4::IDENTITY];
+        let mut hide_stack = vec![false];
+
+        for cmd in &self.commands {
+            match cmd {
+                Obj8Command::AnimBegin => {
+                    mat_stack.push(*mat_stack.last().unwrap_or(&Mat4::IDENTITY));
+                    hide_stack.push(*hide_stack.last().unwrap_or(&false));
+                }
+                Obj8Command::AnimEnd => {
+                    if mat_stack.len() > 1 {
+                        mat_stack.pop();
+                    }
+                    if hide_stack.len() > 1 {
+                        hide_stack.pop();
+                    }
+                }
+                Obj8Command::AnimTrans { p1, p2, v1, v2, dataref } => {
+                    let t = if let Some(dr) = dataref {
+                        let val = get_dataref(dr);
+                        if (*v2 - *v1).abs() > 1e-6 {
+                            ((val - *v1) / (*v2 - *v1)).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        0.0
+                    };
+                    if let Some(top) = mat_stack.last_mut() {
+                        *top *= Mat4::from_translation(p1.lerp(*p2, t));
+                    }
+                }
+                Obj8Command::AnimRotate { axis, r1_deg, r2_deg, v1, v2, dataref } => {
+                    let angle_deg = if let Some(dr) = dataref {
+                        let val = get_dataref(dr);
+                        let t = if (*v2 - *v1).abs() > 1e-6 {
+                            ((val - *v1) / (*v2 - *v1)).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        r1_deg + (r2_deg - r1_deg) * t
+                    } else {
+                        *r1_deg
+                    };
+                    if axis.length_squared() > 1e-6 && angle_deg.abs() > 1e-4 {
+                        if let Some(top) = mat_stack.last_mut() {
+                            *top *= Mat4::from_axis_angle(axis.normalize(), angle_deg.to_radians());
+                        }
+                    }
+                }
+                Obj8Command::AnimHide { v1, v2, dataref } => {
+                    let val = get_dataref(dataref);
+                    if val >= *v1 && val <= *v2 {
+                        if let Some(h) = hide_stack.last_mut() {
+                            *h = true;
+                        }
+                    }
+                }
+                Obj8Command::AnimShow { v1, v2, dataref } => {
+                    let val = get_dataref(dataref);
+                    if val < *v1 || val > *v2 {
+                        if let Some(h) = hide_stack.last_mut() {
+                            *h = true;
+                        }
+                    }
+                }
+                Obj8Command::LightNamed { name, pos } => {
+                    if *hide_stack.last().unwrap_or(&false) {
+                        continue;
+                    }
+                    let lower = name.to_ascii_lowercase();
+                    let (radius, color) = if lower.contains("nav_left") {
+                        (0.28, [1.0, 0.14, 0.12, 1.0])
+                    } else if lower.contains("nav_right") {
+                        (0.28, [0.12, 1.0, 0.28, 1.0])
+                    } else if lower.contains("nav_tail") {
+                        (0.24, [0.95, 0.96, 1.0, 0.95])
+                    } else if lower.contains("beacon") {
+                        if (time_sec * 3.5).sin() <= 0.15 {
+                            continue;
+                        }
+                        (0.36, [1.0, 0.12, 0.10, 1.0])
+                    } else if lower.contains("strobe") {
+                        if (time_sec * 6.5).sin() <= 0.65 {
+                            continue;
+                        }
+                        (0.42, [1.0, 1.0, 1.0, 1.0])
+                    } else if lower.contains("landing") || lower.contains("taxi") {
+                        (0.38, [1.0, 0.96, 0.84, 1.0])
+                    } else {
+                        continue;
+                    };
+                    let m = *mat_stack.last().unwrap_or(&Mat4::IDENTITY);
+                    lights.push((m.transform_point3(*pos), radius, color));
+                }
+                Obj8Command::LightCustom { pos, color, size } => {
+                    if *hide_stack.last().unwrap_or(&false) || color[3] < 0.05 {
+                        continue;
+                    }
+                    let m = *mat_stack.last().unwrap_or(&Mat4::IDENTITY);
+                    lights.push((m.transform_point3(*pos), *size * 0.4, *color));
+                }
+                _ => {}
+            }
+        }
+        lights
     }
 
     /// Return all unique non-None manipulators declared in this OBJ8 file.

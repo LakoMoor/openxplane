@@ -446,4 +446,19 @@ mod tests {
         // Verify road_chains field is populated without panicking
         let _ = tile.road_chains.len();
     }
+
+    #[test]
+    fn parse_obj8_named_and_custom_lights() {
+        let wings_obj = xplane_root().join("Aircraft/General Aviation/Cessna 172SP/objects/wings.obj");
+        if !wings_obj.is_file() {
+            return;
+        }
+        let model = Obj8Model::from_file(&wings_obj).expect("parse Cessna 172SP wings.obj");
+        let lights = model.evaluate_lights(|_| 1.0, 0.25);
+        assert!(
+            lights.len() >= 2,
+            "expected at least left/right nav LIGHT_NAMED entries in wings.obj (got {})",
+            lights.len()
+        );
+    }
 }

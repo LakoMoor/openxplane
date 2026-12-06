@@ -882,12 +882,19 @@ impl SceneRenderer {
         }
 
         // Also extrude 3D `.fac` facade buildings from overlay DSF POLY records
+        // Skip airport perimeter fences (`fence.fac` / `wall` / `barrier`) and non-building giant rings (>900m perimeter)
         let mut fac_verts: Vec<Vertex> = Vec::new();
         let mut fac_idxs: Vec<u32> = Vec::new();
         let mut fac_count = 0usize;
         for (_pack_dir, tile) in &overlays {
             for poly in &tile.polygon_placements {
-                if !poly.def_path.to_ascii_lowercase().ends_with(".fac") {
+                let def_lower = poly.def_path.to_ascii_lowercase();
+                if !def_lower.ends_with(".fac")
+                    || def_lower.contains("fence")
+                    || def_lower.contains("wall")
+                    || def_lower.contains("barrier")
+                    || def_lower.contains("hedge")
+                {
                     continue;
                 }
                 let Some(ring) = poly.rings.first() else {
@@ -906,11 +913,18 @@ impl SceneRenderer {
                         Vec3::new(p.x, gy, p.z)
                     })
                     .collect();
+                let perimeter: f32 = pts
+                    .windows(2)
+                    .map(|w| (w[1] - w[0]).length())
+                    .sum();
+                if perimeter > 900.0 || poly.param < 4 {
+                    continue;
+                }
                 let center = pts.iter().copied().sum::<Vec3>() / (pts.len() as f32);
                 if (center.x * center.x + center.z * center.z).sqrt() > max_radius_m {
                     continue;
                 }
-                let height_m = (poly.param as f32).clamp(8.0, 65.0);
+                let height_m = (poly.param as f32).clamp(6.0, 55.0);
                 append_extruded_facade(&mut fac_verts, &mut fac_idxs, &pts, height_m, fac_count);
                 fac_count += 1;
             }
@@ -1694,6 +1708,63 @@ impl SceneRenderer {
         best
     }
 
+    /// Collect X-Plane 1:1 green wireframe bounding boxes around all clickable 3D cockpit manipulators.
+    pub fn collect_click_region_lines(
+        &self,
+        aircraft_pos: Vec3,
+        aircraft_rot: Quat,
+        datarefs: &DataRefStore,
+        out_lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    ) {
+        let Some(acf) = self.aircraft.as_ref() else {
+            return;
+        };
+        let acf_world = Mat4::from_rotation_translation(aircraft_rot, aircraft_pos);
+        let green = [0.15, 1.0, 0.35, 0.85];
+        for part in &acf.parts {
+            let part_base = acf_world * Mat4::from_translation(part.offset_rel_cg);
+            for (anim_mat, offset, count, manip_opt) in
+                part.model.evaluate_draws_with_manipulators(|dr| datarefs.get(dr))
+            {
+                if manip_opt.is_none() || count == 0 {
+                    continue;
+                }
+                let world_mat = part_base * anim_mat;
+                let start = offset as usize;
+                let end = (start + count as usize).min(part.model.indices.len());
+                let mut bmin = Vec3::splat(f32::INFINITY);
+                let mut bmax = Vec3::splat(f32::NEG_INFINITY);
+                for &idx in &part.model.indices[start..end] {
+                    if let Some(v) = part.model.vertices.get(idx as usize) {
+                        let p = Vec3::from(v.position);
+                        bmin = bmin.min(p);
+                        bmax = bmax.max(p);
+                    }
+                }
+                if !bmin.is_finite() || !bmax.is_finite() {
+                    continue;
+                }
+                let c = [
+                    world_mat.transform_point3(Vec3::new(bmin.x, bmin.y, bmin.z)),
+                    world_mat.transform_point3(Vec3::new(bmax.x, bmin.y, bmin.z)),
+                    world_mat.transform_point3(Vec3::new(bmax.x, bmax.y, bmin.z)),
+                    world_mat.transform_point3(Vec3::new(bmin.x, bmax.y, bmin.z)),
+                    world_mat.transform_point3(Vec3::new(bmin.x, bmin.y, bmax.z)),
+                    world_mat.transform_point3(Vec3::new(bmax.x, bmin.y, bmax.z)),
+                    world_mat.transform_point3(Vec3::new(bmax.x, bmax.y, bmax.z)),
+                    world_mat.transform_point3(Vec3::new(bmin.x, bmax.y, bmax.z)),
+                ];
+                for &(i, j) in &[
+                    (0, 1), (1, 2), (2, 3), (3, 0),
+                    (4, 5), (5, 6), (6, 7), (7, 4),
+                    (0, 4), (1, 5), (2, 6), (3, 7),
+                ] {
+                    out_lines.push((c[i], c[j], green));
+                }
+            }
+        }
+    }
+
     fn upload_mesh(
         &self,
         vertices: &[Vertex],
@@ -2078,15 +2149,53 @@ impl SceneRenderer {
                 rpass.draw_indexed(item.offset..item.offset + item.count, 0, 0..1);
             }
 
-            // Pass 2b: Convert orthogonal 3-axis light stars into camera-facing HDR Additive Billboard Halos,
-            // and render remaining 3D vectors/contrails/afterburners via LineList.
-            if !debug_lines.is_empty() {
+            // Pass 2b: Convert orthogonal 3-axis light stars AND native OBJ8 LIGHT_NAMED/LIGHT_CUSTOM
+            // into camera-facing HDR Additive Billboard Halos, and render remaining lines via LineList.
+            {
                 let cam_fwd = (camera_target - camera_pos).normalize_or_zero();
                 let cam_right = cam_fwd.cross(Vec3::Y).normalize_or_zero();
                 let cam_up = cam_right.cross(cam_fwd).normalize_or_zero();
 
                 let mut line_verts: Vec<Vertex> = Vec::with_capacity(debug_lines.len() * 2);
                 let mut glow_verts: Vec<Vertex> = Vec::new();
+                let push_glow_quad = |glow_verts: &mut Vec<Vertex>, center: Vec3, base_r: f32, col: [f32; 4]| {
+                    let dist = (center - camera_pos).length().max(2.0);
+                    let r = (base_r * 1.9).max(dist * 0.0042).min(dist * 0.022);
+                    let p_bl = center - cam_right * r - cam_up * r;
+                    let p_br = center + cam_right * r - cam_up * r;
+                    let p_tr = center + cam_right * r + cam_up * r;
+                    let p_tl = center - cam_right * r + cam_up * r;
+                    let mk = |p: Vec3, uv: [f32; 2]| Vertex {
+                        position: p.to_array(),
+                        normal: [0.0, 1.0, 0.0],
+                        uv,
+                        color: col,
+                    };
+                    glow_verts.extend_from_slice(&[
+                        mk(p_bl, [-1.0, -1.0]),
+                        mk(p_br, [1.0, -1.0]),
+                        mk(p_tr, [1.0, 1.0]),
+                        mk(p_bl, [-1.0, -1.0]),
+                        mk(p_tr, [1.0, 1.0]),
+                        mk(p_tl, [-1.0, 1.0]),
+                    ]);
+                };
+
+                // Native OBJ8 LIGHT_NAMED / LIGHT_CUSTOM from all loaded aircraft parts (exact authored 3D coords!)
+                if cam_to_ac > 3.5 {
+                    if let Some(acf_render) = &self.aircraft {
+                        for part in &acf_render.parts {
+                            let part_base = acf_world * Mat4::from_translation(part.offset_rel_cg);
+                            for (l_pos_local, l_rad, l_col) in
+                                part.model.evaluate_lights(|dr| datarefs.get(dr), self.frame_time_sec)
+                            {
+                                let world_l = part_base.transform_point3(l_pos_local);
+                                push_glow_quad(&mut glow_verts, world_l, l_rad, l_col);
+                            }
+                        }
+                    }
+                }
+
                 let mut idx = 0usize;
                 while idx < debug_lines.len() {
                     let is_star = if idx + 2 < debug_lines.len() {
@@ -2111,27 +2220,7 @@ impl SceneRenderer {
                         let (a0, b0, col) = debug_lines[idx];
                         let center = (a0 + b0) * 0.5;
                         let base_r = (b0 - a0).length() * 0.5;
-                        let dist = (center - camera_pos).length().max(2.0);
-                        // Screen-balanced HDR halo radius (crisp close-up, visible down the runway)
-                        let r = (base_r * 1.9).max(dist * 0.0042).min(dist * 0.022);
-                        let p_bl = center - cam_right * r - cam_up * r;
-                        let p_br = center + cam_right * r - cam_up * r;
-                        let p_tr = center + cam_right * r + cam_up * r;
-                        let p_tl = center - cam_right * r + cam_up * r;
-                        let mk = |p: Vec3, uv: [f32; 2]| Vertex {
-                            position: p.to_array(),
-                            normal: [0.0, 1.0, 0.0],
-                            uv,
-                            color: col,
-                        };
-                        glow_verts.extend_from_slice(&[
-                            mk(p_bl, [-1.0, -1.0]),
-                            mk(p_br, [1.0, -1.0]),
-                            mk(p_tr, [1.0, 1.0]),
-                            mk(p_bl, [-1.0, -1.0]),
-                            mk(p_tr, [1.0, 1.0]),
-                            mk(p_tl, [-1.0, 1.0]),
-                        ]);
+                        push_glow_quad(&mut glow_verts, center, base_r, col);
                         idx += 3;
                     } else {
                         let (a, b, col) = debug_lines[idx];

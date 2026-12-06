@@ -101,6 +101,7 @@ struct OpenXPlaneApp {
     controls: FlightControls,
     canopy_target: f32,
     show_force_vectors: bool,
+    show_click_regions: bool,
     show_airfoil_inspector: bool,
     show_cockpit_switches: bool,
     show_six_pack: bool,
@@ -311,6 +312,7 @@ impl OpenXPlaneApp {
             controls: FlightControls::default(),
             canopy_target: 0.0,
             show_force_vectors: false,
+            show_click_regions: false,
             show_airfoil_inspector: false,
             show_cockpit_switches: false,
             show_six_pack: true,
@@ -995,6 +997,7 @@ impl OpenXPlaneApp {
                     ui.checkbox(&mut self.show_six_pack, "2D Instrument Six-Pack");
                     ui.checkbox(&mut self.show_hud_panel, "Flight Data HUD");
                     ui.checkbox(&mut self.show_cockpit_switches, "Cockpit Switches (1:1)");
+                    ui.checkbox(&mut self.show_click_regions, "Show Instrument Click Regions");
                 });
                 ui.menu_button("Sound", |ui| {
                     if let Some(audio) = self.audio.as_mut() {
@@ -2818,6 +2821,16 @@ impl ApplicationHandler for OpenXPlaneApp {
                 } else {
                     Vec::new()
                 };
+                if self.show_click_regions {
+                    if let Some(renderer) = self.renderer.as_ref() {
+                        renderer.collect_click_region_lines(
+                            self.fdm.state.position_m,
+                            self.fdm.state.orientation,
+                            &self.datarefs,
+                            &mut debug_lines,
+                        );
+                    }
+                }
                 append_runway_lighting_lines(
                     &mut debug_lines,
                     &self.runway_scene,

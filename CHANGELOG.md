@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [2.2.0] - 2026-12-06
+
+### Added & Fixed
+- **Clean 1:1 KSEA Horizon (Fixed `fence.fac` Perimeter Wall Bug) (`xpl-render`)**:
+  - Filtered out airport perimeter `fence.fac` / `wall` / `barrier` / giant non-building `.fac` rings (`perimeter > 900 m` or `param < 4`) that were previously extruded to 8 m with apartment-building textures around the entire airport perimeter — revealing real KSEA trees, hills, and downtown Seattle skyline.
+- **Native OBJ8 `LIGHT_NAMED` & `LIGHT_CUSTOM` Parsing + HDR Glow Rendering (`xpl-formats`, `xpl-render`)**:
+  - Parsed `LIGHT_NAMED` (`airplane_nav_left`, `airplane_nav_right`, `airplane_nav_tail`, `airplane_beacon`, `airplane_strobe`, `airplane_landing`) and `LIGHT_CUSTOM` directly from aircraft `.obj` files with full `ANIM_*` transform evaluation (`Obj8Model::evaluate_lights`, new test `parse_obj8_named_and_custom_lights`) and rendered them through the `hdr_glow_pipeline` at exact authored 3D coordinates.
+- **1:1 `Show Instrument Click Regions` (`xpl-render`, `xpl-app`)**:
+  - Added `SceneRenderer::collect_click_region_lines` and the `View -> Show Instrument Click Regions` toggle drawing X-Plane green 3D bounding wireframes over every clickable cockpit manipulator.
+- **Cold & Dark Turbine Start Sequence (`N2`, `EGT`, APU, Starter) (`xpl-fdm`)**:
+  - Added `FlightState::n2_pct` and `egt_c` with realistic starter/APU `N2` motoring (`>= 18%`), fuel-introduction lightoff, EGT rise, and `N2_percent[0]` / `EGT_deg_C[0]` DataRef publishing (`cold_and_dark_apu_starter_n2_egt_lightoff` test — **53/53 workspace tests passing**).
+
 ## [2.1.0] - 2026-12-06
 
 ### Added & Improved
