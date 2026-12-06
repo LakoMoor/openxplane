@@ -65,6 +65,9 @@ struct XplmRuntime {
     loaded_objects: Vec<String>,
     instances: HashMap<usize, PluginInstanceState>,
     next_instance_id: usize,
+    origin_lat_deg: f64,
+    origin_lon_deg: f64,
+    origin_elev_m: f64,
 }
 
 impl XplmRuntime {
@@ -82,7 +85,85 @@ impl XplmRuntime {
             loaded_objects: Vec::new(),
             instances: HashMap::new(),
             next_instance_id: 1,
+            origin_lat_deg: 47.449,
+            origin_lon_deg: -122.309,
+            origin_elev_m: 132.0,
         }
+    }
+}
+
+/// Set the local OpenGL/ENU world origin for `XPLMWorldToLocal` / `XPLMLocalToWorld`.
+pub fn set_xplm_world_origin(lat_deg: f64, lon_deg: f64, elev_m: f64) {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.origin_lat_deg = lat_deg;
+        rt.origin_lon_deg = lon_deg;
+        rt.origin_elev_m = elev_m;
+    }
+}
+
+/// XPLM Graphics `XPLMWorldToLocal`: convert WGS-84 `(lat, lon, alt_m)` to local `(x, y, z)` meters.
+///
+/// # Safety
+/// Output pointers must be valid, aligned, and writable (or null).
+#[no_mangle]
+pub unsafe extern "C" fn XPLMWorldToLocal(
+    in_latitude: f64,
+    in_longitude: f64,
+    in_altitude: f64,
+    out_x: *mut f64,
+    out_y: *mut f64,
+    out_z: *mut f64,
+) {
+    const EARTH_R: f64 = 6_378_137.0;
+    let (lat0, lon0, elev0) = runtime()
+        .lock()
+        .map(|rt| (rt.origin_lat_deg, rt.origin_lon_deg, rt.origin_elev_m))
+        .unwrap_or((47.449, -122.309, 132.0));
+    let cos_lat = lat0.to_radians().cos().max(1e-4);
+    let east = (in_longitude - lon0).to_radians() * cos_lat * EARTH_R;
+    let north = (in_latitude - lat0).to_radians() * EARTH_R;
+    let up = in_altitude - elev0;
+    if !out_x.is_null() {
+        *out_x = east;
+    }
+    if !out_y.is_null() {
+        *out_y = up;
+    }
+    if !out_z.is_null() {
+        *out_z = -north;
+    }
+}
+
+/// XPLM Graphics `XPLMLocalToWorld`: convert local `(x, y, z)` meters to WGS-84 `(lat, lon, alt_m)`.
+///
+/// # Safety
+/// Output pointers must be valid, aligned, and writable (or null).
+#[no_mangle]
+pub unsafe extern "C" fn XPLMLocalToWorld(
+    in_x: f64,
+    in_y: f64,
+    in_z: f64,
+    out_latitude: *mut f64,
+    out_longitude: *mut f64,
+    out_altitude: *mut f64,
+) {
+    const EARTH_R: f64 = 6_378_137.0;
+    let (lat0, lon0, elev0) = runtime()
+        .lock()
+        .map(|rt| (rt.origin_lat_deg, rt.origin_lon_deg, rt.origin_elev_m))
+        .unwrap_or((47.449, -122.309, 132.0));
+    let cos_lat = lat0.to_radians().cos().max(1e-4);
+    let lat = lat0 + ((-in_z) / EARTH_R).to_degrees();
+    let lon = lon0 + (in_x / (EARTH_R * cos_lat)).to_degrees();
+    let alt = elev0 + in_y;
+    if !out_latitude.is_null() {
+        *out_latitude = lat;
+    }
+    if !out_longitude.is_null() {
+        *out_longitude = lon;
+    }
+    if !out_altitude.is_null() {
+        *out_altitude = alt;
     }
 }
 
@@ -1109,5 +1190,16 @@ mod tests {
         let all = list_plugin_instances();
         assert!(all.iter().any(|i| (i.pos.x - 120.0).abs() < 1e-3 && i.obj_path.contains("B738.obj")));
         XPLMDestroyInstance(inst);
+    }
+
+    #[test]
+    fn xplm_world_to_local_roundtrip() {
+        set_xplm_world_origin(47.449, -122.309, 132.0);
+        let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
+        unsafe { XPLMWorldToLocal(47.459, -122.299, 632.0, &mut x, &mut y, &mut z) };
+        assert!(x > 500.0 && z < -500.0 && (y - 500.0).abs() < 1e-3);
+        let (mut lat, mut lon, mut alt) = (0.0, 0.0, 0.0);
+        unsafe { XPLMLocalToWorld(x, y, z, &mut lat, &mut lon, &mut alt) };
+        assert!((lat - 47.459).abs() < 1e-5 && (lon + 122.299).abs() < 1e-5 && (alt - 632.0).abs() < 1e-2);
     }
 }

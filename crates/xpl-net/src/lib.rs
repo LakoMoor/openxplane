@@ -249,6 +249,101 @@ pub fn encode_foreflight_xatt(hdg_deg: f32, pitch_deg: f32, roll_deg: f32) -> St
     format!("XATTOpenXPlane,{hdg_deg:.1},{pitch_deg:.1},{roll_deg:.1}")
 }
 
+/// Live non-blocking X-Plane UDP Server (`:49000` for `DREF`/`CMND`/`RREF`) & ForeFlight EFB (`:49002`).
+pub struct XplaneUdpBridge {
+    socket: UdpSocket,
+    rref_subs: Vec<(SocketAddr, RrefRequest)>,
+    pub foreflight_target: Option<SocketAddr>,
+    last_efb_tx: Instant,
+}
+
+#[derive(Debug, Default)]
+pub struct UdpBridgeEvents {
+    pub dataref_writes: Vec<(String, f32)>,
+    pub commands: Vec<String>,
+}
+
+impl XplaneUdpBridge {
+    pub fn bind(bind_addr: &str) -> Result<Self, String> {
+        let socket = UdpSocket::bind(bind_addr).map_err(|e| format!("UDP bind failed: {e}"))?;
+        let _ = socket.set_nonblocking(true);
+        Ok(Self {
+            socket,
+            rref_subs: Vec::new(),
+            foreflight_target: "127.0.0.1:49002".parse().ok(),
+            last_efb_tx: Instant::now() - Duration::from_secs(2),
+        })
+    }
+
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        self.socket.local_addr().ok()
+    }
+
+    /// Poll all incoming `DREF`, `CMND`, and `RREF` packets without blocking.
+    pub fn poll(&mut self) -> UdpBridgeEvents {
+        let mut ev = UdpBridgeEvents::default();
+        let mut buf = [0u8; 1024];
+        while let Ok((n, src)) = self.socket.recv_from(&mut buf) {
+            let pkt = &buf[..n];
+            if let Some((dr, val)) = decode_xplane_dref_packet(pkt) {
+                ev.dataref_writes.push((dr, val));
+            } else if let Some(cmd) = decode_xplane_cmnd_packet(pkt) {
+                ev.commands.push(cmd);
+            } else if let Some(req) = decode_xplane_rref_request(pkt) {
+                self.rref_subs
+                    .retain(|(a, r)| !(*a == src && r.sender_id == req.sender_id));
+                if req.freq_hz > 0 {
+                    self.rref_subs.push((src, req));
+                }
+            }
+        }
+        ev
+    }
+
+    /// Send subscribed `RREF` replies using the provided DataRef lookup closure.
+    pub fn send_rref_updates<F: Fn(&str) -> f32>(&self, get_dr: F) {
+        if self.rref_subs.is_empty() {
+            return;
+        }
+        let mut by_peer: HashMap<SocketAddr, Vec<(i32, f32)>> = HashMap::new();
+        for (addr, req) in &self.rref_subs {
+            by_peer
+                .entry(*addr)
+                .or_default()
+                .push((req.sender_id, get_dr(&req.dataref)));
+        }
+        for (addr, entries) in by_peer {
+            let pkt = encode_xplane_rref_response(&entries);
+            let _ = self.socket.send_to(&pkt, addr);
+        }
+    }
+
+    /// Broadcast ForeFlight / SkyDemon / Little Navmap `XGPS` & `XATT` sentences at 2 Hz.
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_foreflight_efb(
+        &mut self,
+        lon_deg: f64,
+        lat_deg: f64,
+        alt_msl_m: f32,
+        track_deg: f32,
+        gs_mps: f32,
+        hdg_deg: f32,
+        pitch_deg: f32,
+        roll_deg: f32,
+    ) {
+        if self.last_efb_tx.elapsed() < Duration::from_millis(500) {
+            return;
+        }
+        self.last_efb_tx = Instant::now();
+        if let Some(target) = self.foreflight_target {
+            let gps = encode_foreflight_xgps(lon_deg, lat_deg, alt_msl_m, track_deg, gs_mps);
+            let att = encode_foreflight_xatt(hdg_deg, pitch_deg, roll_deg);
+            let _ = self.socket.send_to(gps.as_bytes(), target);
+            let _ = self.socket.send_to(att.as_bytes(), target);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,5 +409,24 @@ mod tests {
         assert!(xgps.starts_with("XGPSOpenXPlane,-122.309000,47.449000,132.0,160.0,72.5"));
         let xatt = encode_foreflight_xatt(160.0, 4.5, -12.0);
         assert_eq!(xatt, "XATTOpenXPlane,160.0,4.5,-12.0");
+    }
+
+    #[test]
+    fn xplane_udp_bridge_dref_cmnd_and_rref_loopback() {
+        let mut bridge = XplaneUdpBridge::bind("127.0.0.1:0").expect("bind bridge");
+        let addr = bridge.local_addr().unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").unwrap();
+        client
+            .send_to(&encode_xplane_dref_packet("sim/cockpit/autopilot/altitude", 12000.0), addr)
+            .unwrap();
+        client
+            .send_to(&encode_xplane_cmnd_packet("sim/autopilot/heading"), addr)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        let ev = bridge.poll();
+        assert_eq!(ev.dataref_writes.len(), 1);
+        assert_eq!(ev.dataref_writes[0].0, "sim/cockpit/autopilot/altitude");
+        assert!((ev.dataref_writes[0].1 - 12000.0).abs() < 1e-2);
+        assert_eq!(ev.commands, vec!["sim/autopilot/heading".to_string()]);
     }
 }

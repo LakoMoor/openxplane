@@ -24,10 +24,11 @@ use xpl_fdm::{
     FuelSelector,
 };
 use xpl_formats::{
-    discover_aircraft, find_airport, find_nearby_fixes, find_nearby_navaids, find_terrain_dsf,
-    AcfAircraft, DiscoveredAircraft, NavFix, Navaid, Obj8Manipulator, SceneryLibrary,
+    discover_aircraft, discover_fms_plans, find_airport, find_nearby_fixes, find_nearby_navaids,
+    find_terrain_dsf, parse_fms_plan, AcfAircraft, DiscoveredAircraft, NavFix, Navaid,
+    Obj8Manipulator, SceneryLibrary,
 };
-use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan};
+use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan, XplaneUdpBridge};
 use xpl_render::{
     append_runway_lighting_lines, carrier_deck_y_at, save_animated_gif, SceneRenderer,
     CARRIER_DECK_POS,
@@ -127,6 +128,8 @@ struct OpenXPlaneApp {
     show_keyboard_ref: bool,
     show_vatsim_dialog: bool,
     vatsim: Option<VatsimClient>,
+    udp_bridge: Option<XplaneUdpBridge>,
+    fms_plan_files: Vec<PathBuf>,
     vatsim_password: String,
     vatsim_chat_input: String,
     vatsim_dest: String,
@@ -278,6 +281,12 @@ impl OpenXPlaneApp {
         profile.last_airport = runway_scene.airport_icao.clone();
         let scenery_packs = load_scenery_packs(&xplane_dir);
         let scenery_library = SceneryLibrary::load(&xplane_dir);
+        let fms_plan_files = discover_fms_plans(&xplane_dir);
+        xpl_xplm::set_xplm_world_origin(
+            runway_scene.projection.origin_lat_deg,
+            runway_scene.projection.origin_lon_deg,
+            runway_scene.elevation_m as f64,
+        );
         let xplm_catalog = XplmCatalog::load_from_xplane(&xplane_dir);
         let discovered_plugins = inspect_xpl_plugins(&xplane_dir);
         let mut datarefs = DataRefStore::new();
@@ -382,6 +391,8 @@ impl OpenXPlaneApp {
             show_keyboard_ref: false,
             show_vatsim_dialog: false,
             vatsim: None,
+            udp_bridge: XplaneUdpBridge::bind("0.0.0.0:49000").ok(),
+            fms_plan_files,
             vatsim_password: String::new(),
             vatsim_chat_input: String::new(),
             vatsim_dest: "KSFO".to_string(),
@@ -1295,6 +1306,60 @@ impl OpenXPlaneApp {
                 ui.menu_button("Plugins", |ui| {
                     ui.checkbox(&mut self.show_plugins_dialog, "Plugin Admin & XPLM Catalog");
                     ui.checkbox(&mut self.show_vatsim_dialog, "VATSIM / FSD Online Network...");
+                    let udp_on = self.udp_bridge.is_some();
+                    if ui
+                        .button(if udp_on {
+                            "X-Plane UDP :49000 / EFB :49002 [ACTIVE]"
+                        } else {
+                            "Start X-Plane UDP :49000 / EFB :49002"
+                        })
+                        .clicked()
+                    {
+                        if udp_on {
+                            self.udp_bridge = None;
+                            self.status_msg = "Stopped X-Plane UDP Server (:49000)".to_string();
+                        } else {
+                            match XplaneUdpBridge::bind("0.0.0.0:49000") {
+                                Ok(b) => {
+                                    self.udp_bridge = Some(b);
+                                    self.status_msg = "X-Plane UDP :49000 & ForeFlight :49002 Active".to_string();
+                                }
+                                Err(e) => self.status_msg = e,
+                            }
+                        }
+                    }
+                    if !self.fms_plan_files.is_empty() {
+                        ui.menu_button("Load SimBrief .fms Plan", |ui| {
+                            for path in self.fms_plan_files.clone() {
+                                let label = path
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("plan.fms");
+                                if ui.button(label).clicked() {
+                                    if let Ok(raw) = std::fs::read_to_string(&path) {
+                                        if let Ok(plan) = parse_fms_plan(&raw) {
+                                            self.fms_route.clear();
+                                            for wp in &plan.waypoints {
+                                                self.fms_route.add_waypoint(
+                                                    &wp.ident,
+                                                    wp.lat_deg,
+                                                    wp.lon_deg,
+                                                    wp.alt_ft,
+                                                );
+                                            }
+                                            self.status_msg = format!(
+                                                "Loaded .fms: {} -> {} ({} WPs)",
+                                                plan.dep_icao,
+                                                plan.dest_icao,
+                                                plan.waypoints.len()
+                                            );
+                                        }
+                                    }
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                    }
                 });
                 ui.menu_button("Settings", |ui| {
                     ui.checkbox(&mut self.show_rendering_options, "Rendering Options...");
@@ -3675,6 +3740,38 @@ impl ApplicationHandler for OpenXPlaneApp {
                         self.fdm.state.on_ground,
                     );
                     v.poll();
+                }
+                if let Some(udp) = self.udp_bridge.as_mut() {
+                    let ev = udp.poll();
+                    for (dr, val) in ev.dataref_writes {
+                        self.datarefs.set(&dr, val);
+                        self.controls.apply_cockpit_dataref(&dr, val);
+                    }
+                    for cmd in ev.commands {
+                        let _ = self.xlua.invoke_command(&cmd, &mut self.datarefs);
+                    }
+                    udp.send_rref_updates(|name| self.datarefs.get(name));
+                    let (lat, lon) = self.runway_scene.projection.local_to_latlon(
+                        self.fdm.state.position_m.x,
+                        self.fdm.state.position_m.z,
+                    );
+                    let alt_m = self.fdm.state.position_m.y + self.runway_scene.elevation_m;
+                    let gs_mps = Vec3::new(
+                        self.fdm.state.velocity_world.x,
+                        0.0,
+                        self.fdm.state.velocity_world.z,
+                    )
+                    .length();
+                    udp.send_foreflight_efb(
+                        lon,
+                        lat,
+                        alt_m,
+                        self.fdm.state.heading_deg,
+                        gs_mps,
+                        self.fdm.state.heading_deg,
+                        self.fdm.state.pitch_deg,
+                        self.fdm.state.roll_deg,
+                    );
                 }
                 let joy = self.joystick.poll(&self.profile.joystick);
                 if joy.active {

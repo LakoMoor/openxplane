@@ -4,6 +4,7 @@ pub mod apt_dat;
 pub mod awy_dat;
 pub mod dsf;
 pub mod fix_dat;
+pub mod fms_plan;
 pub mod library;
 pub mod lights;
 pub mod nav_dat;
@@ -25,6 +26,7 @@ pub use dsf::{
     DsfObjectPlacement, DsfPolygonPlacement, DsfRoadChain, DsfTile,
 };
 pub use fix_dat::{find_nearby_fixes, FixDatError, NavFix};
+pub use fms_plan::{discover_fms_plans, parse_fms_plan, FmsPlan, FmsPlanWaypoint};
 pub use library::SceneryLibrary;
 pub use lights::{LightSpec, LightsCatalog};
 pub use nav_dat::{find_nearby_navaids, haversine_nm_bearing, NavDatError, Navaid, NavaidKind};
@@ -548,5 +550,28 @@ mod tests {
             acf.wings.iter().all(|w| w.incidences_deg.len() == w.elements),
             "Every wing should have per-element incidence twist array"
         );
+    }
+
+    #[test]
+    fn parse_simbrief_fms_v11_flight_plan() {
+        let sample = "\
+I
+1100 Version
+CYCLE 2401
+ADEP KSEA
+ADES KSFO
+NUMENR 4
+1 KSEA ADEP 433.000000 47.449000 -122.309306
+3 SEA DRCT 5000.000000 47.435389 -122.309611
+11 LMT J1 35000.000000 42.153167 -121.727528
+1 KSFO ADES 13.000000 37.618806 -122.375417
+";
+        let plan = parse_fms_plan(sample).expect("parse SimBrief v11 .fms");
+        assert_eq!(plan.version, 1100);
+        assert_eq!(plan.dep_icao, "KSEA");
+        assert_eq!(plan.dest_icao, "KSFO");
+        assert_eq!(plan.waypoints.len(), 4);
+        assert_eq!(plan.waypoints[2].ident, "LMT");
+        assert!((plan.waypoints[2].alt_ft - 35000.0).abs() < 1.0);
     }
 }

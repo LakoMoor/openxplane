@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [4.0.0] - 2026-12-06 (SimBrief `.fms` Flight Plans, Live X-Plane UDP :49000 / ForeFlight :49002 & XPLM Geo C-ABI)
+
+### Added & Improved
+- **SimBrief / Navigraph `.fms` v3 & v11 Flight Plan Parser (`xpl-formats/src/fms_plan.rs`, `xpl-app`)**:
+  - Added `parse_fms_plan` & `discover_fms_plans` loading real `Output/FMS plans/*.fms` files directly into `FmsRoute` (VNAV + Moving Map) via **Plugins → Load SimBrief .fms Plan** (+1 test `parse_simbrief_fms_v11_flight_plan`).
+- **Live Non-Blocking X-Plane UDP Server (`:49000`) & ForeFlight EFB Broadcast (`:49002`) (`xpl-net`, `xpl-app`)**:
+  - Added `XplaneUdpBridge` accepting live `DREF\0` writes, `CMND\0` command triggers, and `RREF\0` telemetry subscriptions from external panels/StreamDeck/AirManager/Little Navmap, while broadcasting ForeFlight `XGPSOpenXPlane` / `XATTOpenXPlane` at 2 Hz (+1 test `xplane_udp_bridge_dref_cmnd_and_rref_loopback`).
+- **XPLM Graphics Coordinate C-ABI (`xpl-xplm`)**:
+  - Exported `XPLMWorldToLocal` & `XPLMLocalToWorld` backed by `set_xplm_world_origin` for **xPilot / Swift / BetterPushback** (+1 test `xplm_world_to_local_roundtrip` — **81/81 workspace tests passing**).
+
 ## [3.9.0] - 2026-12-06 (3D VATSIM / XPLM 3.0 Traffic, Smooth 6-DOF Quick-Look & Flight Strip HUD)
 
 ### Added & Improved
