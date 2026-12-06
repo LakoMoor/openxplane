@@ -985,24 +985,49 @@ impl DynamicCockpitPanel {
             }
         }
 
-        // Live FMS/Airway magenta route & TCAS/VATSIM traffic overlay on study-level 2048x2048 glass NDs (e.g. Zibo 737-800X)
-        if self.animated.is_empty()
-            && w == 2048
-            && h == 2048
-            && (!self.nd_overlay.route_pts_nm.is_empty() || !self.nd_overlay.traffic_nm.is_empty())
-        {
-            for (ac_y, min_y, max_y) in [(1945.0_f32, 1555_i32, 2005_i32), (1435.0_f32, 1045_i32, 1495_i32)] {
-                for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
-                    draw_nd_route_and_tcas(
-                        buf,
-                        w,
-                        h,
-                        771.0,
-                        ac_y,
-                        320.0,
-                        &self.nd_overlay,
-                        Some((535, min_y, 1005, max_y)),
-                    );
+        // Live FMS/Airway magenta route, TCAS traffic, PFD attitude/IAS/ALT & Upper EICAS N1%/EGT
+        // on study-level 2048x2048 glass flight decks (e.g. Zibo 737-800X)
+        if self.animated.is_empty() && w == 2048 && h == 2048 {
+            let n1_l = dr.get("sim/flightmodel/engine/ENGN_N1_[0]").max(
+                dr.get("sim/cockpit2/engine/indicators/N1_percent[0]"),
+            );
+            let n1_r = dr.get("sim/flightmodel/engine/ENGN_N1_[1]").max(
+                dr.get("sim/cockpit2/engine/indicators/N1_percent[1]"),
+            );
+            let egt_l = dr.get("sim/cockpit2/engine/indicators/EGT_deg_C[0]").max(420.0);
+            let egt_r = dr.get("sim/cockpit2/engine/indicators/EGT_deg_C[1]").max(420.0);
+            for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                draw_zibo_live_pfd_and_eicas(
+                    buf,
+                    w,
+                    h,
+                    pitch_deg,
+                    roll_deg,
+                    ias,
+                    alt_ft,
+                    vsi_fpm,
+                    hdg_deg,
+                    fd_pitch_deg,
+                    n1_l,
+                    n1_r,
+                    egt_l,
+                    egt_r,
+                );
+            }
+            if !self.nd_overlay.route_pts_nm.is_empty() || !self.nd_overlay.traffic_nm.is_empty() {
+                for (ac_y, min_y, max_y) in [(1945.0_f32, 1555_i32, 2005_i32), (1435.0_f32, 1045_i32, 1495_i32)] {
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        draw_nd_route_and_tcas(
+                            buf,
+                            w,
+                            h,
+                            771.0,
+                            ac_y,
+                            320.0,
+                            &self.nd_overlay,
+                            Some((535, min_y, 1005, max_y)),
+                        );
+                    }
                 }
             }
         }
@@ -1906,6 +1931,139 @@ mod tests {
         let amber_px = buf.chunks_exact(4).filter(|p| p[0] > 210 && p[1] > 150 && p[2] < 80).count();
         assert!(magenta_px > 40, "ND must draw magenta FMS route legs (got {magenta_px})");
         assert!(amber_px > 10, "ND must draw amber TCAS proximate traffic blip (got {amber_px})");
+    }
+
+    #[test]
+    fn zibo_live_pfd_and_eicas_render_from_datarefs() {
+        let mut buf = vec![0u8; 2048 * 2048 * 4];
+        draw_zibo_live_pfd_and_eicas(
+            &mut buf, 2048, 2048, 12.5, -18.0, 165.0, 2450.0, 1800.0, 162.0, 14.0, 94.2, 93.8,
+            685.0, 680.0,
+        );
+        let sky_px = buf.chunks_exact(4).filter(|p| p[2] > 170 && p[0] < 80).count();
+        let brown_px = buf.chunks_exact(4).filter(|p| p[0] > 110 && p[1] > 60 && p[2] < 50).count();
+        let magenta_px = buf.chunks_exact(4).filter(|p| p[0] > 210 && p[2] > 200 && p[1] < 100).count();
+        assert!(sky_px > 5000, "PFD must render blue sky attitude pixels (got {sky_px})");
+        assert!(brown_px > 5000, "PFD must render brown ground attitude pixels (got {brown_px})");
+        assert!(magenta_px > 100, "PFD must render magenta Flight Director crossbars (got {magenta_px})");
+    }
+}
+
+/// Draw live Boeing 737-800X Captain & FO Primary Flight Displays (rotating sky/ground horizon,
+/// pitch ladder, Flight Director crossbars, live IAS/ALT/HDG readouts) and Upper EICAS (N1% & EGT)
+/// directly onto the 2048x2048 study-level glass panel texture.
+#[allow(clippy::too_many_arguments)]
+fn draw_zibo_live_pfd_and_eicas(
+    buf: &mut [u8],
+    w: u32,
+    h: u32,
+    pitch_deg: f32,
+    roll_deg: f32,
+    ias_kts: f32,
+    alt_ft: f32,
+    vsi_fpm: f32,
+    hdg_deg: f32,
+    fd_pitch_deg: f32,
+    n1_l: f32,
+    n1_r: f32,
+    egt_l: f32,
+    egt_r: f32,
+) {
+    let sky = [28u8, 128, 212, 255];
+    let ground = [138u8, 86, 40, 255];
+    let white = [245u8, 248, 252, 255];
+    let green = [65u8, 248, 115, 255];
+    let magenta = [250u8, 65, 238, 255];
+    let black = [10u8, 12, 16, 255];
+
+    let roll_rad = roll_deg.to_radians();
+    let (sr, cr) = roll_rad.sin_cos();
+    let pitch_px = pitch_deg.clamp(-30.0, 30.0) * 4.2;
+
+    // Captain PFD (bottom row) & FO PFD (middle row): AI center at x=230, y=1770 / 1260
+    for cy in [1770_i32, 1260_i32] {
+        let cx = 230_i32;
+        let hw = 108_i32;
+        let hh = 112_i32;
+        // 1. Live rotating & pitching sky/ground artificial horizon
+        for dy in -hh..=hh {
+            let py = cy + dy;
+            if py < 0 || py >= h as i32 {
+                continue;
+            }
+            for dx in -hw..=hw {
+                let px = cx + dx;
+                if px < 0 || px >= w as i32 {
+                    continue;
+                }
+                // Rotate screen offset by -roll to get horizon-relative vertical coordinate
+                let ry = -(dx as f32) * sr + (dy as f32) * cr - pitch_px;
+                let col = if ry.abs() < 1.6 {
+                    white
+                } else if ry < 0.0 {
+                    sky
+                } else {
+                    ground
+                };
+                let idx = ((py as u32 * w + px as u32) * 4) as usize;
+                buf[idx..idx + 4].copy_from_slice(&col);
+            }
+        }
+        // Pitch ladder ticks (+10°, -10°)
+        for p_mark in [-10.0_f32, 10.0_f32] {
+            let off_y = -(p_mark - pitch_deg) * 4.2;
+            if off_y.abs() < (hh as f32 - 14.0) {
+                let x0 = cx as f32 - 26.0 * cr - off_y * sr;
+                let y0 = cy as f32 - 26.0 * sr + off_y * cr;
+                let x1 = cx as f32 + 26.0 * cr - off_y * sr;
+                let y1 = cy as f32 + 26.0 * sr + off_y * cr;
+                draw_line(buf, w, h, x0, y0, x1, y1, white);
+            }
+        }
+        // Fixed aircraft boresight wings + magenta Flight Director crossbars
+        fill_rect(buf, w, h, cx - 5, cy - 5, 10, 10, [255, 220, 40, 255]);
+        fill_rect(buf, w, h, cx - 44, cy - 3, 28, 6, black);
+        fill_rect(buf, w, h, cx + 16, cy - 3, 28, 6, black);
+        draw_line(buf, w, h, (cx - 44) as f32, cy as f32, (cx - 16) as f32, cy as f32, white);
+        draw_line(buf, w, h, (cx + 16) as f32, cy as f32, (cx + 44) as f32, cy as f32, white);
+        let fd_dy = ((pitch_deg - fd_pitch_deg) * 3.5).clamp(-65.0, 65.0);
+        draw_line(buf, w, h, (cx - 52) as f32, cy as f32 + fd_dy, (cx + 52) as f32, cy as f32 + fd_dy, magenta);
+        draw_line(buf, w, h, cx as f32, (cy - 52) as f32, cx as f32, (cy + 52) as f32, magenta);
+
+        // 2. Live IAS Speed Box (left tape)
+        fill_rect(buf, w, h, 22, cy - 22, 86, 44, black);
+        let ias_str = format!("{:03}", ias_kts.clamp(0.0, 999.0).round() as i32);
+        draw_text_5x7(buf, w, h, 34, cy - 10, &ias_str, 3, white);
+
+        // 3. Live Altitude Box (right tape)
+        fill_rect(buf, w, h, 368, cy - 22, 118, 44, black);
+        let alt_str = format!("{:05}", alt_ft.clamp(0.0, 60_000.0).round() as i32);
+        draw_text_5x7(buf, w, h, 374, cy - 10, &alt_str, 3, white);
+
+        // 4. Live VSI digital readout + Heading readout
+        let vsi_str = format!("{:+05}", vsi_fpm.clamp(-9999.0, 9999.0).round() as i32);
+        fill_rect(buf, w, h, 376, cy - 154, 108, 22, black);
+        draw_text_5x7(buf, w, h, 382, cy - 150, &vsi_str, 2, green);
+        let hdg_str = format!("{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
+        fill_rect(buf, w, h, cx - 28, cy + 178, 56, 22, black);
+        draw_text_5x7(buf, w, h, cx - 20, cy + 182, &hdg_str, 2, white);
+    }
+
+    // 5. Upper EICAS (bottom-center display: ENG1/ENG2 N1% & EGT live boxes + arcs)
+    let n1_vals = [(1116_i32, 1620_i32, n1_l), (1266_i32, 1620_i32, n1_r)];
+    for (gx, gy, n1) in n1_vals {
+        fill_rect(buf, w, h, gx - 2, gy - 42, 74, 24, black);
+        let n1_s = format!("{:4.1}", n1.clamp(0.0, 115.0));
+        draw_text_5x7(buf, w, h, gx + 4, gy - 37, &n1_s, 2, white);
+        // Live N1 arc sweep
+        let sweep = (n1.clamp(0.0, 105.0) / 105.0) * 210.0;
+        draw_arc(buf, w, h, gx as f32 + 12.0, gy as f32 + 16.0, 38.0, -210.0, -210.0 + sweep, green);
+    }
+    let egt_vals = [(1116_i32, 1732_i32, egt_l), (1266_i32, 1732_i32, egt_r)];
+    for (gx, gy, egt) in egt_vals {
+        fill_rect(buf, w, h, gx - 2, gy - 14, 70, 24, black);
+        let egt_s = format!("{:3.0}", egt.clamp(0.0, 999.0));
+        draw_text_5x7(buf, w, h, gx + 10, gy - 9, &egt_s, 2, white);
     }
 }
 

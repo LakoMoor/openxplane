@@ -80,6 +80,43 @@ struct XplmRuntime {
     origin_lon_deg: f64,
     origin_elev_m: f64,
     system_path: String,
+    screen_w: i32,
+    screen_h: i32,
+    command_handlers: HashMap<usize, Vec<(XPLMCommandCallbackF, usize)>>,
+    windows: HashMap<usize, PluginWindowState>,
+    next_window_id: usize,
+    draw_callbacks: Vec<(XPLMDrawCallbackF, c_int, c_int, usize)>,
+}
+
+pub type XPLMCommandCallbackF =
+    unsafe extern "C" fn(in_command: XPLMCommandRef, in_phase: c_int, in_refcon: *mut c_void) -> c_int;
+pub type XPLMDrawCallbackF =
+    unsafe extern "C" fn(in_phase: c_int, in_is_before: c_int, in_refcon: *mut c_void) -> c_int;
+pub type XPLMWindowID = *mut c_void;
+
+#[derive(Debug, Clone, Copy)]
+struct PluginWindowState {
+    left: c_int,
+    top: c_int,
+    right: c_int,
+    bottom: c_int,
+    visible: bool,
+}
+
+#[repr(C)]
+pub struct XPLMCreateWindowT {
+    pub struct_size: c_int,
+    pub left: c_int,
+    pub top: c_int,
+    pub right: c_int,
+    pub bottom: c_int,
+    pub visible: c_int,
+    pub draw_window_func: *const c_void,
+    pub handle_mouse_click_func: *const c_void,
+    pub handle_key_func: *const c_void,
+    pub handle_cursor_func: *const c_void,
+    pub handle_mouse_wheel_func: *const c_void,
+    pub refcon: *mut c_void,
 }
 
 impl XplmRuntime {
@@ -102,7 +139,204 @@ impl XplmRuntime {
             origin_lon_deg: -122.309,
             origin_elev_m: 132.0,
             system_path: String::new(),
+            screen_w: 1600,
+            screen_h: 900,
+            command_handlers: HashMap::new(),
+            windows: HashMap::new(),
+            next_window_id: 1,
+            draw_callbacks: Vec::new(),
         }
+    }
+}
+
+/// Update the simulator viewport dimensions exposed to plugins via `XPLMGetScreenSize`.
+pub fn set_xplm_screen_size(width: i32, height: i32) {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.screen_w = width.max(1);
+        rt.screen_h = height.max(1);
+    }
+}
+
+/// XPLM Display `XPLMGetScreenSize`.
+///
+/// # Safety
+/// `out_width` and `out_height` must be null or valid writable pointers.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMGetScreenSize(out_width: *mut c_int, out_height: *mut c_int) {
+    let (w, h) = runtime()
+        .lock()
+        .map(|rt| (rt.screen_w, rt.screen_h))
+        .unwrap_or((1600, 900));
+    if !out_width.is_null() {
+        *out_width = w;
+    }
+    if !out_height.is_null() {
+        *out_height = h;
+    }
+}
+
+/// XPLM Display `XPLMCreateWindowEx` (used by AviTab, FlyWithLua, BetterPushback, xPilot).
+///
+/// # Safety
+/// `in_params` must be null or point to a valid `XPLMCreateWindowT`.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMCreateWindowEx(in_params: *const XPLMCreateWindowT) -> XPLMWindowID {
+    if in_params.is_null() {
+        return std::ptr::null_mut();
+    }
+    let p = &*in_params;
+    let Ok(mut rt) = runtime().lock() else {
+        return std::ptr::null_mut();
+    };
+    let id = rt.next_window_id;
+    rt.next_window_id += 1;
+    rt.windows.insert(
+        id,
+        PluginWindowState {
+            left: p.left,
+            top: p.top,
+            right: p.right,
+            bottom: p.bottom,
+            visible: p.visible != 0,
+        },
+    );
+    id as XPLMWindowID
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMDestroyWindow(in_window_id: XPLMWindowID) {
+    let id = in_window_id as usize;
+    if let Ok(mut rt) = runtime().lock() {
+        rt.windows.remove(&id);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMSetWindowGeometry(
+    in_window_id: XPLMWindowID,
+    in_left: c_int,
+    in_top: c_int,
+    in_right: c_int,
+    in_bottom: c_int,
+) {
+    let id = in_window_id as usize;
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(w) = rt.windows.get_mut(&id) {
+            w.left = in_left;
+            w.top = in_top;
+            w.right = in_right;
+            w.bottom = in_bottom;
+        }
+    }
+}
+
+/// # Safety
+/// Any non-null output pointer must be valid for writing a `c_int`.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMGetWindowGeometry(
+    in_window_id: XPLMWindowID,
+    out_left: *mut c_int,
+    out_top: *mut c_int,
+    out_right: *mut c_int,
+    out_bottom: *mut c_int,
+) {
+    let id = in_window_id as usize;
+    let geom = runtime().lock().ok().and_then(|rt| rt.windows.get(&id).copied());
+    if let Some(w) = geom {
+        if !out_left.is_null() {
+            *out_left = w.left;
+        }
+        if !out_top.is_null() {
+            *out_top = w.top;
+        }
+        if !out_right.is_null() {
+            *out_right = w.right;
+        }
+        if !out_bottom.is_null() {
+            *out_bottom = w.bottom;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMSetWindowIsVisible(in_window_id: XPLMWindowID, in_is_visible: c_int) {
+    let id = in_window_id as usize;
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(w) = rt.windows.get_mut(&id) {
+            w.visible = in_is_visible != 0;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMRegisterCommandHandler(
+    in_command: XPLMCommandRef,
+    in_handler: XPLMCommandCallbackF,
+    _in_before: c_int,
+    in_refcon: *mut c_void,
+) {
+    let id = in_command as usize;
+    if id == 0 {
+        return;
+    }
+    if let Ok(mut rt) = runtime().lock() {
+        rt.command_handlers
+            .entry(id)
+            .or_default()
+            .push((in_handler, in_refcon as usize));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMUnregisterCommandHandler(
+    in_command: XPLMCommandRef,
+    in_handler: XPLMCommandCallbackF,
+    _in_before: c_int,
+    in_refcon: *mut c_void,
+) {
+    let id = in_command as usize;
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(list) = rt.command_handlers.get_mut(&id) {
+            list.retain(|&(cb, rc)| {
+                !(std::ptr::fn_addr_eq(cb, in_handler) && rc == in_refcon as usize)
+            });
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMRegisterDrawCallback(
+    in_callback: XPLMDrawCallbackF,
+    in_phase: c_int,
+    in_wants_before: c_int,
+    in_refcon: *mut c_void,
+) -> c_int {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.draw_callbacks
+            .push((in_callback, in_phase, in_wants_before, in_refcon as usize));
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMUnregisterDrawCallback(
+    in_callback: XPLMDrawCallbackF,
+    in_phase: c_int,
+    in_wants_before: c_int,
+    in_refcon: *mut c_void,
+) -> c_int {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.draw_callbacks.retain(|&(cb, p, b, rc)| {
+            !(std::ptr::fn_addr_eq(cb, in_callback)
+                && p == in_phase
+                && b == in_wants_before
+                && rc == in_refcon as usize)
+        });
+        1
+    } else {
+        0
     }
 }
 
@@ -764,9 +998,19 @@ pub extern "C" fn XPLMCommandOnce(in_command: XPLMCommandRef) {
     if id == 0 {
         return;
     }
-    if let Ok(mut rt) = runtime().lock() {
+    let handlers = if let Ok(mut rt) = runtime().lock() {
         if let Some(name) = rt.cmd_handle_to_name.get(id - 1).cloned() {
             rt.pending_commands.push(name);
+        }
+        rt.command_handlers.get(&id).cloned().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    for (cb, rc) in handlers {
+        let cmd_handle = id as XPLMCommandRef;
+        unsafe {
+            cb(cmd_handle, 0, rc as *mut c_void);
+            cb(cmd_handle, 2, rc as *mut c_void);
         }
     }
 }
@@ -1372,5 +1616,48 @@ mod tests {
         XPLMSetDataf(dr, 77.0);
         assert!((XPLMGetDataf(dr) - 77.0).abs() < 1e-3);
         XPLMUnregisterDataAccessor(dr);
+    }
+
+    #[test]
+    fn xplm_command_handler_window_and_screen_size_c_abi() {
+        set_xplm_screen_size(1920, 1080);
+        let (mut w, mut h) = (0, 0);
+        unsafe { XPLMGetScreenSize(&mut w, &mut h) };
+        assert_eq!((w, h), (1920, 1080));
+
+        static CMD_CALLS: AtomicI32 = AtomicI32::new(0);
+        unsafe extern "C" fn on_cmd(_cmd: XPLMCommandRef, _phase: c_int, _rc: *mut c_void) -> c_int {
+            CMD_CALLS.fetch_add(1, Ordering::SeqCst);
+            1
+        }
+        let cname = CString::new("openxplane/test/cmd_handler").unwrap();
+        let cmd = unsafe { XPLMCreateCommand(cname.as_ptr(), cname.as_ptr()) };
+        XPLMRegisterCommandHandler(cmd, on_cmd, 1, std::ptr::null_mut());
+        XPLMCommandOnce(cmd);
+        assert!(CMD_CALLS.load(Ordering::SeqCst) >= 2);
+        XPLMUnregisterCommandHandler(cmd, on_cmd, 1, std::ptr::null_mut());
+
+        let params = XPLMCreateWindowT {
+            struct_size: std::mem::size_of::<XPLMCreateWindowT>() as c_int,
+            left: 100,
+            top: 600,
+            right: 500,
+            bottom: 200,
+            visible: 1,
+            draw_window_func: std::ptr::null(),
+            handle_mouse_click_func: std::ptr::null(),
+            handle_key_func: std::ptr::null(),
+            handle_cursor_func: std::ptr::null(),
+            handle_mouse_wheel_func: std::ptr::null(),
+            refcon: std::ptr::null_mut(),
+        };
+        let win = unsafe { XPLMCreateWindowEx(&params) };
+        assert!(!win.is_null());
+        XPLMSetWindowGeometry(win, 120, 620, 520, 220);
+        let (mut l, mut t, mut r, mut b) = (0, 0, 0, 0);
+        unsafe { XPLMGetWindowGeometry(win, &mut l, &mut t, &mut r, &mut b) };
+        assert_eq!((l, t, r, b), (120, 620, 520, 220));
+        XPLMSetWindowIsVisible(win, 0);
+        XPLMDestroyWindow(win);
     }
 }

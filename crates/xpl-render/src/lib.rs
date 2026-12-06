@@ -174,6 +174,7 @@ pub struct SceneRenderer {
     pub fov_deg: f32,
     /// Batched shaded 3D meshes for AI, VATSIM, Multiplayer & XPLM 3.0 traffic aircraft
     traffic_mesh: Option<GpuMesh>,
+    ground_services_mesh: Option<GpuMesh>,
     /// HDR nav & beacon light halos for active 3D traffic aircraft
     traffic_lights: Vec<(Vec3, f32, [f32; 4])>,
 }
@@ -766,6 +767,7 @@ impl SceneRenderer {
             particles: ParticleSystem::default(),
             fov_deg: 58.0,
             traffic_mesh: None,
+            ground_services_mesh: None,
             traffic_lights: Vec::new(),
         }
     }
@@ -1128,6 +1130,25 @@ impl SceneRenderer {
             self.traffic_mesh = None;
         } else {
             self.traffic_mesh = Some(self.upload_mesh(
+                &verts,
+                &idxs,
+                self.white_texture_bg.clone(),
+                false,
+            ));
+        }
+    }
+
+    /// Update 3D Ground Service Vehicles (Pushback Tug, Articulated Jetway, GPU Cart) around the aircraft.
+    pub fn set_ground_services(&mut self, gs: Option<&GroundServiceVisuals>) {
+        let Some(gs) = gs else {
+            self.ground_services_mesh = None;
+            return;
+        };
+        let (verts, idxs) = build_ground_services_geometry(gs);
+        if verts.is_empty() {
+            self.ground_services_mesh = None;
+        } else {
+            self.ground_services_mesh = Some(self.upload_mesh(
                 &verts,
                 &idxs,
                 self.white_texture_bg.clone(),
@@ -2705,7 +2726,12 @@ impl SceneRenderer {
                     push_glow_quad(&mut glow_verts, pos, rad, col);
                 }
                 // Draw glowing green 3D ATC taxi-route guidance ribbon, dynamic windsocks & 3D traffic aircraft
-                for opt_mesh in [&self.active_taxi_route_mesh, &self.windsock_mesh, &self.traffic_mesh] {
+                for opt_mesh in [
+                    &self.active_taxi_route_mesh,
+                    &self.windsock_mesh,
+                    &self.traffic_mesh,
+                    &self.ground_services_mesh,
+                ] {
                     if let Some(m) = opt_mesh.as_ref() {
                         rpass.set_pipeline(&self.opaque_pipeline);
                         rpass.set_bind_group(0, &self.camera_bind_group, &[]);
@@ -3914,6 +3940,182 @@ pub fn append_runway_lighting_lines(
     }
 }
 
+/// 1:1 X-Plane `ALSF-2` / `MALSR` Approach Lighting System with 720m centerline light bars,
+/// 300m Decision Bar, red side-row bars, green threshold bar, and animated sequenced flashing
+/// ("running rabbit") strobes racing toward the runway threshold (`time_sec`).
+pub fn append_alsf2_approach_lights(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    scene: &RunwayScene,
+    aircraft_pos: Vec3,
+    time_of_day_hours: f32,
+    time_sec: f32,
+) {
+    let is_dusk_or_night = !(7.5..=17.5).contains(&time_of_day_hours);
+    if !is_dusk_or_night {
+        return;
+    }
+    let add_star = |lines: &mut Vec<(Vec3, Vec3, [f32; 4])>, p: Vec3, r: f32, c: [f32; 4]| {
+        let d_ac = (p - aircraft_pos).length();
+        let eff_r = r * (d_ac / 220.0).clamp(0.28, 1.85);
+        lines.push((p - Vec3::X * eff_r, p + Vec3::X * eff_r, c));
+        lines.push((p - Vec3::Y * eff_r, p + Vec3::Y * eff_r, c));
+        lines.push((p - Vec3::Z * eff_r, p + Vec3::Z * eff_r, c));
+    };
+
+    let white = [1.0, 0.98, 0.90, 1.0];
+    let strobe = [0.92, 0.97, 1.0, 1.0];
+    let red = [1.0, 0.14, 0.12, 1.0];
+    let green = [0.12, 1.0, 0.36, 1.0];
+
+    // Sequenced flashing "running rabbit" index (cycles 2x per second from station 24 -> 1)
+    let rabbit_phase = ((time_sec * 2.0).fract() * 24.0) as i32;
+    let rabbit_station = 24 - rabbit_phase; // 24 (720m out) racing inward to 1 (30m)
+
+    for rwy in scene.runways.iter().take(2) {
+        let delta = Vec3::new(rwy.end2.x - rwy.end1.x, 0.0, rwy.end2.z - rwy.end1.z);
+        let len = delta.length().max(100.0);
+        let fwd = delta / len;
+        let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+        let hw = rwy.width_m * 0.5;
+
+        // Green threshold bar across end1
+        for k in -5..=5 {
+            let p = rwy.end1 + right * (k as f32 * (hw / 5.0)) + Vec3::Y * 0.7;
+            add_star(lines, p, 1.35, green);
+        }
+
+        // 24 ALSF-2 centerline stations extending 720m before end1 threshold (every 30m)
+        for st in 1..=24 {
+            let dist_before = st as f32 * 30.0;
+            let base = rwy.end1 - fwd * dist_before + Vec3::Y * 0.9;
+
+            // 5-light white centerline barlet
+            for k in -2..=2 {
+                add_star(lines, base + right * (k as f32 * 1.4), 1.15, white);
+            }
+
+            // Red side-row bars in final 300m (stations 1..=10)
+            if st <= 10 {
+                for side in [-1.0_f32, 1.0] {
+                    for k in 0..3 {
+                        let p = base + right * (side * (12.0 + k as f32 * 1.6));
+                        add_star(lines, p, 1.25, red);
+                    }
+                }
+            }
+
+            // 300m Decision Crossbar (station 10: wide white bar)
+            if st == 10 {
+                for k in -8..=8 {
+                    add_star(lines, base + right * (k as f32 * 2.2), 1.3, white);
+                }
+            }
+
+            // Animated "Running Rabbit" sequenced high-intensity white flasher
+            if (st - rabbit_station).abs() <= 1 {
+                let r = if st == rabbit_station { 3.4 } else { 2.0 };
+                add_star(lines, base + Vec3::Y * 0.4, r, strobe);
+            }
+        }
+    }
+}
+
+/// Live 3D Ground Services state around the aircraft at the gate.
+#[derive(Debug, Clone, Copy)]
+pub struct GroundServiceVisuals {
+    pub aircraft_pos: Vec3,
+    pub aircraft_rot: Quat,
+    pub pushback_active: bool,
+    /// `0.0` = retracted at terminal, `1.0` = docked at L1 cabin door.
+    pub jetway_ratio: f32,
+    pub gpu_active: bool,
+}
+
+fn build_ground_services_geometry(gs: &GroundServiceVisuals) -> (Vec<Vertex>, Vec<u32>) {
+    let mut verts = Vec::new();
+    let mut idxs = Vec::new();
+    let p0 = gs.aircraft_pos;
+    let rot = gs.aircraft_rot;
+    let fwd = (rot * Vec3::NEG_Z).normalize_or_zero();
+    let right = (rot * Vec3::X).normalize_or_zero();
+    let ground_y = p0.y - 2.6; // runway/apron tarmac below CG
+
+    let mut add_box = |center_world: Vec3, half: Vec3, color: [f32; 4]| {
+        let base = verts.len() as u32;
+        let corners = [
+            Vec3::new(-half.x, -half.y, -half.z),
+            Vec3::new(half.x, -half.y, -half.z),
+            Vec3::new(half.x, half.y, -half.z),
+            Vec3::new(-half.x, half.y, -half.z),
+            Vec3::new(-half.x, -half.y, half.z),
+            Vec3::new(half.x, -half.y, half.z),
+            Vec3::new(half.x, half.y, half.z),
+            Vec3::new(-half.x, half.y, half.z),
+        ];
+        let faces: [([usize; 4], Vec3); 6] = [
+            ([0, 1, 2, 3], Vec3::NEG_Z),
+            ([5, 4, 7, 6], Vec3::Z),
+            ([4, 0, 3, 7], Vec3::NEG_X),
+            ([1, 5, 6, 2], Vec3::X),
+            ([3, 2, 6, 7], Vec3::Y),
+            ([4, 5, 1, 0], Vec3::NEG_Y),
+        ];
+        for (idx4, n_loc) in faces {
+            let n_w = (rot * n_loc).normalize_or_zero();
+            let vbase = verts.len() as u32;
+            for &ci in &idx4 {
+                let pw = center_world + rot * corners[ci];
+                verts.push(Vertex {
+                    position: pw.to_array(),
+                    normal: n_w.to_array(),
+                    uv: [0.5, 0.5],
+                    color,
+                });
+            }
+            idxs.extend_from_slice(&[vbase, vbase + 1, vbase + 2, vbase, vbase + 2, vbase + 3]);
+        }
+        let _ = base;
+    };
+
+    // 1. 3D Pushback Tug + Towbar ahead of nose gear
+    if gs.pushback_active {
+        let tug_c = Vec3::new(p0.x, ground_y + 0.85, p0.z) + fwd * 19.5;
+        add_box(tug_c, Vec3::new(1.35, 0.72, 2.4), [0.96, 0.76, 0.12, 1.0]); // yellow tractor body
+        add_box(tug_c + Vec3::Y * 0.85 + fwd * 0.5, Vec3::new(1.15, 0.45, 1.05), [0.92, 0.94, 0.96, 1.0]); // white cab
+        add_box(tug_c + Vec3::Y * 1.42 + fwd * 0.5, Vec3::new(0.18, 0.16, 0.18), [1.0, 0.48, 0.05, 1.0]); // amber beacon
+        // Towbar connecting tug to nose wheel
+        add_box(Vec3::new(p0.x, ground_y + 0.35, p0.z) + fwd * 15.6, Vec3::new(0.12, 0.12, 2.2), [0.94, 0.22, 0.18, 1.0]);
+    }
+
+    // 2. 3D Articulated Jetway Bridge docking to L1 cabin door (-right, +fwd)
+    let j_ratio = gs.jetway_ratio.clamp(0.0, 1.0);
+    if j_ratio > 0.02 {
+        let l1_door = Vec3::new(p0.x, ground_y + 3.4, p0.z) + fwd * 10.5 - right * 2.1;
+        let retract_offset = (1.0 - j_ratio) * 6.5;
+        let cab_pos = l1_door - right * (1.2 + retract_offset);
+        // Rubber docking canopy + cab
+        add_box(cab_pos + right * 0.9, Vec3::new(0.65, 1.35, 1.15), [0.18, 0.20, 0.24, 1.0]);
+        add_box(cab_pos, Vec3::new(1.3, 1.45, 1.35), [0.84, 0.86, 0.89, 1.0]);
+        // Telescoping tunnel extending out to terminal rotunda
+        let tunnel_len = 8.5 + j_ratio * 4.0;
+        let tunnel_mid = cab_pos - right * (tunnel_len * 0.5 + 1.1);
+        add_box(tunnel_mid, Vec3::new(tunnel_len * 0.5, 1.35, 1.18), [0.76, 0.80, 0.85, 1.0]);
+        // Support column & bogie wheels
+        let wheel_base = Vec3::new(cab_pos.x - right.x * 2.5, ground_y + 1.1, cab_pos.z - right.z * 2.5);
+        add_box(wheel_base, Vec3::new(0.35, 1.1, 0.35), [0.35, 0.38, 0.42, 1.0]);
+        add_box(wheel_base - Vec3::Y * 0.75, Vec3::new(0.55, 0.38, 0.95), [0.16, 0.17, 0.19, 1.0]);
+    }
+
+    // 3. 3D GPU (Ground Power Unit) Cart right of nose
+    if gs.gpu_active {
+        let gpu_c = Vec3::new(p0.x, ground_y + 0.72, p0.z) + fwd * 14.5 + right * 5.2;
+        add_box(gpu_c, Vec3::new(0.95, 0.65, 1.45), [0.18, 0.52, 0.86, 1.0]); // blue GPU generator
+        add_box(gpu_c - right * 1.9 - Vec3::Y * 0.55, Vec3::new(1.8, 0.08, 0.08), [0.96, 0.82, 0.12, 1.0]); // yellow power cable
+    }
+
+    (verts, idxs)
+}
+
 fn append_extruded_facade(
     verts: &mut Vec<Vertex>,
     idxs: &mut Vec<u32>,
@@ -4266,5 +4468,55 @@ mod particle_tests {
             ps.spawn_contrail(Vec3::new(0.0, 9000.0, -(i as f32)));
         }
         assert_eq!(ps.items.len(), ParticleSystem::MAX_PARTICLES);
+    }
+
+    #[test]
+    fn ground_services_3d_meshes_build_valid_geometry() {
+        let gs = GroundServiceVisuals {
+            aircraft_pos: Vec3::new(0.0, 2.6, 0.0),
+            aircraft_rot: Quat::IDENTITY,
+            pushback_active: true,
+            jetway_ratio: 1.0,
+            gpu_active: true,
+        };
+        let (v, i) = build_ground_services_geometry(&gs);
+        assert!(v.len() >= 200 && i.len() >= 300, "expected full 3D pushback tug + jetway + GPU geometry");
+    }
+
+    #[test]
+    fn alsf2_approach_lights_animate_running_rabbit() {
+        let ap = xpl_formats::Airport {
+            icao: "KSEA".to_string(),
+            name: "Seattle".to_string(),
+            elevation_ft: 433.0,
+            runways: vec![xpl_formats::Runway {
+                width_m: 45.0,
+                surface_code: 1,
+                end1_name: "16L".to_string(),
+                end1_lat: 47.463,
+                end1_lon: -122.308,
+                end2_name: "34R".to_string(),
+                end2_lat: 47.431,
+                end2_lon: -122.308,
+            }],
+            ..Default::default()
+        };
+        let scene = RunwayScene::from_airport(&ap);
+        let mut lines_t0 = Vec::new();
+        let mut lines_t1 = Vec::new();
+        append_alsf2_approach_lights(&mut lines_t0, &scene, Vec3::new(0.0, 80.0, 900.0), 21.5, 0.05);
+        append_alsf2_approach_lights(&mut lines_t1, &scene, Vec3::new(0.0, 80.0, 900.0), 21.5, 0.30);
+        assert!(lines_t0.len() > 400, "ALSF-2 must emit full approach lighting bars");
+        let strobe_pos = |lines: &[(Vec3, Vec3, [f32; 4])]| {
+            lines
+                .iter()
+                .find(|(_, _, c)| c[0] < 0.95 && c[2] > 0.98)
+                .map(|(a, _, _)| *a)
+        };
+        assert_ne!(
+            strobe_pos(&lines_t0),
+            strobe_pos(&lines_t1),
+            "Running rabbit strobe position must advance with time_sec"
+        );
     }
 }

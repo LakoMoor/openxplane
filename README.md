@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-87%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-91%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| Zibo 737-800X Live 3D Cockpit Takeoff (GIF) | Night ILS `ALSF-2` "Running Rabbit" Approach (GIF) |
+| :---: | :---: |
+| ![Zibo Live Cockpit Takeoff GIF](docs/assets/screenshots/zibo_live_cockpit_takeoff.gif) | ![Night ILS ALSF-2 Approach GIF](docs/assets/screenshots/alsf2_night_ils_approach.gif) |
+| *Live PFD attitude/IAS/ALT, Upper EICAS N1%/EGT & ND FMS/TCAS in real motion* | *Sequenced flashing ALSF-2 strobes, red side-row bars, PAPI & glowing night flight deck* |
+
+| 3D Pushback Tug, Articulated Jetway & GPU (GIF) | `ALSF-2` Approach Lighting System at KSEA Twilight |
+| :---: | :---: |
+| ![3D Ground Services Pushback GIF](docs/assets/screenshots/ground_services_pushback.gif) | ![ALSF-2 Approach Lighting KSEA](docs/assets/screenshots/alsf2_approach_lighting.png) |
+| *3D Pushback Tug pushing Zibo 737 back while articulated Jetway retracts from L1* | *720m centerline barlets, 300m decision bar, red side-row & green threshold bars* |
 
 | Zibo 737-800X `NORMAL_METALNESS` PBR (KLM) | Live 3D Glass ND: FMS Route & TCAS/VATSIM |
 | :---: | :---: |
@@ -117,7 +127,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v4.4.0` — 87/87 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v4.6.0` — 91/91 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -184,7 +194,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 87 workspace unit & integration tests
+# Run all 91 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

@@ -30,8 +30,9 @@ use xpl_formats::{
 };
 use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan, XplaneUdpBridge};
 use xpl_render::{
-    append_runway_lighting_lines, carrier_deck_y_at, save_animated_gif, NdOverlay, SceneRenderer,
-    TrafficAircraftInstance, CARRIER_DECK_POS,
+    append_alsf2_approach_lights, append_runway_lighting_lines, carrier_deck_y_at,
+    save_animated_gif, GroundServiceVisuals, NdOverlay, SceneRenderer, TrafficAircraftInstance,
+    CARRIER_DECK_POS,
 };
 use xpl_world::RunwayScene;
 use xpl_xplm::{inspect_xpl_plugins, LoadedPluginInfo, PluginStatus, XluaRuntime, XplmCatalog};
@@ -58,6 +59,10 @@ struct Cli {
     /// Render the v4.3–v4.4 showcase PNGs & animated GIFs headlessly to this directory and exit
     #[arg(long)]
     capture_showcase: Option<PathBuf>,
+
+    /// Render the v4.5–v4.6 showcase PNGs & animated GIFs headlessly to this directory and exit
+    #[arg(long)]
+    capture_showcase_v46: Option<PathBuf>,
 
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
@@ -342,8 +347,10 @@ impl OpenXPlaneApp {
             .iter()
             .position(|l| l == &profile.last_livery)
             .unwrap_or(0);
-        let in_launcher =
-            !cli.quick_start && cli.capture_screenshots.is_none() && cli.capture_showcase.is_none();
+        let in_launcher = !cli.quick_start
+            && cli.capture_screenshots.is_none()
+            && cli.capture_showcase.is_none()
+            && cli.capture_showcase_v46.is_none();
 
         let aircraft_catalog = discover_aircraft(&xplane_dir);
         let selected_aircraft_idx = aircraft_catalog
@@ -4025,6 +4032,13 @@ impl ApplicationHandler for OpenXPlaneApp {
                     self.fdm.state.position_m,
                     self.fdm.weather.time_of_day_hours,
                 );
+                append_alsf2_approach_lights(
+                    &mut debug_lines,
+                    &self.runway_scene,
+                    self.fdm.state.position_m,
+                    self.fdm.weather.time_of_day_hours,
+                    self.last_frame.elapsed().as_secs_f32() + self.profile.logbook.total_flight_sec,
+                );
                 append_aircraft_light_lines(
                     &mut debug_lines,
                     self.fdm.state.position_m,
@@ -4201,6 +4215,22 @@ impl ApplicationHandler for OpenXPlaneApp {
                 {
                     renderer.set_traffic_aircraft(&traffic_3d);
                     renderer.set_nd_overlay(nd_overlay);
+                    let gs_active = self.fdm.state.on_ground
+                        && (self.fdm.pushback_mode != 0
+                            || self.fdm.systems.gpu_connected
+                            || self.controls.canopy_open > 0.05);
+                    if gs_active {
+                        let gs = GroundServiceVisuals {
+                            aircraft_pos: self.fdm.state.position_m,
+                            aircraft_rot: self.fdm.state.orientation,
+                            pushback_active: self.fdm.pushback_mode != 0,
+                            jetway_ratio: self.controls.canopy_open,
+                            gpu_active: self.fdm.systems.gpu_connected,
+                        };
+                        renderer.set_ground_services(Some(&gs));
+                    } else {
+                        renderer.set_ground_services(None);
+                    }
                     // Live GPWS altitude & sink-rate callouts + Procedural Audio Alerts + Logbook tracking
                     let agl_ft = self.fdm.state.altitude_agl_m() / 0.3048;
                     let alt_msl_ft = self.fdm.state.altitude_msl_ft(self.runway_scene.elevation_m);
@@ -5944,12 +5974,230 @@ fn capture_showcase(app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+fn capture_showcase_v46(app: OpenXPlaneApp, out_dir: &Path) {
+    let _ = std::fs::create_dir_all(out_dir);
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v4.6 showcase");
+
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v46"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+
+    let zibo_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if !zibo_path.is_file() {
+        return;
+    }
+    let zibo_acf = AcfAircraft::from_file(&zibo_path).expect("parse Zibo b738.acf");
+    let zibo_dir = zibo_path.parent().unwrap().to_path_buf();
+    renderer.load_aircraft_with_livery(&zibo_acf, &zibo_dir, Some("AXP KLM PH-BXW 737-800"));
+    let mut zibo_fdm = BladeElementFdm::from_acf(&zibo_acf, &app.xplane_dir, &zibo_dir);
+    let mut zibo_dr = DataRefStore::new();
+    let (spawn_xz, heading_rad) = app.runway_scene.primary_spawn();
+    zibo_fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+    let z_eye = zibo_acf.pilot_eye_m - zibo_acf.cg_m;
+    let base_pos = zibo_fdm.state.position_m;
+    let base_rot = zibo_fdm.state.orientation;
+    let fwd = (base_rot * Vec3::NEG_Z).normalize_or_zero();
+    let right = (base_rot * Vec3::X).normalize_or_zero();
+
+    // 1. zibo_live_cockpit_takeoff.gif (24 frames: live moving PFD horizon/IAS/ALT, EICAS N1%/EGT & ND route/TCAS!)
+    let mut cp_frames = Vec::with_capacity(24);
+    for fi in 0..24 {
+        let t = fi as f32 / 23.0;
+        let ias = 85.0 + t * 105.0; // 85 -> 190 kt
+        let pitch_deg = if t < 0.35 { 0.5 } else { ((t - 0.35) / 0.65) * 14.5 };
+        let roll_deg = if t < 0.55 { 0.0 } else { ((t - 0.55) / 0.45) * -18.0 };
+        let alt_ft = 433.0 + (t - 0.35).max(0.0).powi(2) * 2600.0;
+        let vsi_fpm = if t < 0.35 { 0.0 } else { 2200.0 * ((t - 0.35) / 0.65) };
+        let n1 = 78.0 + t * 18.5;
+        let egt = 560.0 + t * 165.0;
+        zibo_dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        zibo_dr.set("sim/flightmodel/position/theta", pitch_deg);
+        zibo_dr.set("sim/flightmodel/position/phi", roll_deg);
+        zibo_dr.set("sim/flightmodel/position/psi", 162.0 - t * 14.0);
+        zibo_dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        zibo_dr.set("sim/cockpit2/gauges/indicators/vvi_fpm_pilot", vsi_fpm);
+        zibo_dr.set("sim/cockpit2/autopilot/flight_director_pitch_deg", 14.0);
+        zibo_dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", n1);
+        zibo_dr.set("sim/cockpit2/engine/indicators/N1_percent[1]", n1 - 0.4);
+        zibo_dr.set("sim/cockpit2/engine/indicators/EGT_deg_C[0]", egt);
+        zibo_dr.set("sim/cockpit2/engine/indicators/EGT_deg_C[1]", egt - 5.0);
+        renderer.set_nd_overlay(NdOverlay {
+            route_pts_nm: vec![
+                (0.0, -t * 3.0, "KSEA".to_string()),
+                (1.0 + t * 1.2, 5.5 - t * 3.0, "SEA".to_string()),
+                (-2.5 + t * 1.6, 12.0 - t * 3.0, "OLM".to_string()),
+                (2.2 + t * 1.4, 17.5 - t * 3.0, "BTG".to_string()),
+            ],
+            traffic_nm: vec![(3.8 - t * 1.2, 6.2 - t * 2.0, 5), (-5.0 + t * 0.8, 10.5 - t * 1.5, -6)],
+            range_nm: 20.0,
+        });
+        let climb_y = (alt_ft - 433.0) * 0.3048;
+        let ac_p = base_pos + fwd * (t * 620.0) + Vec3::Y * climb_y;
+        let ac_r = base_rot
+            * Quat::from_rotation_x(pitch_deg.to_radians())
+            * Quat::from_rotation_z(-roll_deg.to_radians());
+        let cam_cp = ac_p + ac_r * (z_eye + Vec3::new(0.20, -0.04, 0.24));
+        let fwd_cp = ac_r * Vec3::new(0.04, -0.25, -1.0).normalize();
+        let rgba = renderer
+            .render_to_rgba(cam_cp, cam_cp + fwd_cp * 25.0, ac_p, ac_r, &zibo_dr, 15.4, &[])
+            .expect("render zibo_live_cockpit_takeoff frame");
+        cp_frames.push(rgba);
+    }
+    save_animated_gif(
+        &cp_frames,
+        1600,
+        900,
+        720,
+        405,
+        95,
+        &out_dir.join("zibo_live_cockpit_takeoff.gif"),
+    )
+    .expect("save zibo_live_cockpit_takeoff.gif");
+    log::info!("Saved zibo_live_cockpit_takeoff.gif (24 frames)");
+
+    // 2. alsf2_approach_lighting.png + alsf2_night_ils_approach.gif (ALSF-2 + animated running rabbit strobes!)
+    let rwy0 = &app.runway_scene.runways[0];
+    let r_delta = Vec3::new(rwy0.end2.x - rwy0.end1.x, 0.0, rwy0.end2.z - rwy0.end1.z);
+    let r_fwd = r_delta.normalize_or_zero();
+    let r_rot = Quat::from_rotation_y((-r_fwd.x).atan2(-r_fwd.z));
+
+    let hero_pos = rwy0.end1 - r_fwd * 820.0 + Vec3::Y * 58.0;
+    let mut hero_lines = Vec::new();
+    append_runway_lighting_lines(&mut hero_lines, &app.runway_scene, hero_pos, 21.2);
+    append_alsf2_approach_lights(&mut hero_lines, &app.runway_scene, hero_pos, 21.2, 0.22);
+    renderer
+        .render_to_png(
+            hero_pos,
+            rwy0.end1 + r_fwd * 140.0,
+            rwy0.end1 + r_fwd * 1800.0,
+            r_rot,
+            &zibo_dr,
+            21.2,
+            &hero_lines,
+            &out_dir.join("alsf2_approach_lighting.png"),
+        )
+        .expect("save alsf2_approach_lighting.png");
+    log::info!("Saved alsf2_approach_lighting.png");
+
+    let mut als_frames = Vec::with_capacity(24);
+    for fi in 0..24 {
+        let t = fi as f32 / 23.0;
+        let dist_m = 920.0 - t * 480.0;
+        let alt_m = dist_m * (3.0_f32).to_radians().tan() + 14.0;
+        let ac_p = rwy0.end1 - r_fwd * dist_m + Vec3::Y * alt_m;
+        let ac_r = r_rot * Quat::from_rotation_x((-2.0_f32).to_radians());
+        zibo_dr.set("sim/flightmodel/position/indicated_airspeed", 142.0);
+        zibo_dr.set("sim/flightmodel/position/theta", 2.0);
+        zibo_dr.set("sim/flightmodel/position/phi", 0.0);
+        zibo_dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", 433.0 + alt_m / 0.3048);
+        zibo_dr.set("sim/cockpit2/gauges/indicators/vvi_fpm_pilot", -720.0);
+        zibo_dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", 56.5);
+        zibo_dr.set("sim/cockpit2/engine/indicators/N1_percent[1]", 56.2);
+        let mut lines = Vec::new();
+        append_runway_lighting_lines(&mut lines, &app.runway_scene, ac_p, 21.2);
+        append_alsf2_approach_lights(&mut lines, &app.runway_scene, ac_p, 21.2, t * 1.5);
+        let cam_cp = ac_p + ac_r * (z_eye + Vec3::new(0.18, 0.04, 0.22));
+        let fwd_cp = ac_r * Vec3::new(0.02, -0.14, -1.0).normalize();
+        let rgba = renderer
+            .render_to_rgba(cam_cp, cam_cp + fwd_cp * 40.0, ac_p, ac_r, &zibo_dr, 21.2, &lines)
+            .expect("render alsf2_night_ils_approach frame");
+        als_frames.push(rgba);
+    }
+    save_animated_gif(
+        &als_frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("alsf2_night_ils_approach.gif"),
+    )
+    .expect("save alsf2_night_ils_approach.gif");
+    log::info!("Saved alsf2_night_ils_approach.gif (24 frames)");
+
+    // 3. ground_services_pushback.gif (3D Pushback Tug pushing Zibo 737 back + Articulated Jetway retracting + GPU)
+    for i in 0..6 {
+        zibo_dr.set(&format!("sim/flightmodel2/gear/deploy_ratio[{i}]"), 1.0);
+    }
+    let mut pb_frames = Vec::with_capacity(24);
+    for fi in 0..24 {
+        let t = fi as f32 / 23.0;
+        let jetway_ratio = (1.0 - t * 2.2).clamp(0.05, 1.0);
+        let push_dist = ((t - 0.30).max(0.0) / 0.70) * 14.0;
+        let ac_p = base_pos - fwd * push_dist;
+        let gs = GroundServiceVisuals {
+            aircraft_pos: ac_p,
+            aircraft_rot: base_rot,
+            pushback_active: true,
+            jetway_ratio,
+            gpu_active: t < 0.45,
+        };
+        renderer.set_ground_services(Some(&gs));
+        let cam_pb = base_pos + fwd * 30.0 - right * 24.0 + Vec3::Y * 9.5;
+        let rgba = renderer
+            .render_to_rgba(
+                cam_pb,
+                ac_p + fwd * 4.0 + Vec3::Y * 1.8,
+                ac_p,
+                base_rot,
+                &zibo_dr,
+                15.8,
+                &[],
+            )
+            .expect("render ground_services_pushback frame");
+        pb_frames.push(rgba);
+    }
+    renderer.set_ground_services(None);
+    save_animated_gif(
+        &pb_frames,
+        1600,
+        900,
+        720,
+        405,
+        95,
+        &out_dir.join("ground_services_pushback.gif"),
+    )
+    .expect("save ground_services_pushback.gif");
+    log::info!("Saved ground_services_pushback.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
     let capture_dir = cli.capture_screenshots.clone();
     let showcase_dir = cli.capture_showcase.clone();
+    let showcase_v46_dir = cli.capture_showcase_v46.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v46_dir {
+        capture_showcase_v46(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_dir {
         capture_showcase(app, &dir);
         return;

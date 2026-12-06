@@ -2,6 +2,20 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [4.6.0] - 2026-12-07 (Live Zibo 3D PFD/EICAS, ALSF-2 "Running Rabbit", 3D Pushback/Jetway/GPU & XPLM Window/Command C-ABI)
+
+### Added & Improved
+- **Live Study-Level 3D PFD & Upper EICAS (`xpl-render/src/panel.rs`)**:
+  - Animated Captain & FO **PFDs** (rotating sky/ground horizon, pitch ladder, magenta Flight Director crossbars, live IAS/ALT/VSI/HDG boxes) and **Upper EICAS** (live ENG1/ENG2 `N1%` arcs/digits & `EGT°C`) directly on 2048×2048 study-level glass panels (+1 test `zibo_live_pfd_and_eicas_render_from_datarefs`).
+- **1:1 `ALSF-2` Approach Lighting System with Sequenced Flashing "Running Rabbit" (`xpl-render`, `xpl-app`)**:
+  - Added `append_alsf2_approach_lights` rendering 720m 5-light centerline barlets, 300m Decision Bar, red side-row bars, green threshold bar, and animated high-intensity sequenced flashers racing toward the threshold (+1 test `alsf2_approach_lights_animate_running_rabbit`).
+- **3D Airport Ground Services (`xpl-render`, `xpl-app`)**:
+  - Added `GroundServiceVisuals` & `SceneRenderer::set_ground_services` rendering a **3D Pushback Tug** (with towbar & amber beacon), **3D Articulated Jetway** (telescoping to L1 door), and **3D GPU Cart** (+1 test `ground_services_3d_meshes_build_valid_geometry`).
+- **Expanded XPLM C-ABI (`xpl-xplm`)**:
+  - Exported `XPLMRegisterCommandHandler`/`UnregisterCommandHandler`, `XPLMGetScreenSize`, `XPLMCreateWindowEx`/`DestroyWindow`/`SetWindowGeometry`/`GetWindowGeometry`/`SetWindowIsVisible`, and `XPLMRegisterDrawCallback`/`UnregisterDrawCallback` (+1 test `xplm_command_handler_window_and_screen_size_c_abi` — **91/91 workspace tests passing**).
+- **Metal GPU Visual Showcase (`--capture-showcase-v46`)**:
+  - Captured and published `zibo_live_cockpit_takeoff.gif`, `alsf2_night_ils_approach.gif`, `ground_services_pushback.gif`, and `alsf2_approach_lighting.png`.
+
 ## [4.4.0] - 2026-12-07 (XP11 `NORMAL_METALNESS` PBR, FMOD `.snd`, Airway Auto-Router, Live 3D ND & Visual Showcase)
 
 ### Added & Improved
