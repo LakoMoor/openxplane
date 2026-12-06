@@ -1,7 +1,7 @@
 pub mod atc;
 pub mod fms;
 pub use atc::{AtcController, AtcPhase};
-pub use fms::{AiAircraft, AiTrafficSystem, FmsRoute, FmsWaypoint, TcasAlert};
+pub use fms::{AiAircraft, AiTrafficSystem, FmsRoute, FmsWaypoint, TcasAlert, VnavGuidance};
 
 use glam::{Quat, Vec3};
 use std::collections::{HashMap, VecDeque};
@@ -340,6 +340,10 @@ pub struct AutopilotState {
     /// Vertical Speed (V/S) hold mode
     pub vs_hold: bool,
     pub target_vs_fpm: f32,
+    /// FMS VNAV vertical profile guidance mode
+    pub vnav_engaged: bool,
+    pub vnav_target_alt_ft: f32,
+    pub vnav_dist_tod_nm: f32,
 }
 
 impl Default for AutopilotState {
@@ -362,6 +366,9 @@ impl Default for AutopilotState {
             target_mach: 0.80,
             vs_hold: false,
             target_vs_fpm: 1000.0,
+            vnav_engaged: false,
+            vnav_target_alt_ft: 3000.0,
+            vnav_dist_tod_nm: 0.0,
         }
     }
 }

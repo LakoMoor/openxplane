@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [3.3.0] - 2026-12-06 (FMS VNAV, ForeFlight/X-Plane UDP & Per-Tank Weight & Balance)
+
+### Added & Improved
+- **FMS VNAV & Top-of-Descent (T/D) Guidance (`xpl-fdm/src/fms.rs`, `lib.rs`)**:
+  - Added `VnavGuidance` & `FmsRoute::compute_vnav_guidance` computing 3° Top-of-Descent distance (`dist_to_tod_nm`) and required vertical speed (`required_vs_fpm`), wired to Autopilot **VNAV** mode (+1 test `fms_vnav_top_of_descent_guidance`).
+- **Full X-Plane UDP (`DREF`/`CMND`) & ForeFlight EFB Broadcast (`xpl-net`)**:
+  - Added `encode/decode_xplane_dref_packet` (509-byte `DREF\0`), `encode/decode_xplane_cmnd_packet` (`CMND\0`), and ForeFlight / SkyDemon / Little Navmap `XGPSOpenXPlane` & `XATTOpenXPlane` encoders (+1 test `xplane_udp_dref_cmnd_and_foreflight_broadcast`).
+- **Per-Tank Weight & Balance / Fuel CG Envelope UI (`xpl-app`)**:
+  - Upgraded **Weight & Balance / Fuel** dialog with per-tank (`Tank 1..N L/R/CTR`) sliders, live `CG (X, Z)` readout, and `[OVERWEIGHT]` MTOW warning (**73/73 workspace tests passing**).
+
 ## [3.2.0] - 2026-12-06 (3D ATC Taxi-Route Ribbon, Dynamic Windsocks & Avionic Audio Hooks)
 
 ### Added & Improved

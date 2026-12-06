@@ -175,6 +175,75 @@ pub fn encode_xplane_rref_response(entries: &[(i32, f32)]) -> Vec<u8> {
     out
 }
 
+/// Encode a standard 509-byte X-Plane `DREF\0` write packet (`value: f32` + 500-byte NUL-padded name).
+pub fn encode_xplane_dref_packet(dataref: &str, value: f32) -> Vec<u8> {
+    let mut pkt = vec![0u8; 509];
+    pkt[0..5].copy_from_slice(b"DREF\0");
+    pkt[5..9].copy_from_slice(&value.to_le_bytes());
+    let bytes = dataref.as_bytes();
+    let n = bytes.len().min(499);
+    pkt[9..9 + n].copy_from_slice(&bytes[..n]);
+    pkt
+}
+
+/// Decode a standard X-Plane `DREF\0` DataRef write packet.
+pub fn decode_xplane_dref_packet(data: &[u8]) -> Option<(String, f32)> {
+    if data.len() < 10 || &data[0..4] != b"DREF" {
+        return None;
+    }
+    let val = f32::from_le_bytes(data[5..9].try_into().ok()?);
+    let raw = &data[9..];
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    let name = std::str::from_utf8(&raw[..end]).ok()?.trim().to_string();
+    if name.is_empty() {
+        None
+    } else {
+        Some((name, val))
+    }
+}
+
+/// Encode a standard X-Plane `CMND\0` command trigger packet.
+pub fn encode_xplane_cmnd_packet(command: &str) -> Vec<u8> {
+    let mut pkt = Vec::with_capacity(6 + command.len());
+    pkt.extend_from_slice(b"CMND\0");
+    pkt.extend_from_slice(command.as_bytes());
+    pkt.push(0);
+    pkt
+}
+
+/// Decode a standard X-Plane `CMND\0` command trigger packet.
+pub fn decode_xplane_cmnd_packet(data: &[u8]) -> Option<String> {
+    if data.len() < 6 || &data[0..4] != b"CMND" {
+        return None;
+    }
+    let raw = &data[5..];
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    let cmd = std::str::from_utf8(&raw[..end]).ok()?.trim().to_string();
+    if cmd.is_empty() {
+        None
+    } else {
+        Some(cmd)
+    }
+}
+
+/// Encode a ForeFlight / SkyDemon / Little Navmap EFB `XGPS` broadcast sentence (UDP port 49002).
+pub fn encode_foreflight_xgps(
+    lon_deg: f64,
+    lat_deg: f64,
+    alt_msl_m: f32,
+    track_deg: f32,
+    gs_mps: f32,
+) -> String {
+    format!(
+        "XGPSOpenXPlane,{lon_deg:.6},{lat_deg:.6},{alt_msl_m:.1},{track_deg:.1},{gs_mps:.1}"
+    )
+}
+
+/// Encode a ForeFlight / EFB `XATT` attitude broadcast sentence (UDP port 49002).
+pub fn encode_foreflight_xatt(hdg_deg: f32, pitch_deg: f32, roll_deg: f32) -> String {
+    format!("XATTOpenXPlane,{hdg_deg:.1},{pitch_deg:.1},{roll_deg:.1}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +291,23 @@ mod tests {
         assert_eq!(resp.len(), 13);
         let val = f32::from_le_bytes(resp[9..13].try_into().unwrap());
         assert!((val - 138.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn xplane_udp_dref_cmnd_and_foreflight_broadcast() {
+        let dref_pkt = encode_xplane_dref_packet("sim/cockpit/autopilot/heading_mag", 275.0);
+        assert_eq!(dref_pkt.len(), 509);
+        let (dr, v) = decode_xplane_dref_packet(&dref_pkt).expect("decode DREF");
+        assert_eq!(dr, "sim/cockpit/autopilot/heading_mag");
+        assert!((v - 275.0).abs() < 1e-4);
+
+        let cmnd_pkt = encode_xplane_cmnd_packet("sim/flight_controls/landing_gear_toggle");
+        let cmd = decode_xplane_cmnd_packet(&cmnd_pkt).expect("decode CMND");
+        assert_eq!(cmd, "sim/flight_controls/landing_gear_toggle");
+
+        let xgps = encode_foreflight_xgps(-122.309, 47.449, 132.0, 160.0, 72.5);
+        assert!(xgps.starts_with("XGPSOpenXPlane,-122.309000,47.449000,132.0,160.0,72.5"));
+        let xatt = encode_foreflight_xatt(160.0, 4.5, -12.0);
+        assert_eq!(xatt, "XATTOpenXPlane,160.0,4.5,-12.0");
     }
 }

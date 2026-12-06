@@ -1342,7 +1342,37 @@ impl OpenXPlaneApp {
                     ui.checkbox(&mut self.fdm.autopilot.athr_engaged, "A/T");
                     ui.checkbox(&mut self.fdm.autopilot.mach_hold, "MACH");
                     ui.checkbox(&mut self.fdm.autopilot.vs_hold, "V/S");
+                    ui.checkbox(&mut self.fdm.autopilot.vnav_engaged, "VNAV");
                 });
+                if self.fdm.autopilot.vnav_engaged {
+                    let cur_alt = self.fdm.state.altitude_msl_ft(self.runway_scene.elevation_m);
+                    let gs_kts = Vec3::new(
+                        self.fdm.state.velocity_world.x,
+                        0.0,
+                        self.fdm.state.velocity_world.z,
+                    )
+                    .length()
+                        * 1.943_844;
+                    let (lat, lon) = self.runway_scene.projection.local_to_latlon(
+                        self.fdm.state.position_m.x,
+                        self.fdm.state.position_m.z,
+                    );
+                    if let Some((_brg, dist_nm)) = self.fms_route.update_guidance(lat, lon) {
+                        if let Some(vg) = self.fms_route.compute_vnav_guidance(cur_alt, dist_nm, gs_kts) {
+                            self.fdm.autopilot.vnav_target_alt_ft = vg.target_alt_ft;
+                            self.fdm.autopilot.vnav_dist_tod_nm = vg.dist_to_tod_nm;
+                            self.fdm.autopilot.target_alt_ft = vg.target_alt_ft;
+                            if vg.descending {
+                                self.fdm.autopilot.vs_hold = true;
+                                self.fdm.autopilot.target_vs_fpm = vg.required_vs_fpm;
+                            }
+                            ui.monospace(format!(
+                                "VNAV TGT {:.0}ft | T/D {:+.1}nm | VS {:+.0}",
+                                vg.target_alt_ft, vg.dist_to_tod_nm, vg.required_vs_fpm
+                            ));
+                        }
+                    }
+                }
                 if self.fdm.autopilot.mach_hold {
                     ui.add(
                         egui::Slider::new(&mut self.fdm.autopilot.target_mach, 0.40..=0.92)
@@ -1775,18 +1805,50 @@ impl OpenXPlaneApp {
                         egui::Slider::new(&mut self.fdm.payload_kg, 0.0..=max_payload)
                             .text("Payload (kg)"),
                     );
-                    let max_fuel = self.fdm.state.fuel_max_kg.max(10.0);
-                    ui.add(
-                        egui::Slider::new(&mut self.fdm.state.fuel_kg, 0.0..=max_fuel)
-                            .text("Fuel (kg)"),
-                    );
+                    let mut tank_changed = false;
+                    for i in 0..self.fdm.fuel_tanks.len() {
+                        let cap = self.fdm.fuel_tanks[i].capacity_kg.max(1.0);
+                        let side = if self.fdm.fuel_tanks[i].pos_rel_cg.x < -0.2 {
+                            "L"
+                        } else if self.fdm.fuel_tanks[i].pos_rel_cg.x > 0.2 {
+                            "R"
+                        } else {
+                            "CTR"
+                        };
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut self.fdm.fuel_tanks[i].fuel_kg, 0.0..=cap)
+                                    .text(format!("Tank {} ({}) kg", i + 1, side)),
+                            )
+                            .changed()
+                        {
+                            tank_changed = true;
+                        }
+                    }
+                    if tank_changed {
+                        self.fdm.state.fuel_kg =
+                            self.fdm.fuel_tanks.iter().map(|t| t.fuel_kg).sum();
+                    }
                     self.fdm.mass_kg =
                         self.fdm.empty_plus_pilot_kg + self.fdm.payload_kg + self.fdm.state.fuel_kg;
                     ui.separator();
-                    ui.strong(format!(
-                        "Total Gross Weight: {:.0} kg (MTOW: {:.0} kg)",
-                        self.fdm.mass_kg, self.acf.max_mass_kg
-                    ));
+                    let overweight = self.fdm.mass_kg > self.acf.max_mass_kg;
+                    let col = if overweight {
+                        egui::Color32::from_rgb(255, 96, 80)
+                    } else {
+                        egui::Color32::from_rgb(180, 235, 195)
+                    };
+                    ui.colored_label(
+                        col,
+                        format!(
+                            "Gross: {:.0} kg / MTOW {:.0} kg | CG: ({:+.2}, {:+.2}) m{}",
+                            self.fdm.mass_kg,
+                            self.acf.max_mass_kg,
+                            self.fdm.state.cg_shift_x_m,
+                            self.fdm.state.cg_shift_z_m,
+                            if overweight { " [OVERWEIGHT]" } else { "" }
+                        ),
+                    );
                 });
             self.show_weight_balance = open;
         }

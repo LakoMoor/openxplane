@@ -15,6 +15,16 @@ pub struct FmsRoute {
     pub active_idx: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct VnavGuidance {
+    pub target_alt_ft: f32,
+    /// Distance in NM from current position to Top of Descent (<= 0 means past T/D, descend now)
+    pub dist_to_tod_nm: f32,
+    /// Required vertical speed (fpm) to meet active waypoint altitude restriction
+    pub required_vs_fpm: f32,
+    pub descending: bool,
+}
+
 impl FmsRoute {
     pub fn add_waypoint(&mut self, ident: impl Into<String>, lat_deg: f64, lon_deg: f64, alt_ft: f32) {
         self.waypoints.push(FmsWaypoint {
@@ -45,6 +55,38 @@ impl FmsRoute {
             return Some((nb, nd));
         }
         Some((brg_deg, dist_nm))
+    }
+
+    /// Compute VNAV vertical guidance & Top-of-Descent (3° descent profile: ~318 ft/NM).
+    pub fn compute_vnav_guidance(
+        &self,
+        cur_alt_ft: f32,
+        dist_to_wp_nm: f32,
+        gs_kts: f32,
+    ) -> Option<VnavGuidance> {
+        let wp = self.waypoints.get(self.active_idx)?;
+        let alt_delta = wp.alt_ft - cur_alt_ft;
+        let tod_needed_nm = if alt_delta < -100.0 {
+            (-alt_delta) / 318.0
+        } else {
+            0.0
+        };
+        let dist_to_tod_nm = dist_to_wp_nm - tod_needed_nm;
+        let eta_min = (dist_to_wp_nm / gs_kts.max(40.0)) * 60.0;
+        let descending = alt_delta < -100.0 && dist_to_tod_nm <= 0.5;
+        let required_vs_fpm = if alt_delta > 100.0 {
+            (alt_delta / eta_min.max(0.5)).clamp(300.0, 2500.0)
+        } else if descending {
+            (alt_delta / eta_min.max(0.5)).clamp(-2800.0, -300.0)
+        } else {
+            0.0
+        };
+        Some(VnavGuidance {
+            target_alt_ft: wp.alt_ft,
+            dist_to_tod_nm,
+            required_vs_fpm,
+            descending,
+        })
     }
 }
 
@@ -224,4 +266,26 @@ fn update_ai_pose(ac: &mut AiAircraft) {
     let hdg_rad = tx.atan2(-tz);
     ac.orientation =
         Quat::from_rotation_y(-hdg_rad) * Quat::from_rotation_z(-12.0_f32.to_radians());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fms_vnav_top_of_descent_guidance() {
+        let mut route = FmsRoute::default();
+        route.add_waypoint("SEA", 47.435, -122.309, 3000.0);
+
+        let g_before = route.compute_vnav_guidance(15_000.0, 50.0, 280.0).unwrap();
+        assert!(!g_before.descending && g_before.dist_to_tod_nm > 10.0);
+
+        let g_desc = route.compute_vnav_guidance(15_000.0, 35.0, 280.0).unwrap();
+        assert!(
+            g_desc.descending && g_desc.required_vs_fpm < -1000.0,
+            "Past T/D VNAV must command descent (desc={}, vs={:.0})",
+            g_desc.descending,
+            g_desc.required_vs_fpm
+        );
+    }
 }
