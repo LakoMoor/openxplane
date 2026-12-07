@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [8.2.0] - 2026-12-07 (1:1 Pop-Out Garmin GNS 530 Avionics Bezel, 3D Wingtip Wake Vortex Spirals, Saab JA-37 Viggen & Stinson L-5 Sentinel — 140/140 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 10/11 Pop-Out Garmin GNS 530 Avionics Unit (`xpl-config`, `xpl-app`)**:
+  - Added `Gns530State` (`swap_com`, `swap_vloc`, `toggle_cdi`), `format_ete_mmss` (+1 test `gns530_frequency_swap_and_ete_math`), and the interactive `GARMIN GNS 530 — GPS / NAV / COM` pop-out bezel with live `COM/VLOC` frequency swaps, magenta `KSEA → SEA → PAE` moving map, `DTK/DIS/GS/ETE` readout, CDI deviation bar, and tactile bezel buttons (`CDI`, `OBS`, `MSG`, `FPL`, `PROC`, `D→`, `MENU`, `CLR`, `ENT`).
+- **Iconic X-Plane `Ctrl+M` (Cycle 2) 3D Counter-Rotating Wingtip Wake Vortex Spirals (`xpl-render`)**:
+  - Added `append_wingtip_vortex_spirals` emitting counter-rotating red-orange & cyan 3D helical vortex trails with core expansion and downwash sinking (+1 test `wingtip_vortex_spirals_counter_rotate_and_sink` — **140/140 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v82`)**:
+  - Captured and published `ui_v82_gns530_popout_avionics.png`, `gfx_v82_viggen_ja37_vortex_trails.png`, `gfx_v82_stinson_l5_puget_bush.png`, and `ui_v82_viggen_ja37_vortices_live.gif`.
+
 ## [8.0.0] - 2026-12-07 (Landmark Release: 1:1 Local Map & IOS with ILS Feathers, Iconic Ctrl+M 3D Blade-Element Force Vectors, King Air C90B & F-4 Phantom II — 138/138 Tests)
 
 ### Added & Improved

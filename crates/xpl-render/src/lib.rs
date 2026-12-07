@@ -4921,6 +4921,47 @@ pub fn append_blade_element_force_vectors(
     }
 }
 
+/// Append iconic X-Plane 10/11 `Ctrl+M` (Cycle 2) 3D Counter-Rotating Wingtip Wake Vortex Spirals
+/// streaming behind both wingtips with realistic core expansion and downwash sinking.
+pub fn append_wingtip_vortex_spirals(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    ac_pos: Vec3,
+    ac_rot: Quat,
+    wing_span_m: f32,
+    trail_len_m: f32,
+    time_sec: f32,
+) {
+    let right = ac_rot * Vec3::X;
+    let up = ac_rot * Vec3::Y;
+    let aft = ac_rot * Vec3::Z;
+    let half_span = (wing_span_m * 0.5).max(3.0);
+    let segs = 36usize;
+
+    for (side, col) in [
+        (-1.0_f32, [1.0, 0.34, 0.24, 0.92]),  // left wingtip: glowing red-orange clockwise vortex
+        (1.0_f32, [0.20, 0.88, 1.0, 0.92]),   // right wingtip: glowing cyan counter-clockwise vortex
+    ] {
+        let tip = ac_pos + right * (side * half_span);
+        let mut prev: Option<Vec3> = None;
+        for i in 0..=segs {
+            let t = i as f32 / segs as f32;
+            let dist = t * trail_len_m;
+            let radius = 0.22 + t * 1.45;
+            let theta = side * (t * 22.0 - time_sec * 8.0);
+            let downwash = -t * t * 3.8;
+            let p = tip
+                + aft * dist
+                + right * (theta.cos() * radius)
+                + up * (theta.sin() * radius + downwash);
+            if let Some(p0) = prev {
+                let fade = (1.0 - t * 0.65).clamp(0.2, 1.0);
+                lines.push((p0, p, [col[0], col[1], col[2], col[3] * fade]));
+            }
+            prev = Some(p);
+        }
+    }
+}
+
 /// Append an animated flapping 3D V-wing bird flock (gulls/geese hazard near KSEA / Puget Sound).
 pub fn append_bird_flock_mesh(
     verts: &mut Vec<Vertex>,
@@ -5982,5 +6023,16 @@ mod particle_tests {
         assert!((lines[0].1.x - lines[0].0.x - 15.0).abs() < 1e-3);
         // Lift vectors point upward (+Y)
         assert!(lines[1].1.y > lines[1].0.y + 1.0);
+    }
+
+    #[test]
+    fn wingtip_vortex_spirals_counter_rotate_and_sink() {
+        let mut lines = Vec::new();
+        append_wingtip_vortex_spirals(&mut lines, Vec3::ZERO, Quat::IDENTITY, 12.0, 48.0, 0.0);
+        // 2 wingtips * 36 segments = 72 segments
+        assert_eq!(lines.len(), 72);
+        // Trail extends aft (+Z) and sinks under downwash (-Y)
+        assert!(lines[35].1.z > 40.0);
+        assert!(lines[35].1.y < -1.5);
     }
 }

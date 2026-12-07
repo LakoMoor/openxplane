@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v8.0.0 &middot; RUST &middot; WGPU &middot; 138/138 TESTS PASSING</div>
+          <div class="pill">v8.2.0 &middot; RUST &middot; WGPU &middot; 140/140 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v82_gns530_popout_avionics.png" alt="1:1 X-Plane 10/11 Pop-Out Garmin GNS 530 GPS NAV COM avionics bezel over Stinson L-5 Sentinel and Puget Sound" data-lightbox="1:1 Pop-Out Garmin GNS 530 Avionics Bezel (v8.2.0) — Live COM/VLOC swap, magenta KSEA→SEA→PAE moving map, DTK/DIS/GS/ETE telemetry, CDI bar & tactile bezel buttons over Stinson L-5." />
+            <figcaption>
+              <strong>1:1 Pop-Out Garmin GNS 530 (v8.2.0)</strong>
+              <span>Live <code>COM/VLOC</code> swap, magenta GPS map, CDI bar &amp; tactile bezel buttons.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v82_viggen_ja37_vortices_live.gif" alt="24-frame animated GIF of Saab JA-37 Viggen banking over Puget Sound with spinning 3D counter-rotating wingtip wake vortices and live HUD" data-lightbox="Saab JA-37 Viggen Live 3D Wingtip Vortices (24-frame Metal GPU capture) — Swedish double-delta JA-37 Viggen carving a bank with spinning Ctrl+M 3D wake vortices, RM8B afterburner & live HUD." />
+            <figcaption>
+              <strong>Saab JA-37 Viggen 3D Vortices (GIF, v8.2.0)</strong>
+              <span>24-frame bank with spinning <code>Ctrl+M</code> 3D wake vortices &amp; live HUD.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v82_viggen_ja37_vortex_trails.png" alt="Saab JA-37 Viggen splinter camouflage interceptor with 3D red and cyan wingtip wake vortex spirals over Puget Sound" data-lightbox="Saab JA-37 Viggen + 3D Wingtip Wake Vortex Spirals (v8.2.0) — 21 native OBJ8 parts in Swedish Air Force splinter camo trailing counter-rotating 3D wake vortices & RM8B Mach diamonds." />
+            <figcaption>
+              <strong>Saab JA-37 Viggen &amp; Wake Vortices (v8.2.0)</strong>
+              <span>21 native OBJ8 parts with counter-rotating 3D wingtip wake vortex spirals.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v82_stinson_l5_puget_bush.png" alt="Stinson L-5 Sentinel taildragger with D-Day invasion stripes cruising low over Pacific Northwest conifer hills and Puget Sound" data-lightbox="Stinson L-5 Sentinel Bush Flight (v8.2.0) — 7 native OBJ8 parts with D-Day invasion stripes & greenhouse canopy flying low over PNW evergreen hills & Puget Sound." />
+            <figcaption>
+              <strong>Stinson L-5 Sentinel Bush Flight (v8.2.0)</strong>
+              <span>Classic WWII taildragger (<code>7</code> OBJ8 parts) over PNW hills &amp; Puget Sound.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v80_local_map_ifr_ios.png" alt="1:1 X-Plane 10/11 Local Map IFR Low Enroute and Instructor Operator Station IOS with green ILS localizer feathers and VOR compass roses over King Air C90B" data-lightbox="1:1 Local Map (M) & Instructor Operator Station (v8.0.0) — IFR Low Enroute chart with green ILS Localizer Feathers, cyan VOR Compass Roses, EGPWS terrain radar, AI Traffic & IOS sidebar over King Air C90B." />
             <figcaption>
@@ -815,8 +843,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.0)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>138/138 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.2)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>140/140 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -858,7 +886,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 138 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 140 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

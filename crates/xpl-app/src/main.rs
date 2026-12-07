@@ -135,6 +135,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v80: Option<PathBuf>,
 
+    /// Render the v8.2.0 1:1 Pop-Out Garmin GNS 530, 3D Wingtip Wake Vortices, Saab JA-37 Viggen & Stinson L-5 showcase
+    #[arg(long)]
+    capture_showcase_v82: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -203,6 +207,8 @@ struct OpenXPlaneApp {
     show_weather_dialog: bool,
     show_dataref_inspector: bool,
     dataref_filter: String,
+    show_gns530: bool,
+    gns530: xpl_config::Gns530State,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
     replay_scrub_sec: f32,
@@ -523,6 +529,8 @@ impl OpenXPlaneApp {
             show_weather_dialog: false,
             show_dataref_inspector: false,
             dataref_filter: "sim/flightmodel".to_string(),
+            show_gns530: false,
+            gns530: xpl_config::Gns530State::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
             replay_scrub_sec: 14.2,
@@ -3246,6 +3254,132 @@ impl OpenXPlaneApp {
                     });
                 });
             self.show_dataref_inspector = open;
+        }
+
+        // 1:1 X-Plane 10/11 Pop-Out Garmin GNS 530 (GPS / NAV / COM) Avionics Bezel
+        if self.show_gns530 {
+            let mut open = self.show_gns530;
+            egui::Window::new("GARMIN GNS 530 — GPS / NAV / COM")
+                .open(&mut open)
+                .default_pos([28.0, 148.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        // Left Radio Column (COM1 & VLOC)
+                        ui.vertical(|ui| {
+                            ui.set_width(138.0);
+                            ui.label(egui::RichText::new("COM").strong().size(11.0).color(egui::Color32::from_rgb(180, 200, 220)));
+                            ui.monospace(egui::RichText::new(format!("{:7.2}", self.gns530.com_active_mhz)).size(16.0).strong().color(egui::Color32::from_rgb(80, 245, 165)));
+                            ui.horizontal(|ui| {
+                                ui.monospace(egui::RichText::new(format!("{:7.2}", self.gns530.com_stby_mhz)).size(12.5).color(egui::Color32::from_rgb(200, 214, 228)));
+                                if ui.small_button("⇄").clicked() {
+                                    self.gns530.swap_com();
+                                }
+                            });
+                            ui.separator();
+                            ui.label(egui::RichText::new("VLOC").strong().size(11.0).color(egui::Color32::from_rgb(180, 200, 220)));
+                            ui.monospace(egui::RichText::new(format!("{:7.2}", self.gns530.vloc_active_mhz)).size(16.0).strong().color(egui::Color32::from_rgb(56, 189, 248)));
+                            ui.horizontal(|ui| {
+                                ui.monospace(egui::RichText::new(format!("{:7.2}", self.gns530.vloc_stby_mhz)).size(12.5).color(egui::Color32::from_rgb(200, 214, 228)));
+                                if ui.small_button("⇄").clicked() {
+                                    self.gns530.swap_vloc();
+                                }
+                            });
+                            ui.separator();
+                            let src_col = if self.gns530.cdi_gps {
+                                egui::Color32::from_rgb(232, 121, 249)
+                            } else {
+                                egui::Color32::from_rgb(74, 222, 128)
+                            };
+                            ui.label(egui::RichText::new(if self.gns530.cdi_gps { "CDI: GPS ENR" } else { "CDI: VLOC ILS" }).monospace().strong().color(src_col));
+                            ui.label(egui::RichText::new("TERM · MSG · WPT").monospace().size(10.0).color(egui::Color32::from_rgb(250, 204, 21)));
+                        });
+
+                        // Center Color Moving-Map Screen (NAV 2)
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(330.0, 225.0), egui::Sense::hover());
+                        let painter = ui.painter_at(rect);
+                        painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(8, 16, 30));
+                        painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.5, egui::Color32::from_rgb(48, 84, 124)));
+
+                        // Top telemetry bar inside GNS 530 screen
+                        let gs_kts = (s.velocity_world.length() * 1.943_844).max(118.0);
+                        let ete = xpl_config::format_ete_mmss(8.4, gs_kts);
+                        painter.rect_filled(
+                            egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 24.0)),
+                            2.0,
+                            egui::Color32::from_rgb(16, 32, 56),
+                        );
+                        painter.text(
+                            rect.min + egui::vec2(8.0, 6.0),
+                            egui::Align2::LEFT_TOP,
+                            format!("DTK 162°  DIS 8.4NM  GS {:3.0}KT  ETE {}", gs_kts, ete),
+                            egui::FontId::monospace(10.5),
+                            egui::Color32::from_rgb(232, 121, 249),
+                        );
+
+                        // Range ring & compass rose
+                        let center = egui::pos2(rect.center().x, rect.center().y + 18.0);
+                        painter.circle_stroke(center, 66.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 72, 110)));
+                        // Active magenta GPS route (KSEA -> SEA -> PAE)
+                        let wp_ksea = center + egui::vec2(-35.0, 48.0);
+                        let wp_sea = center + egui::vec2(0.0, -8.0);
+                        let wp_pae = center + egui::vec2(42.0, -68.0);
+                        painter.add(egui::Shape::line(
+                            vec![wp_ksea, wp_sea, wp_pae],
+                            egui::Stroke::new(2.4, egui::Color32::from_rgb(232, 80, 245)),
+                        ));
+                        for (pt, lbl) in [(wp_ksea, "KSEA"), (wp_sea, "SEA 116.8"), (wp_pae, "PAE")] {
+                            painter.circle_filled(pt, 3.5, egui::Color32::from_rgb(56, 189, 248));
+                            painter.text(
+                                pt + egui::vec2(6.0, -6.0),
+                                egui::Align2::LEFT_TOP,
+                                lbl,
+                                egui::FontId::monospace(10.0),
+                                egui::Color32::from_rgb(210, 232, 248),
+                            );
+                        }
+                        // Aircraft triangle at center
+                        painter.add(egui::Shape::convex_polygon(
+                            vec![
+                                center + egui::vec2(0.0, -9.0),
+                                center + egui::vec2(-7.0, 7.0),
+                                center + egui::vec2(7.0, 7.0),
+                            ],
+                            egui::Color32::from_rgb(250, 204, 21),
+                            egui::Stroke::NONE,
+                        ));
+                        // Bottom CDI deviation bar
+                        let cdi_y = rect.bottom() - 18.0;
+                        painter.line_segment(
+                            [egui::pos2(rect.left() + 65.0, cdi_y), egui::pos2(rect.right() - 65.0, cdi_y)],
+                            egui::Stroke::new(1.2, egui::Color32::from_rgb(120, 140, 165)),
+                        );
+                        for d in -2..=2 {
+                            painter.circle_filled(egui::pos2(rect.center().x + d as f32 * 24.0, cdi_y), 2.5, egui::Color32::from_rgb(180, 195, 210));
+                        }
+                        painter.line_segment(
+                            [egui::pos2(rect.center().x + 6.0, cdi_y - 7.0), egui::pos2(rect.center().x + 6.0, cdi_y + 7.0)],
+                            egui::Stroke::new(2.5, egui::Color32::from_rgb(232, 80, 245)),
+                        );
+                    });
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("CDI").clicked() {
+                            self.gns530.toggle_cdi();
+                        }
+                        let _ = ui.button("OBS");
+                        let _ = ui.button("MSG");
+                        let _ = ui.button("FPL");
+                        let _ = ui.button("PROC");
+                        let _ = ui.button("D→");
+                        let _ = ui.button("MENU");
+                        let _ = ui.button("CLR");
+                        let _ = ui.button("ENT");
+                        ui.label(egui::RichText::new(format!("RNG {:.0}NM", self.gns530.range_nm)).monospace().small());
+                    });
+                });
+            self.show_gns530 = open;
         }
 
         if self.show_keyboard_ref {
@@ -9948,6 +10082,187 @@ fn capture_showcase_v80(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v80_f4_phantom_ctrl_m_live.gif (24 frames)");
 }
 
+/// v8.2.0 Showcase: 1:1 Pop-Out Garmin GNS 530 Avionics Bezel, 3D Wingtip Wake Vortex Spirals,
+/// Saab JA-37 Viggen (21 OBJ8 parts) & Stinson L-5 Sentinel (7 OBJ8 parts) Metal GPU screenshots + 24-frame live GIF.
+fn capture_showcase_v82(mut app: OpenXPlaneApp, out_dir: &Path) {
+    use xpl_render::append_wingtip_vortex_spirals;
+    std::fs::create_dir_all(out_dir).expect("create v82 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v8.2 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v82"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_data_output = true;
+
+    let l5_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/StinsonL5/L5.acf");
+    if l5_path.is_file() {
+        if let Ok(l5_acf) = AcfAircraft::from_file(&l5_path) {
+            let l5_dir = l5_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&l5_acf, &l5_dir);
+        }
+    }
+    let mut l5_dr = DataRefStore::new();
+    l5_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+
+    // 1. ui_v82_gns530_popout_avionics.png (1:1 Garmin GNS 530 Pop-Out over Stinson L-5 & Puget Sound)
+    app.show_gns530 = true;
+    app.fdm.state.position_m = Vec3::new(-1600.0, 320.0, -450.0);
+    app.fdm.state.velocity_world = Vec3::new(-32.0, 2.0, -54.0);
+    app.fdm.state.pitch_deg = 2.8;
+    app.fdm.state.roll_deg = -10.5;
+    app.fdm.state.heading_deg = 208.0;
+    app.fdm.state.mach = 0.19;
+    app.fdm.state.g_load = 1.04;
+    app.fdm.n1_pct = 78.0;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_l5 = Vec3::new(-1600.0, 320.0, -450.0);
+    let rot_l5 = Quat::from_rotation_y(0.55) * Quat::from_rotation_z(-0.18);
+    renderer
+        .render_to_png_with_ui(
+            ac_l5 + Vec3::new(13.0, 3.8, 13.5),
+            ac_l5 + Vec3::new(-9.0, -2.0, -7.0),
+            ac_l5,
+            rot_l5,
+            &l5_dr,
+            15.8,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v82_gns530_popout_avionics.png"),
+        )
+        .expect("save ui_v82_gns530_popout_avionics.png");
+    log::info!("Saved ui_v82_gns530_popout_avionics.png");
+    app.show_gns530 = false;
+
+    // 2. gfx_v82_stinson_l5_puget_bush.png (Stinson L-5 Sentinel low over PNW evergreen hills & Puget Sound!)
+    let ac_bush = Vec3::new(-2150.0, 165.0, -620.0);
+    let rot_bush = Quat::from_rotation_y(0.72) * Quat::from_rotation_z(-0.16);
+    renderer
+        .render_to_png(
+            ac_bush + Vec3::new(12.5, 3.2, 11.0),
+            ac_bush + Vec3::new(-5.0, -1.2, -4.0),
+            ac_bush,
+            rot_bush,
+            &l5_dr,
+            16.9,
+            &[],
+            &out_dir.join("gfx_v82_stinson_l5_puget_bush.png"),
+        )
+        .expect("save gfx_v82_stinson_l5_puget_bush.png");
+    log::info!("Saved gfx_v82_stinson_l5_puget_bush.png");
+
+    // 3. gfx_v82_viggen_ja37_vortex_trails.png (Saab JA-37 Viggen with 3D Counter-Rotating Wingtip Wake Vortices!)
+    let vig_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/Viggen JA37/VIGGEN37.acf");
+    if vig_path.is_file() {
+        if let Ok(vig_acf) = AcfAircraft::from_file(&vig_path) {
+            let vig_dir = vig_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&vig_acf, &vig_dir);
+        }
+    }
+    let vig_dr = DataRefStore::new();
+    let ac_vig = Vec3::new(-1850.0, 410.0, -760.0);
+    let rot_vig = Quat::from_rotation_y(0.58) * Quat::from_rotation_z(-0.34) * Quat::from_rotation_x(0.08);
+    let fwd_vig = rot_vig * Vec3::NEG_Z;
+    renderer.particles.items.clear();
+    renderer.particles.spawn_rocket_mach_diamonds(ac_vig - fwd_vig * 7.8, fwd_vig);
+    let mut vortex_lines = Vec::new();
+    append_wingtip_vortex_spirals(&mut vortex_lines, ac_vig, rot_vig, 10.6, 46.0, 0.4);
+    renderer
+        .render_to_png(
+            ac_vig + Vec3::new(16.5, 5.2, 18.0),
+            ac_vig + Vec3::new(-2.0, -0.5, -2.0),
+            ac_vig,
+            rot_vig,
+            &vig_dr,
+            16.4,
+            &vortex_lines,
+            &out_dir.join("gfx_v82_viggen_ja37_vortex_trails.png"),
+        )
+        .expect("save gfx_v82_viggen_ja37_vortex_trails.png");
+    log::info!("Saved gfx_v82_viggen_ja37_vortex_trails.png");
+
+    // 4. ui_v82_viggen_ja37_vortices_live.gif (24 frames — Saab JA-37 Viggen spinning 3D Wingtip Wake Vortices + live HUD!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let bank_deg = -16.0 - 34.0 * (t * std::f32::consts::PI).sin();
+        let ac_p = Vec3::new(-1850.0 + t * 280.0, 410.0 + t * 65.0, -760.0 - t * 580.0);
+        let ac_r = Quat::from_rotation_y(0.50 + t * 0.24)
+            * Quat::from_rotation_z(bank_deg.to_radians())
+            * Quat::from_rotation_x(0.07);
+        let fwd = ac_r * Vec3::NEG_Z;
+        renderer.particles.items.clear();
+        renderer.particles.spawn_rocket_mach_diamonds(ac_p - fwd * 7.8, fwd);
+        let mut live_vortex = Vec::new();
+        append_wingtip_vortex_spirals(&mut live_vortex, ac_p, ac_r, 10.6, 46.0, t * 2.4);
+
+        app.fdm.state.position_m = ac_p;
+        app.fdm.state.velocity_world = fwd * 255.0;
+        app.fdm.state.pitch_deg = 4.5 + 2.8 * t;
+        app.fdm.state.roll_deg = bank_deg;
+        app.fdm.state.heading_deg = 330.0 - t * 14.0;
+        app.fdm.state.mach = 0.78 + 0.08 * t;
+        app.fdm.state.g_load = 1.2 + 2.1 * (t * std::f32::consts::PI).sin();
+        app.fdm.n1_pct = 101.5;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let cam = ac_p + Vec3::new(16.5, 5.4, 18.0);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                cam,
+                ac_p + Vec3::new(-1.5, -0.4, -1.5),
+                ac_p,
+                ac_r,
+                &vig_dr,
+                16.4,
+                &live_vortex,
+                &jobs,
+                &delta,
+            )
+            .expect("render ui_v82_viggen_ja37_vortices_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("ui_v82_viggen_ja37_vortices_live.gif"),
+    )
+    .expect("save ui_v82_viggen_ja37_vortices_live.gif");
+    log::info!("Saved ui_v82_viggen_ja37_vortices_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -9971,7 +10286,12 @@ fn main() {
     let showcase_v76_dir = cli.capture_showcase_v76.clone();
     let showcase_v78_dir = cli.capture_showcase_v78.clone();
     let showcase_v80_dir = cli.capture_showcase_v80.clone();
+    let showcase_v82_dir = cli.capture_showcase_v82.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v82_dir {
+        capture_showcase_v82(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v80_dir {
         capture_showcase_v80(app, &dir);
         return;

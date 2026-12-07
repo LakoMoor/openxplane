@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-138%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-140%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 Pop-Out Garmin GNS 530 Avionics Bezel (`v8.2.0`) | Saab JA-37 Viggen Live 3D Wingtip Vortices (GIF, `v8.2.0`) |
+| :---: | :---: |
+| ![Pop-Out Garmin GNS 530 Avionics](docs/assets/screenshots/ui_v82_gns530_popout_avionics.png) | ![Saab JA-37 Viggen Live 3D Vortices GIF](docs/assets/screenshots/ui_v82_viggen_ja37_vortices_live.gif) |
+| *Live `COM/VLOC` swap, magenta `KSEA→SEA→PAE` GPS map, CDI bar & bezel buttons* | *24-frame Saab JA-37 Viggen bank with spinning `Ctrl+M` 3D wake vortices + HUD* |
+
+| Saab JA-37 Viggen + 3D Wake Vortex Spirals (`v8.2.0`) | Stinson L-5 Sentinel Bush Flight over Puget Sound (`v8.2.0`) |
+| :---: | :---: |
+| ![Saab JA-37 Viggen 3D Wake Vortices](docs/assets/screenshots/gfx_v82_viggen_ja37_vortex_trails.png) | ![Stinson L-5 Sentinel Puget Sound](docs/assets/screenshots/gfx_v82_stinson_l5_puget_bush.png) |
+| *Swedish Air Force JA-37 Viggen (`21` OBJ8 parts) with counter-rotating 3D wake vortices* | *Stinson L-5 Sentinel (`7` OBJ8 parts, D-Day stripes) low over PNW hills & Puget Sound* |
 
 | 1:1 Local Map (`M`) + IOS & ILS Feathers (`v8.0.0`) | F-4 Phantom II Live `Ctrl+M` 3D Force Vectors (GIF, `v8.0.0`) |
 | :---: | :---: |
@@ -292,7 +302,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v8.0.0` — 138/138 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v8.2.0` — 140/140 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -359,7 +369,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 138 workspace unit & integration tests
+# Run all 140 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

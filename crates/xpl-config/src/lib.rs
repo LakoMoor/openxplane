@@ -586,6 +586,55 @@ pub fn compute_ils_feather_polygon(
     [(thresh_x, thresh_z), p_left, p_right]
 }
 
+/// State of the 1:1 X-Plane 10/11 Pop-Out Garmin GNS 530 GPS/NAV/COM Avionics Unit.
+#[derive(Debug, Clone)]
+pub struct Gns530State {
+    pub com_active_mhz: f32,
+    pub com_stby_mhz: f32,
+    pub vloc_active_mhz: f32,
+    pub vloc_stby_mhz: f32,
+    pub cdi_gps: bool,
+    pub range_nm: f32,
+}
+
+impl Default for Gns530State {
+    fn default() -> Self {
+        Self {
+            com_active_mhz: 119.90,
+            com_stby_mhz: 121.70,
+            vloc_active_mhz: 110.30,
+            vloc_stby_mhz: 116.80,
+            cdi_gps: true,
+            range_nm: 10.0,
+        }
+    }
+}
+
+impl Gns530State {
+    pub fn swap_com(&mut self) {
+        std::mem::swap(&mut self.com_active_mhz, &mut self.com_stby_mhz);
+    }
+
+    pub fn swap_vloc(&mut self) {
+        std::mem::swap(&mut self.vloc_active_mhz, &mut self.vloc_stby_mhz);
+    }
+
+    pub fn toggle_cdi(&mut self) {
+        self.cdi_gps = !self.cdi_gps;
+    }
+}
+
+/// Format GNS 530 Estimated Time Enroute (`MM:SS`) from distance in NM and groundspeed in knots.
+pub fn format_ete_mmss(dist_nm: f32, gs_kts: f32) -> String {
+    if dist_nm <= 0.0 || gs_kts < 5.0 {
+        return "--:--".to_string();
+    }
+    let total_sec = ((dist_nm / gs_kts) * 3600.0).round() as u32;
+    let mins = (total_sec / 60).min(99);
+    let secs = total_sec % 60;
+    format!("{mins:02}:{secs:02}")
+}
+
 /// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn format_xp10_data_output(
@@ -842,5 +891,19 @@ mod tests {
         // Symmetric lateral spread around X = 0
         assert!((tri[1].0 + tri[2].0).abs() < 1e-2);
         assert!((tri[2].0 - tri[1].0).abs() > 1_000.0);
+    }
+
+    #[test]
+    fn gns530_frequency_swap_and_ete_math() {
+        let mut gns = Gns530State::default();
+        assert!((gns.com_active_mhz - 119.90).abs() < 1e-3);
+        gns.swap_com();
+        assert!((gns.com_active_mhz - 121.70).abs() < 1e-3);
+        gns.swap_vloc();
+        assert!((gns.vloc_active_mhz - 116.80).abs() < 1e-3);
+        gns.toggle_cdi();
+        assert!(!gns.cdi_gps);
+        assert_eq!(format_ete_mmss(10.0, 120.0), "05:00");
+        assert_eq!(format_ete_mmss(5.0, 0.0), "--:--");
     }
 }
