@@ -296,6 +296,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let biome = mix(evergreen, meadow, smoothstep(0.26, 0.76, f_noise));
         let detail = clamp(0.45 + 0.85 * tex.g, 0.42, 1.35);
         base_rgb = mix(biome, soil_var, 0.12 * (1.0 - f_noise)) * detail * macro_v;
+        // Puget Sound coastal shoreline transition (damp gravel + subtle white surf foam near sea level)
+        if in.world_pos.y < -124.0 && in.world_pos.y > -135.0 {
+            let shore_t = smoothstep(-124.0, -131.5, in.world_pos.y);
+            let foam_wave = smoothstep(0.35, 0.85, sin(in.world_pos.x * 0.14 + in.world_pos.z * 0.11 + time * 1.8));
+            let beach_col = vec3<f32>(0.11, 0.10, 0.08);
+            let foam_col = vec3<f32>(0.68, 0.74, 0.80);
+            base_rgb = mix(base_rgb, beach_col, shore_t * 0.72);
+            base_rgb = mix(base_rgb, foam_col, shore_t * foam_wave * 0.38);
+        }
     }
     if !is_water && in.world_pos.y > 220.0 && n.y > 0.25 {
         let rock_blend = smoothstep(0.88, 0.56, n.y) * smoothstep(220.0, 580.0, in.world_pos.y);
@@ -401,11 +410,12 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
         sky = sky + vec3<f32>(0.18, 0.56, 1.0) * limb_band * space_blend * 1.15;
     }
 
-    // Warm sunset / sunrise horizon band
-    let twilight = clamp(1.0 - abs(sun_dir.y - 0.08) * 5.0, 0.0, 1.0) * (1.0 - space_blend);
+    // Warm Golden-Hour Mie sunset / sunrise horizon band + amber-rose crepuscular glow
+    let twilight = clamp(1.0 - abs(sun_dir.y - 0.11) * 4.2, 0.0, 1.0) * (1.0 - space_blend);
     let sun_align = max(dot(ray_dir, sun_dir), 0.0);
-    let horizon_band = exp(-h * 7.5);
-    sky = sky + vec3<f32>(0.85, 0.38, 0.12) * twilight * horizon_band * (0.35 + 0.65 * pow(sun_align, 2.0));
+    let horizon_band = exp(-h * 6.5);
+    let golden_col = mix(vec3<f32>(0.92, 0.34, 0.12), vec3<f32>(1.0, 0.62, 0.24), pow(sun_align, 2.0));
+    sky = sky + golden_col * twilight * horizon_band * (0.42 + 0.78 * pow(sun_align, 2.0));
 
     // Glowing Sun disc + Mie scattering halo
     if sun_dir.y > -0.08 {

@@ -111,6 +111,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v68: Option<PathBuf>,
 
+    /// Render the v7.0.0 Landmark 1:1 Aircraft Icons, Dialogs & Golden-Hour Coast showcase and exit
+    #[arg(long)]
+    capture_showcase_v70: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -175,6 +179,7 @@ struct OpenXPlaneApp {
     show_hud_panel: bool,
     show_local_map: bool,
     show_data_output: bool,
+    launcher_icon_tex: Option<(PathBuf, egui::TextureHandle)>,
     map_zoom_nm: f32,
     show_weight_balance: bool,
     show_failures: bool,
@@ -487,6 +492,7 @@ impl OpenXPlaneApp {
             show_hud_panel: true,
             show_local_map: false,
             show_data_output: true,
+            launcher_icon_tex: None,
             map_zoom_nm: 8.0,
             show_weight_balance: false,
             show_failures: false,
@@ -927,6 +933,50 @@ impl OpenXPlaneApp {
                                 egui::RichText::new("1. AIRCRAFT")
                                     .color(egui::Color32::from_rgb(56, 189, 248)),
                             );
+                            // Load & display real X-Plane 10/11 aircraft thumbnail icon (*_icon11.png / *_icon.png)
+                            if let Some(sel) = self.aircraft_catalog.get(self.selected_aircraft_idx) {
+                                if let Some(icon_path) = xpl_config::discover_aircraft_icon(&sel.acf_path) {
+                                    let needs_load = self
+                                        .launcher_icon_tex
+                                        .as_ref()
+                                        .map(|(p, _)| p != &icon_path)
+                                        .unwrap_or(true);
+                                    if needs_load {
+                                        if let Some((w, h, raw)) = xpl_render::load_png_rgba(&icon_path) {
+                                            let size = [w as usize, h as usize];
+                                            let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                                                size,
+                                                &raw,
+                                            );
+                                            let tex = ui.ctx().load_texture(
+                                                "launcher_aircraft_icon",
+                                                color_img,
+                                                egui::TextureOptions::LINEAR,
+                                            );
+                                            self.launcher_icon_tex = Some((icon_path, tex));
+                                        }
+                                    }
+                                    if let Some((_, tex)) = &self.launcher_icon_tex {
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::Image::new(tex)
+                                                    .max_size(egui::vec2(168.0, 96.0))
+                                                    .rounding(egui::Rounding::same(6.0)),
+                                            );
+                                            ui.vertical(|ui| {
+                                                ui.strong(
+                                                    egui::RichText::new(&sel.display_name)
+                                                        .color(egui::Color32::WHITE),
+                                                );
+                                                ui.small(
+                                                    egui::RichText::new("Native X-Plane .acf + OBJ8")
+                                                        .color(egui::Color32::from_rgb(138, 178, 214)),
+                                                );
+                                            });
+                                        });
+                                    }
+                                }
+                            }
                             ui.horizontal(|ui| {
                                 ui.label("Filter:");
                                 ui.add(
@@ -2396,7 +2446,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_weight_balance;
             egui::Window::new("Weight & Balance / Fuel")
                 .open(&mut open)
-                .default_pos([340.0, 90.0])
+                .default_pos([24.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.label(format!(
@@ -2464,7 +2514,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_failures;
             egui::Window::new("Equipment Failures")
                 .open(&mut open)
-                .default_pos([340.0, 260.0])
+                .default_pos([880.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.checkbox(&mut self.fdm.failures.engine_fail, "Engine Failure (All Engines Out)");
@@ -3096,7 +3146,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_rendering_options;
             egui::Window::new("Rendering Options")
                 .open(&mut open)
-                .default_pos([340.0, 280.0])
+                .default_pos([420.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.checkbox(&mut self.shadows_enabled, "4096x4096 Poisson-Disk Shadows");
@@ -8476,6 +8526,223 @@ fn capture_showcase_v68(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved gfx_v68_pnw_ocean_conifer_flyby.gif (24 frames)");
 }
 
+/// Capture the v7.0.0 Landmark showcase:
+/// 1. `ui_v70_flight_config_icons.png` — 1:1 XP11 Flight Configuration with real Zibo `b738_icon11.png` thumbnail
+/// 2. `ui_v70_dialogs_grid_1to1.png` — Clean non-overlapping Weight & Balance, Rendering & Failures dialogs + Data Output
+/// 3. `gfx_v70_golden_hour_seattle_coast.png` — B747-400 United Golden-Hour departure over Puget Sound coast
+/// 4. `ui_v70_live_cockpit_flight_flow.gif` — 24-frame animated Zibo 737-800X Cockpit + live updating green Data Output
+fn capture_showcase_v70(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v70 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v7.0 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v70"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+
+    // 1. ui_v70_flight_config_icons.png (Select Zibo 737-800X so real b738_icon11.png renders in Card 1!)
+    if let Some(idx) = app
+        .aircraft_catalog
+        .iter()
+        .position(|e| e.acf_path.to_string_lossy().contains("b738.acf"))
+    {
+        app.selected_aircraft_idx = idx;
+    }
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+        let c172_dir = c172_path.parent().unwrap().to_path_buf();
+        renderer.load_aircraft(&c172_acf, &c172_dir);
+    }
+    app.in_launcher = true;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let base_dr = DataRefStore::new();
+    renderer
+        .render_to_png_with_ui(
+            Vec3::new(-450.0, 210.0, -900.0),
+            Vec3::new(-2400.0, -40.0, -600.0),
+            Vec3::new(0.0, 2.0, -400.0),
+            Quat::IDENTITY,
+            &base_dr,
+            17.4,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v70_flight_config_icons.png"),
+        )
+        .expect("save ui_v70_flight_config_icons.png");
+    log::info!("Saved ui_v70_flight_config_icons.png");
+
+    // 2. ui_v70_dialogs_grid_1to1.png (Non-overlapping Weight & Balance + Rendering Options + Equipment Failures!)
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_local_map = false;
+    app.show_data_output = true;
+    app.show_weight_balance = true;
+    app.show_rendering_options = true;
+    app.show_failures = true;
+    app.fdm.state.position_m = Vec3::new(-1850.0, 460.0, -820.0);
+    app.fdm.state.velocity_world = Vec3::new(-38.0, 2.0, -42.0);
+    app.fdm.state.pitch_deg = 2.4;
+    app.fdm.state.roll_deg = -8.0;
+    app.fdm.state.heading_deg = 225.0;
+    app.fdm.state.mach = 0.17;
+    app.fdm.state.g_load = 1.04;
+    app.fdm.n1_pct = 76.5;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_d = Vec3::new(-1850.0, 460.0, -820.0);
+    let ac_dr = Quat::from_rotation_y(0.75) * Quat::from_rotation_z(-0.14);
+    renderer
+        .render_to_png_with_ui(
+            ac_d + Vec3::new(15.0, 5.0, 16.0),
+            ac_d + Vec3::new(-22.0, -5.0, -10.0),
+            ac_d,
+            ac_dr,
+            &base_dr,
+            15.6,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v70_dialogs_grid_1to1.png"),
+        )
+        .expect("save ui_v70_dialogs_grid_1to1.png");
+    log::info!("Saved ui_v70_dialogs_grid_1to1.png");
+    app.show_weight_balance = false;
+    app.show_rendering_options = false;
+    app.show_failures = false;
+
+    // 3. gfx_v70_golden_hour_seattle_coast.png (B747-400 United banking over Puget Sound Golden-Hour Coastline!)
+    let b747_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+    if b747_path.is_file() {
+        if let Ok(b747_acf) = AcfAircraft::from_file(&b747_path) {
+            let b747_dir = b747_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b747_acf, &b747_dir);
+            let mut b747_dr = DataRefStore::new();
+            b747_dr.set("sim/cockpit/electrical/nav_lights_on", 1.0);
+            b747_dr.set("sim/cockpit/electrical/beacon_lights_on", 1.0);
+            b747_dr.set("sim/cockpit/electrical/strobe_lights_on", 1.0);
+            let ac_747 = Vec3::new(-2850.0, 340.0, -450.0);
+            let rot_747 = Quat::from_rotation_y(0.62)
+                * Quat::from_rotation_x(0.08)
+                * Quat::from_rotation_z(-0.22);
+            let cam_747 = ac_747 + Vec3::new(58.0, 12.0, 48.0);
+            renderer
+                .render_to_png(
+                    cam_747,
+                    ac_747 + Vec3::new(-18.0, -6.0, -14.0),
+                    ac_747,
+                    rot_747,
+                    &b747_dr,
+                    17.85,
+                    &[],
+                    &out_dir.join("gfx_v70_golden_hour_seattle_coast.png"),
+                )
+                .expect("save gfx_v70_golden_hour_seattle_coast.png");
+            log::info!("Saved gfx_v70_golden_hour_seattle_coast.png");
+        }
+    }
+
+    // 4. ui_v70_live_cockpit_flight_flow.gif (24 frames — Live Zibo 737-800X Cockpit + Updating Green Data Output!)
+    let zibo_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if zibo_path.is_file() {
+        if let Ok(zibo_acf) = AcfAircraft::from_file(&zibo_path) {
+            let zibo_dir = zibo_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft_with_livery(
+                &zibo_acf,
+                &zibo_dir,
+                Some("AXP KLM PH-BXW 737-800"),
+            );
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                let alt_m = 920.0 + t * 240.0;
+                let spd = 122.0 + t * 18.0;
+                let bank_deg = -8.0 * (t * std::f32::consts::PI).sin();
+                app.fdm.state.position_m = Vec3::new(-400.0 - t * 280.0, alt_m, -1400.0 - t * 720.0);
+                app.fdm.state.velocity_world = Vec3::new(-24.0, 10.0, -spd);
+                app.fdm.state.pitch_deg = 5.2 + t * 1.4;
+                app.fdm.state.roll_deg = bank_deg;
+                app.fdm.state.heading_deg = 162.0 + t * 12.0;
+                app.fdm.state.mach = 0.39 + t * 0.06;
+                app.fdm.state.g_load = 1.02 + 0.08 * (t * std::f32::consts::PI).sin();
+                app.fdm.n1_pct = 86.5 + t * 3.8;
+                let mut zdr = DataRefStore::new();
+                zdr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", 232.0 + t * 32.0);
+                zdr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", 3450.0 + t * 800.0);
+                zdr.set("sim/cockpit2/gauges/indicators/heading_electric_deg_mag_pilot", 162.0 + t * 12.0);
+                zdr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", 5.2 + t * 1.4);
+                zdr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", bank_deg);
+                zdr.set("sim/flightmodel/engine/ENGN_N1_[0]", 86.5 + t * 3.8);
+                zdr.set("sim/flightmodel/engine/ENGN_N1_[1]", 86.8 + t * 3.8);
+                zdr.set("sim/cockpit/autopilot/heading_mag", 174.0);
+                zdr.set("sim/cockpit/autopilot/altitude", 10000.0);
+                zdr.set("sim/cockpit/autopilot/airspeed", 250.0);
+                zdr.set("sim/cockpit/electrical/avionics_on", 1.0);
+                zdr.set("sim/cockpit/electrical/battery_on", 1.0);
+                let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+                let ac_z = app.fdm.state.position_m;
+                let ac_zr = Quat::from_rotation_y(-0.35 - t * 0.18)
+                    * Quat::from_rotation_x(0.08)
+                    * Quat::from_rotation_z(bank_deg.to_radians());
+                let pilot_eye = ac_z + ac_zr * Vec3::new(-0.48, 0.96, -15.42);
+                let look_fwd = ac_z + ac_zr * Vec3::new(-0.12, 0.56, -24.0);
+                let rgba = renderer
+                    .render_to_rgba_with_ui(
+                        pilot_eye,
+                        look_fwd,
+                        ac_z,
+                        ac_zr,
+                        &zdr,
+                        16.4,
+                        &[],
+                        &jobs,
+                        &delta,
+                    )
+                    .expect("render ui_v70_live_cockpit_flight_flow frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                85,
+                &out_dir.join("ui_v70_live_cockpit_flight_flow.gif"),
+            )
+            .expect("save ui_v70_live_cockpit_flight_flow.gif");
+            log::info!("Saved ui_v70_live_cockpit_flight_flow.gif (24 frames)");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -8493,7 +8760,12 @@ fn main() {
     let showcase_v64_dir = cli.capture_showcase_v64.clone();
     let showcase_v66_dir = cli.capture_showcase_v66.clone();
     let showcase_v68_dir = cli.capture_showcase_v68.clone();
+    let showcase_v70_dir = cli.capture_showcase_v70.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v70_dir {
+        capture_showcase_v70(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v68_dir {
         capture_showcase_v68(app, &dir);
         return;

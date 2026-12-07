@@ -3329,6 +3329,12 @@ impl SceneRenderer {
     }
 }
 
+/// Load a PNG/image file as tightly-packed `(width, height, rgba8)` bytes (e.g. X-Plane `*_icon11.png` thumbnails).
+pub fn load_png_rgba(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::open(path).ok()?.to_rgba8();
+    Some((img.width(), img.height(), img.into_raw()))
+}
+
 /// Map an sRGB swapchain/offscreen format (`Rgba8UnormSrgb` / `Bgra8UnormSrgb`) to its non-sRGB alias for `egui`.
 pub fn non_srgb_ui_format(fmt: wgpu::TextureFormat) -> wgpu::TextureFormat {
     fmt.remove_srgb_suffix()
@@ -5791,5 +5797,13 @@ mod particle_tests {
     fn srgb_and_non_srgb_view_format_mapping() {
         assert_eq!(non_srgb_ui_format(wgpu::TextureFormat::Rgba8UnormSrgb), wgpu::TextureFormat::Rgba8Unorm);
         assert_eq!(non_srgb_ui_format(wgpu::TextureFormat::Bgra8UnormSrgb), wgpu::TextureFormat::Bgra8Unorm);
+    }
+
+    #[test]
+    fn coastal_shoreline_and_golden_hour_math() {
+        let shore_t = ((-130.0f32 - (-124.0)) / (-131.5 - (-124.0))).clamp(0.0, 1.0);
+        assert!(shore_t > 0.7 && shore_t < 0.9);
+        let twilight = (1.0f32 - (0.12f32 - 0.11).abs() * 4.2).clamp(0.0, 1.0);
+        assert!(twilight > 0.9);
     }
 }

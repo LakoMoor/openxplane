@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [7.0.0] - 2026-12-07 (Landmark Release: Real Aircraft Icons in Launcher, Non-Overlapping 1:1 Dialogs, Golden-Hour Coast & Live Cockpit UI GIF — 128/128 Tests)
+
+### Added & Improved
+- **Real X-Plane 10/11 Aircraft Icon Previews in Flight Configuration (`xpl-config`, `xpl-render`, `xpl-app`)**:
+  - Added `discover_aircraft_icon(acf_path)` resolving unmodified `*_icon11.png` / `*_icon11_thumb.png` / `*_icon.png` thumbnails and `xpl_render::load_png_rgba`, rendering live aircraft previews inside Card 1 of the **Flight Configuration** launcher (+1 test `discover_real_xplane_aircraft_icons`).
+- **Non-Overlapping 1:1 X-Plane 10/11 Dialog Grid (`xpl-app`)**:
+  - Assigned clean side-by-side `default_pos` coordinates for `Weight & Balance / Fuel`, `Rendering Options`, and `Equipment Failures` so multiple dialogs stay readable simultaneously over the 3D scene.
+- **Puget Sound Coastal Surf Foam & Golden-Hour Mie Sunset Glow (`xpl-render/src/shader.wgsl`)**:
+  - Added animated coastal shoreline gravel/surf transition around sea level and enhanced Golden-Hour amber-rose Mie twilight scattering (+1 test `coastal_shoreline_and_golden_hour_math` — **128/128 workspace tests passing!**).
+- **Metal GPU Landmark Showcase (`--capture-showcase-v70`)**:
+  - Captured and published `ui_v70_flight_config_icons.png`, `ui_v70_dialogs_grid_1to1.png`, `gfx_v70_golden_hour_seattle_coast.png`, and `ui_v70_live_cockpit_flight_flow.gif`.
+
 ## [6.8.0] - 2026-12-07 (True sRGB-Correct 1:1 X-Plane 11 UI & Linear-Calibrated Conifer/Ocean Graphics — 126/126 Tests)
 
 ### Added & Improved

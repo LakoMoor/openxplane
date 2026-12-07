@@ -491,6 +491,30 @@ impl FlightSituation {
     }
 }
 
+/// Discover the real X-Plane 10/11 aircraft thumbnail icon (`*_icon11.png` / `*_icon.png`) for an `.acf` file.
+pub fn discover_aircraft_icon(acf_path: &Path) -> Option<PathBuf> {
+    let dir = acf_path.parent()?;
+    let stem = acf_path.file_stem()?.to_str()?;
+    for suffix in ["_icon11.png", "_icon11_thumb.png", "_icon.png"] {
+        let cand = dir.join(format!("{stem}{suffix}"));
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                let lower = name.to_ascii_lowercase();
+                if lower.contains("_icon") && lower.ends_with(".png") {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn format_xp10_data_output(
@@ -680,5 +704,20 @@ mod tests {
             + (248.0f32 / 255.0).powf(2.2) * 0.0722;
         let ratio = (fg + 0.05) / (bg + 0.05);
         assert!(ratio > 12.0, "XP11 UI palette contrast ratio must exceed 12:1 (got {ratio:.2})");
+    }
+
+    #[test]
+    fn discover_real_xplane_aircraft_icons() {
+        let xp = Path::new("/Users/lakomoor/ported/XPL/X-Plane 10");
+        let b738 = xp.join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+        if b738.is_file() {
+            let icon = discover_aircraft_icon(&b738);
+            assert!(icon.is_some(), "Expected b738_icon11.png for Zibo 737-800X");
+        }
+        let b747 = xp.join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+        if b747.is_file() {
+            let icon = discover_aircraft_icon(&b747);
+            assert!(icon.is_some(), "Expected 747-400 United_icon.png for B747-400");
+        }
     }
 }

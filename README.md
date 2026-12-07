@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-126%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-128%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 XP11 Flight Configuration + Real Aircraft Icons (`v7.0.0`) | Live Zibo 737 Cockpit + Updating Data Output UI (GIF, `v7.0.0`) |
+| :---: | :---: |
+| ![XP11 Flight Config with Real b738_icon11.png](docs/assets/screenshots/ui_v70_flight_config_icons.png) | ![Live Zibo Cockpit & Updating Data Output GIF](docs/assets/screenshots/ui_v70_live_cockpit_flight_flow.gif) |
+| *Real `b738_icon11.png` thumbnail in Card 1 over Golden-Hour Seattle & Puget Sound* | *24-frame live climb: Zibo 737-800X glass cockpit + live updating green `Data Output` HUD* |
+
+| 1:1 Non-Overlapping X-Plane 10/11 Dialog Grid (`v7.0.0`) | Golden-Hour B747-400 Departure over Puget Sound (`v7.0.0`) |
+| :---: | :---: |
+| ![Non-Overlapping XP10/11 Dialogs](docs/assets/screenshots/ui_v70_dialogs_grid_1to1.png) | ![Golden-Hour B747-400 Puget Sound Coast](docs/assets/screenshots/gfx_v70_golden_hour_seattle_coast.png) |
+| *Side-by-side `Weight & Balance`, `Rendering Options` & `Equipment Failures` + `Data Output`* | *Deep navy ocean waves, coastal surf, `Conifer0_000.dds` hills, `*_LIT` tail & Mie sunset* |
 
 | True sRGB-Correct 1:1 XP11 Flight Configuration (`v6.8.0`) | Crisp 1:1 XP10/11 Top Menu, Data Output & Zibo 737 (`v6.8.0`) |
 | :---: | :---: |
@@ -232,7 +242,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v6.8.0` — 126/126 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v7.0.0` — 128/128 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -299,7 +309,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 126 workspace unit & integration tests
+# Run all 128 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

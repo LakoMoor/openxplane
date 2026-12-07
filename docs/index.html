@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v6.8.0 &middot; RUST &middot; WGPU &middot; 126/126 TESTS PASSING</div>
+          <div class="pill">v7.0.0 &middot; RUST &middot; WGPU &middot; 128/128 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v70_flight_config_icons.png" alt="1:1 X-Plane 11 Flight Configuration Launcher showing real b738_icon11.png aircraft thumbnail over Golden-Hour Puget Sound" data-lightbox="OpenXPlane v7.0.0 — 1:1 X-Plane 11 Flight Configuration Launcher with real b738_icon11.png Zibo 737-800X aircraft thumbnail preview over Golden-Hour Seattle & Puget Sound." />
+            <figcaption>
+              <strong>1:1 XP11 Launcher + Real Aircraft Icons (v7.0.0)</strong>
+              <span>Real <code>*_icon11.png</code> / <code>*_icon.png</code> aircraft thumbnails over Golden-Hour Puget Sound.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v70_live_cockpit_flight_flow.gif" alt="24-frame animated GIF of Zibo 737-800X 3D glass cockpit with live updating X-Plane 10 green Data Output telemetry" data-lightbox="Live Zibo 737-800X Cockpit + Updating Data Output UI (24-frame Metal GPU capture) — Real-time 3D glass cockpit climb with live updating green monospace Data Output HUD & Top Menu Bar." />
+            <figcaption>
+              <strong>Live Zibo Cockpit + Updating Data Output (GIF)</strong>
+              <span>24-frame animated climb with live updating <code>Data Output</code> &amp; 3D PFD/ND/EICAS.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v70_dialogs_grid_1to1.png" alt="Non-overlapping X-Plane 10/11 Weight and Balance, Rendering Options and Equipment Failures dialogs over Puget Sound" data-lightbox="1:1 Non-Overlapping X-Plane 10/11 Dialogs (v7.0.0) — Weight & Balance / Fuel, Rendering Options, Equipment Failures, Top Menu Bar, green Data Output & bottom six-pack strip." />
+            <figcaption>
+              <strong>1:1 Non-Overlapping Dialog Grid (v7.0.0)</strong>
+              <span>Weight &amp; Balance, Rendering Options &amp; Equipment Failures side-by-side over Puget Sound.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v70_golden_hour_seattle_coast.png" alt="Boeing 747-400 United banking at Golden Hour over deep navy Puget Sound ocean waves and Seattle coastline" data-lightbox="Golden-Hour Boeing 747-400 over Puget Sound Coast (v7.0.0) — Deep navy ocean waves, coastal surf foam, Conifer0_000.dds hills, *_LIT tail logo, dynamic nav lights & Mie sunset glow." />
+            <figcaption>
+              <strong>Golden-Hour B747-400 &amp; Puget Sound Coast (v7.0.0)</strong>
+              <span>Deep navy waves, coastal surf, <code>*_LIT</code> tail logo, dynamic nav lights &amp; Mie sunset.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v68_flight_config_crisp.png" alt="Razor-sharp sRGB-correct 1:1 X-Plane 11 Flight Configuration 4-Card Launcher over deep-blue Puget Sound and lush evergreen terrain" data-lightbox="True sRGB-Correct 1:1 X-Plane 11 Flight Configuration (v6.8.0) — Zero-double-gamma non-sRGB egui view alias over deep-blue Puget Sound ocean water and real X-Plane 10 Conifer0_000.dds terrain." />
             <figcaption>
@@ -647,8 +675,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v6.8)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>126/126 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.0)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>128/128 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -690,7 +718,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 126 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 128 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher
