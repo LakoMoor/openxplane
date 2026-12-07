@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v5.6.0 &middot; RUST &middot; WGPU &middot; 106/106 TESTS PASSING</div>
+          <div class="pill">v5.8.0 &middot; RUST &middot; WGPU &middot; 110/110 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/aerial_refueling_rendezvous.gif" alt="Animated GIF of F-4 Phantom II closing in on tanker refueling hose and drogue basket" data-lightbox="Air-to-Air Refueling Rendezvous (24-frame Metal GPU capture) — F-4 Phantom II closing in on the tanker's flexible 3D hose and orange/white drogue basket for live fuel transfer." />
+            <figcaption>
+              <strong>Air-to-Air Refueling Rendezvous (GIF)</strong>
+              <span>Flexible 3D tanker hose, orange/white drogue basket &amp; live fuel transfer physics.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/cl415_wildfire_water_drop.gif" alt="Animated GIF of CL-415 water-bomber dropping a 3D water curtain onto a burning hillside wildfire" data-lightbox="CL-415 Forest Fire Water-Bomb Drop (24-frame Metal GPU capture) — Bombardier CL-415 swooping low over a blazing 3D wildfire and releasing a cascading 3D white water curtain." />
+            <figcaption>
+              <strong>CL-415 Wildfire Water-Bomb Drop (GIF)</strong>
+              <span>Blazing 3D hillside wildfire &amp; cascading 3D fire-retardant water drop curtain.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/aerial_refueling_closeup.png" alt="Close-up of F-4 Phantom II plugged into tanker drogue basket at golden sunset" data-lightbox="F-4 Phantom II Refueling Contact (v5.8.0) — VF-161 Navy F-4 plugged into the trailing drogue basket at golden sunset over Puget Sound." />
+            <figcaption>
+              <strong>Refueling Drogue Contact (v5.8.0)</strong>
+              <span>Close-up of F-4 Phantom II plugged into the tanker's drogue basket at sunset.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/puget_sound_balloons_and_ferry.png" alt="Cessna 172SP flying past colorful 3D hot-air balloons over Puget Sound" data-lightbox="Living Puget Sound World (v5.8.0) — Cessna 172SP flying past drifting colorful 3D Hot-Air Balloons & Puget Sound Ferry." />
+            <figcaption>
+              <strong>3D Hot-Air Balloons &amp; Puget Sound (v5.8.0)</strong>
+              <span>Colorful 3D hot-air balloons, Washington State Ferry &amp; Cessna 172SP flyby.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/b747_engine_fire_plume.gif" alt="Animated GIF of Boeing 747-400 with Engine #2 fire flame and billowing 3D black smoke plume" data-lightbox="Boeing 747-400 Engine #2 Fire (24-frame Metal GPU capture) — per-engine fire failure (>950°C EGT), orange flame core & billowing 3D black smoke plume trailing from the inner-left nacelle." />
             <figcaption>
@@ -479,8 +507,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v5.6)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>106/106 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v5.8)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>110/110 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -522,7 +550,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 106 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 110 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

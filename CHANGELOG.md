@@ -2,6 +2,20 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [5.8.0] - 2026-12-07 (Air-to-Air Refueling, Wildfire Water-Bombing, 3D Balloons/Ferry & XPLM 2.10+ FlightLoop/Prefs — 110/110 Tests)
+
+### Added & Improved
+- **Air-to-Air Refueling Tanker Physics & 3D Hose/Drogue (`xpl-fdm/src/fms.rs`, `xpl-render`)**:
+  - Added `AerialTankerState` (`drogue_pos()`, live 12m contact detection & `45 kg/s` fuel transfer) + `append_aerial_refueling_hose` (flexible catenary hose & 8-rib orange/white drogue basket) (+1 test `aerial_refueling_tanker_contact_transfers_fuel`).
+- **3D Forest Fire & CL-415 Water-Bomb Drop (`xpl-render`)**:
+  - Added `ParticleSystem::spawn_wildfire` (orange flame tongues + dark smoke column) and `ParticleSystem::spawn_water_bomb_drop` (cascading 3D water curtain) (+1 test `wildfire_and_water_bomb_drop_particles`).
+- **3D Ambient World Actors: Hot-Air Balloons & Puget Sound Ferry (`xpl-render`)**:
+  - Added `AmbientWorldActor` (`HotAirBalloon`, `FerryShip`) & `SceneRenderer::set_ambient_world_actors` (+1 test `ambient_balloons_and_ferry_build_valid_geometry`).
+- **XPLM 2.10+ Flight Loop & Prefs C-ABI (`xpl-xplm`)**:
+  - Exported `XPLMCreateFlightLoop`, `XPLMScheduleFlightLoop`, `XPLMDestroyFlightLoop`, `XPLMGetPrefsPath`, `XPLMGetDirectorySeparator` (+1 test `xplm_create_flight_loop_and_prefs_path_c_abi` — **110/110 workspace tests passing!**).
+- **Metal GPU Visual Showcase (`--capture-showcase-v58`)**:
+  - Captured and published `aerial_refueling_rendezvous.gif`, `cl415_wildfire_water_drop.gif`, `aerial_refueling_closeup.png`, and `puget_sound_balloons_and_ferry.png`.
+
 ## [5.6.0] - 2026-12-07 (Engine Fire + 3D Plume, Carrier IFLOLS/Steam, Full Moon, Rotating 3D Beacons, Glider Tow-Rope & XPLM Planes/PluginMgr C-ABI)
 
 ### Added & Improved

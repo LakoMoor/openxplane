@@ -226,6 +226,90 @@ impl XplmRuntime {
     }
 }
 
+pub type XPLMFlightLoopID = *mut c_void;
+
+#[repr(C)]
+pub struct XPLMCreateFlightLoopT {
+    pub struct_size: c_int,
+    pub phase: c_int,
+    pub callback_func: XPLMFlightLoopF,
+    pub refcon: *mut c_void,
+}
+
+/// XPLM Processing 2.10+ `XPLMCreateFlightLoop` (used by AviTab, BetterPushback, xPilot, WebFMC).
+///
+/// # Safety
+/// `in_params` must be null or point to a valid `XPLMCreateFlightLoopT`.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMCreateFlightLoop(in_params: *const XPLMCreateFlightLoopT) -> XPLMFlightLoopID {
+    if in_params.is_null() {
+        return std::ptr::null_mut();
+    }
+    let p = &*in_params;
+    let Ok(mut rt) = runtime().lock() else {
+        return std::ptr::null_mut();
+    };
+    rt.flight_loops.push(FlightLoopEntry {
+        callback: p.callback_func,
+        interval_sec: 0.0, // inactive until scheduled
+        accum_sec: 0.0,
+        refcon: p.refcon as usize,
+    });
+    rt.flight_loops.len() as XPLMFlightLoopID
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMScheduleFlightLoop(
+    in_flight_loop_id: XPLMFlightLoopID,
+    in_interval: f32,
+    _in_relative_to_now: c_int,
+) {
+    let idx = in_flight_loop_id as usize;
+    if idx == 0 {
+        return;
+    }
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(entry) = rt.flight_loops.get_mut(idx - 1) {
+            entry.interval_sec = in_interval;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMDestroyFlightLoop(in_flight_loop_id: XPLMFlightLoopID) {
+    let idx = in_flight_loop_id as usize;
+    if idx == 0 {
+        return;
+    }
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(entry) = rt.flight_loops.get_mut(idx - 1) {
+            entry.interval_sec = 0.0;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetDirectorySeparator() -> *const c_char {
+    c"/".as_ptr()
+}
+
+/// XPLM Utilities `XPLMGetPrefsPath`.
+///
+/// # Safety
+/// `out_file_name` must be null or point to a writable buffer of at least 512 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMGetPrefsPath(out_file_name: *mut c_char) {
+    if out_file_name.is_null() {
+        return;
+    }
+    let sys = runtime().lock().map(|rt| rt.system_path.clone()).unwrap_or_default();
+    let prefs = format!("{sys}Output/preferences/X-Plane.prf");
+    let b = prefs.as_bytes();
+    let n = b.len().min(510);
+    std::ptr::copy_nonoverlapping(b.as_ptr() as *const c_char, out_file_name, n);
+    *out_file_name.add(n) = 0;
+}
+
 /// XPLM Plugin `XPLMGetPluginInfo`.
 ///
 /// # Safety
@@ -2366,5 +2450,34 @@ mod tests {
         assert_eq!(XPLMEnablePlugin(1), 1);
         assert_eq!(XPLMIsPluginEnabled(1), 1);
         XPLMReloadPlugins();
+    }
+
+    #[test]
+    fn xplm_create_flight_loop_and_prefs_path_c_abi() {
+        set_xplm_system_path(Path::new("/tmp/X-Plane 10"));
+        let mut pbuf = [0i8; 512];
+        unsafe { XPLMGetPrefsPath(pbuf.as_mut_ptr()) };
+        let prefs = unsafe { CStr::from_ptr(pbuf.as_ptr()).to_str().unwrap() };
+        assert!(prefs.ends_with("Output/preferences/X-Plane.prf"));
+        assert_eq!(unsafe { CStr::from_ptr(XPLMGetDirectorySeparator()).to_str().unwrap() }, "/");
+
+        static FL_HITS: AtomicI32 = AtomicI32::new(0);
+        extern "C" fn on_fl(_e1: f32, _e2: f32, _c: c_int, _rc: *mut c_void) -> f32 {
+            FL_HITS.fetch_add(1, Ordering::SeqCst);
+            -1.0
+        }
+        let params = XPLMCreateFlightLoopT {
+            struct_size: std::mem::size_of::<XPLMCreateFlightLoopT>() as c_int,
+            phase: 0,
+            callback_func: on_fl,
+            refcon: std::ptr::null_mut(),
+        };
+        let fl_id = unsafe { XPLMCreateFlightLoop(&params) };
+        assert!(!fl_id.is_null());
+        XPLMScheduleFlightLoop(fl_id, -1.0, 1);
+        let mut dr = DataRefStore::new();
+        tick_xplm(0.016, &mut dr);
+        assert!(FL_HITS.load(Ordering::SeqCst) >= 1);
+        XPLMDestroyFlightLoop(fl_id);
     }
 }

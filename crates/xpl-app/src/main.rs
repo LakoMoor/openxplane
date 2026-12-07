@@ -30,10 +30,11 @@ use xpl_formats::{
 };
 use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan, XplaneUdpBridge};
 use xpl_render::{
-    append_airport_beacon_and_obstruction_lights, append_alsf2_approach_lights,
-    append_carrier_deck_and_iflols_lights, append_glider_tow_rope, append_runway_lighting_lines,
-    append_weather_precip_lines, carrier_deck_y_at, save_animated_gif, GroundServiceVisuals,
-    NdOverlay, SceneRenderer, TrafficAircraftInstance, CARRIER_DECK_POS,
+    append_aerial_refueling_hose, append_airport_beacon_and_obstruction_lights,
+    append_alsf2_approach_lights, append_carrier_deck_and_iflols_lights, append_glider_tow_rope,
+    append_runway_lighting_lines, append_weather_precip_lines, carrier_deck_y_at,
+    save_animated_gif, AmbientWorldActor, AmbientWorldActorKind, GroundServiceVisuals, NdOverlay,
+    SceneRenderer, TrafficAircraftInstance, CARRIER_DECK_POS,
 };
 use xpl_world::RunwayScene;
 use xpl_xplm::{inspect_xpl_plugins, LoadedPluginInfo, PluginStatus, XluaRuntime, XplmCatalog};
@@ -84,6 +85,10 @@ struct Cli {
     /// Render the v5.6.0 showcase PNGs & animated GIFs headlessly to this directory and exit
     #[arg(long)]
     capture_showcase_v56: Option<PathBuf>,
+
+    /// Render the v5.8.0 showcase PNGs & animated GIFs headlessly to this directory and exit
+    #[arg(long)]
+    capture_showcase_v58: Option<PathBuf>,
 
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
@@ -396,7 +401,8 @@ impl OpenXPlaneApp {
             && cli.capture_showcase_v50.is_none()
             && cli.capture_showcase_v52.is_none()
             && cli.capture_showcase_v54.is_none()
-            && cli.capture_showcase_v56.is_none();
+            && cli.capture_showcase_v56.is_none()
+            && cli.capture_showcase_v58.is_none();
 
         let aircraft_catalog = discover_aircraft(&xplane_dir);
         let selected_aircraft_idx = aircraft_catalog
@@ -7150,6 +7156,226 @@ fn capture_showcase_v56(app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+fn capture_showcase_v58(app: OpenXPlaneApp, out_dir: &Path) {
+    let _ = std::fs::create_dir_all(out_dir);
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v5.8 showcase");
+
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v58"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+
+    // 1. puget_sound_balloons_and_ferry.png (Colorful 3D Hot-Air Balloons + Washington State Ferry + Cessna 172SP!)
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if c172_path.is_file() {
+        if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+            let c172_dir = c172_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c172_acf, &c172_dir);
+            let mut c_dr = DataRefStore::new();
+            c_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+            let water_y = -app.runway_scene.elevation_m;
+            let ac_p = Vec3::new(-4150.0, water_y + 115.0, -680.0);
+            let ac_r = Quat::from_rotation_y(0.35) * Quat::from_rotation_z(-0.14);
+            renderer.set_ambient_world_actors(&[
+                AmbientWorldActor {
+                    kind: AmbientWorldActorKind::HotAirBalloon,
+                    position: Vec3::new(-4230.0, water_y + 125.0, -760.0),
+                    yaw_rad: 0.2,
+                    primary_color: [0.94, 0.22, 0.16, 1.0],
+                },
+                AmbientWorldActor {
+                    kind: AmbientWorldActorKind::HotAirBalloon,
+                    position: Vec3::new(-4110.0, water_y + 145.0, -820.0),
+                    yaw_rad: 0.8,
+                    primary_color: [0.16, 0.56, 0.94, 1.0],
+                },
+                AmbientWorldActor {
+                    kind: AmbientWorldActorKind::HotAirBalloon,
+                    position: Vec3::new(-4310.0, water_y + 105.0, -860.0),
+                    yaw_rad: 1.4,
+                    primary_color: [0.96, 0.78, 0.14, 1.0],
+                },
+                AmbientWorldActor {
+                    kind: AmbientWorldActorKind::FerryShip,
+                    position: Vec3::new(-4260.0, water_y, -840.0),
+                    yaw_rad: 0.3,
+                    primary_color: [0.10, 0.52, 0.28, 1.0],
+                },
+            ]);
+            let cam_bf = ac_p + Vec3::new(22.0, 8.0, 26.0);
+            renderer
+                .render_to_png(
+                    cam_bf,
+                    Vec3::new(-4210.0, water_y + 100.0, -790.0),
+                    ac_p,
+                    ac_r,
+                    &c_dr,
+                    16.2,
+                    &[],
+                    &out_dir.join("puget_sound_balloons_and_ferry.png"),
+                )
+                .expect("save puget_sound_balloons_and_ferry.png");
+            log::info!("Saved puget_sound_balloons_and_ferry.png");
+            renderer.set_ambient_world_actors(&[]);
+        }
+    }
+
+    // 2. aerial_refueling_closeup.png + aerial_refueling_rendezvous.gif (F-4 Phantom II closing in on tanker hose & drogue!)
+    let f4_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/F-4 Phantom/F-4.acf");
+    if f4_path.is_file() {
+        if let Ok(f4_acf) = AcfAircraft::from_file(&f4_path) {
+            let f4_dir = f4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f4_acf, &f4_dir);
+            let f4_dr = DataRefStore::new();
+            let base_tanker = Vec3::new(-600.0, 1280.0, -1800.0);
+            let tanker_rot = Quat::from_rotation_y(-0.28);
+            let fwd_t = (tanker_rot * Vec3::NEG_Z).normalize_or_zero();
+            let right_t = (tanker_rot * Vec3::X).normalize_or_zero();
+
+            // 2a. Hero close-up PNG right at drogue contact
+            let drogue_pt = base_tanker - fwd_t * 26.0 - Vec3::Y * 5.8;
+            let f4_contact = drogue_pt - fwd_t * 7.5 - Vec3::Y * 0.4;
+            renderer.set_traffic_aircraft(&[TrafficAircraftInstance {
+                position: base_tanker,
+                orientation: tanker_rot,
+                is_heavy: true,
+                livery_color: [0.58, 0.61, 0.64, 1.0],
+            }]);
+            let mut hose_lines = Vec::new();
+            append_aerial_refueling_hose(&mut hose_lines, base_tanker, tanker_rot);
+            let cam_ref = drogue_pt + right_t * 24.0 - fwd_t * 10.0 + Vec3::Y * 5.0;
+            renderer
+                .render_to_png(
+                    cam_ref,
+                    drogue_pt + fwd_t * 5.0 + Vec3::Y * 1.5,
+                    f4_contact,
+                    tanker_rot,
+                    &f4_dr,
+                    17.8,
+                    &hose_lines,
+                    &out_dir.join("aerial_refueling_closeup.png"),
+                )
+                .expect("save aerial_refueling_closeup.png");
+            log::info!("Saved aerial_refueling_closeup.png");
+
+            // 2b. 24-frame animated rendezvous GIF
+            let mut ref_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                let tk_p = base_tanker + fwd_t * (t * 260.0);
+                let dg_p = tk_p - fwd_t * 26.0 - Vec3::Y * 5.8;
+                let gap = (1.0 - t) * 18.0 + 7.2;
+                let f4_p = dg_p - fwd_t * gap - Vec3::Y * (0.4 + (1.0 - t) * 2.2);
+                renderer.set_traffic_aircraft(&[TrafficAircraftInstance {
+                    position: tk_p,
+                    orientation: tanker_rot,
+                    is_heavy: true,
+                    livery_color: [0.58, 0.61, 0.64, 1.0],
+                }]);
+                let mut lines = Vec::new();
+                append_aerial_refueling_hose(&mut lines, tk_p, tanker_rot);
+                let cam_a = dg_p + right_t * 26.0 - fwd_t * 12.0 + Vec3::Y * 5.5;
+                let rgba = renderer
+                    .render_to_rgba(cam_a, dg_p + fwd_t * 4.0 + Vec3::Y * 1.2, f4_p, tanker_rot, &f4_dr, 17.8, &lines)
+                    .expect("render aerial_refueling_rendezvous frame");
+                ref_frames.push(rgba);
+            }
+            renderer.set_traffic_aircraft(&[]);
+            save_animated_gif(
+                &ref_frames,
+                1600,
+                900,
+                720,
+                405,
+                90,
+                &out_dir.join("aerial_refueling_rendezvous.gif"),
+            )
+            .expect("save aerial_refueling_rendezvous.gif");
+            log::info!("Saved aerial_refueling_rendezvous.gif (24 frames)");
+        }
+    }
+
+    // 3. cl415_wildfire_water_drop.gif (24 frames: CL-415 swooping over blazing 3D wildfire & dropping water curtain!)
+    let cl_path = app
+        .xplane_dir
+        .join("Aircraft/Seaplanes/Bombardier Canadair CL-415/CL415v8.acf");
+    if cl_path.is_file() {
+        if let Ok(cl_acf) = AcfAircraft::from_file(&cl_path) {
+            let cl_dir = cl_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&cl_acf, &cl_dir);
+            let mut cl_dr = DataRefStore::new();
+            cl_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+            cl_dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+            let fire_center = Vec3::new(380.0, 2.0, -320.0);
+            let fwd_c = Vec3::NEG_Z;
+            let mut wf_frames = Vec::with_capacity(24);
+            renderer.particles.items.clear();
+            // Pre-seed wildfire smoke column
+            for _ in 0..8 {
+                renderer.particles.spawn_wildfire(fire_center);
+                renderer.particles.step(0.15);
+            }
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                let ac_p = fire_center + Vec3::new(0.0, 28.0 + (t - 0.5).abs() * 14.0, 140.0 - t * 280.0);
+                let ac_r = Quat::from_rotation_x(if t > 0.55 { 0.14 } else { -0.06 });
+                if fi < 16 {
+                    renderer.particles.spawn_wildfire(fire_center);
+                }
+                if (7..=16).contains(&fi) {
+                    renderer
+                        .particles
+                        .spawn_water_bomb_drop(ac_p - Vec3::Y * 1.2, fwd_c * 55.0);
+                }
+                renderer.particles.step(0.09);
+                let cam_w = fire_center + Vec3::new(58.0, 26.0, 52.0);
+                let rgba = renderer
+                    .render_to_rgba(cam_w, fire_center + Vec3::Y * 14.0, ac_p, ac_r, &cl_dr, 16.4, &[])
+                    .expect("render cl415_wildfire_water_drop frame");
+                wf_frames.push(rgba);
+            }
+            save_animated_gif(
+                &wf_frames,
+                1600,
+                900,
+                720,
+                405,
+                90,
+                &out_dir.join("cl415_wildfire_water_drop.gif"),
+            )
+            .expect("save cl415_wildfire_water_drop.gif");
+            log::info!("Saved cl415_wildfire_water_drop.gif (24 frames)");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -7161,7 +7387,12 @@ fn main() {
     let showcase_v52_dir = cli.capture_showcase_v52.clone();
     let showcase_v54_dir = cli.capture_showcase_v54.clone();
     let showcase_v56_dir = cli.capture_showcase_v56.clone();
+    let showcase_v58_dir = cli.capture_showcase_v58.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v58_dir {
+        capture_showcase_v58(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v56_dir {
         capture_showcase_v56(app, &dir);
         return;

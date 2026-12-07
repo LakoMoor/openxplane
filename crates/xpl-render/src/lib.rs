@@ -175,6 +175,7 @@ pub struct SceneRenderer {
     /// Batched shaded 3D meshes for AI, VATSIM, Multiplayer & XPLM 3.0 traffic aircraft
     traffic_mesh: Option<GpuMesh>,
     ground_services_mesh: Option<GpuMesh>,
+    ambient_actors_mesh: Option<GpuMesh>,
     road_segments: Vec<(Vec3, Vec3)>,
     /// HDR nav & beacon light halos for active 3D traffic aircraft
     traffic_lights: Vec<(Vec3, f32, [f32; 4])>,
@@ -322,6 +323,47 @@ impl ParticleSystem {
                 age: 0.0,
                 max_age: 2.2,
                 color: [0.95, 0.97, 1.0, 0.68],
+            });
+        }
+    }
+
+    /// Spawn a blazing 3D hillside forest fire (orange flame tongues + towering dark smoke column).
+    pub fn spawn_wildfire(&mut self, center: Vec3) {
+        for k in 0..3 {
+            let ox = (k as f32 - 1.0) * 7.5;
+            self.push(Particle {
+                pos: center + Vec3::new(ox, 1.5, (k as f32 - 1.0) * 4.5),
+                vel: Vec3::new(0.8, 4.5 + k as f32 * 0.9, 0.5),
+                size_m: 4.2,
+                growth_mps: 2.2,
+                age: 0.0,
+                max_age: 0.9,
+                color: [1.0, 0.38, 0.05, 0.92],
+            });
+            self.push(Particle {
+                pos: center + Vec3::new(ox * 0.8, 5.5, (k as f32 - 1.0) * 3.5),
+                vel: Vec3::new(1.8, 8.5 + k as f32 * 1.4, 1.2),
+                size_m: 6.5,
+                growth_mps: 5.5,
+                age: 0.0,
+                max_age: 3.8,
+                color: [0.18, 0.17, 0.17, 0.72],
+            });
+        }
+    }
+
+    /// Spawn a cascading 3D water-bomber fire-retardant drop curtain (CL-415).
+    pub fn spawn_water_bomb_drop(&mut self, pos: Vec3, vel: Vec3) {
+        for k in 0..6 {
+            let off = (k as f32 - 2.5) * 1.1;
+            self.push(Particle {
+                pos: pos + Vec3::new(off, -1.2, off * 0.5),
+                vel: vel * 0.45 + Vec3::new(off * 1.2, -9.5 - (k % 3) as f32 * 1.5, 0.0),
+                size_m: 2.4,
+                growth_mps: 4.2,
+                age: 0.0,
+                max_age: 2.2,
+                color: [0.92, 0.97, 1.0, 0.78],
             });
         }
     }
@@ -848,6 +890,7 @@ impl SceneRenderer {
             fov_deg: 58.0,
             traffic_mesh: None,
             ground_services_mesh: None,
+            ambient_actors_mesh: None,
             road_segments: Vec::new(),
             traffic_lights: Vec::new(),
         }
@@ -1243,6 +1286,25 @@ impl SceneRenderer {
             time_of_day_hours,
             time_sec,
         );
+    }
+
+    /// Update 3D ambient world actors (drifting Hot-Air Balloons & Puget Sound Ferries).
+    pub fn set_ambient_world_actors(&mut self, actors: &[AmbientWorldActor]) {
+        if actors.is_empty() {
+            self.ambient_actors_mesh = None;
+            return;
+        }
+        let (verts, idxs) = build_ambient_actors_geometry(actors);
+        if verts.is_empty() {
+            self.ambient_actors_mesh = None;
+        } else {
+            self.ambient_actors_mesh = Some(self.upload_mesh(
+                &verts,
+                &idxs,
+                self.white_texture_bg.clone(),
+                false,
+            ));
+        }
     }
 
     /// Update 3D Ground Service Vehicles (Pushback Tug, Articulated Jetway, GPU Cart) around the aircraft.
@@ -2858,6 +2920,7 @@ impl SceneRenderer {
                     &self.windsock_mesh,
                     &self.traffic_mesh,
                     &self.ground_services_mesh,
+                    &self.ambient_actors_mesh,
                 ] {
                     if let Some(m) = opt_mesh.as_ref() {
                         rpass.set_pipeline(&self.opaque_pipeline);
@@ -4174,6 +4237,121 @@ pub fn append_alsf2_approach_lights(
     }
 }
 
+/// Draw a flexible 3D aerial-refueling hose + red/white drogue basket trailing behind a tanker.
+pub fn append_aerial_refueling_hose(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    tanker_pos: Vec3,
+    tanker_rot: Quat,
+) {
+    let fwd = (tanker_rot * Vec3::NEG_Z).normalize_or_zero();
+    let right = (tanker_rot * Vec3::X).normalize_or_zero();
+    let up = (tanker_rot * Vec3::Y).normalize_or_zero();
+    let start = tanker_pos - fwd * 10.0 - up * 1.2;
+    let end = tanker_pos - fwd * 26.0 - up * 5.8;
+    let hose_col = [0.22, 0.24, 0.26, 1.0];
+    let orange = [1.0, 0.42, 0.08, 1.0];
+    let white = [0.96, 0.97, 0.99, 1.0];
+
+    let segs = 12usize;
+    let mut prev = start;
+    for i in 1..=segs {
+        let t = i as f32 / segs as f32;
+        let sag = 4.0 * t * (1.0 - t) * 1.4;
+        let cur = start.lerp(end, t) - up * sag;
+        lines.push((prev, cur, hose_col));
+        prev = cur;
+    }
+    // Conical drogue basket ribs at `end`
+    let r = 0.85_f32;
+    for k in 0..8 {
+        let a0 = (k as f32) * std::f32::consts::TAU / 8.0;
+        let a1 = ((k + 1) as f32) * std::f32::consts::TAU / 8.0;
+        let rim0 = end - fwd * 1.4 + (right * a0.cos() + up * a0.sin()) * r;
+        let rim1 = end - fwd * 1.4 + (right * a1.cos() + up * a1.sin()) * r;
+        let col = if k % 2 == 0 { orange } else { white };
+        lines.push((end, rim0, col));
+        lines.push((rim0, rim1, col));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmbientWorldActorKind {
+    HotAirBalloon,
+    FerryShip,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AmbientWorldActor {
+    pub kind: AmbientWorldActorKind,
+    pub position: Vec3,
+    pub yaw_rad: f32,
+    pub primary_color: [f32; 4],
+}
+
+fn build_ambient_actors_geometry(actors: &[AmbientWorldActor]) -> (Vec<Vertex>, Vec<u32>) {
+    let mut verts = Vec::new();
+    let mut idxs = Vec::new();
+
+    let mut add_box = |center: Vec3, rot: Quat, half: Vec3, col: [f32; 4]| {
+        let corners = [
+            Vec3::new(-half.x, -half.y, -half.z),
+            Vec3::new(half.x, -half.y, -half.z),
+            Vec3::new(half.x, half.y, -half.z),
+            Vec3::new(-half.x, half.y, -half.z),
+            Vec3::new(-half.x, -half.y, half.z),
+            Vec3::new(half.x, -half.y, half.z),
+            Vec3::new(half.x, half.y, half.z),
+            Vec3::new(-half.x, half.y, half.z),
+        ];
+        let faces: [([usize; 4], Vec3); 6] = [
+            ([0, 1, 2, 3], Vec3::NEG_Z),
+            ([5, 4, 7, 6], Vec3::Z),
+            ([4, 0, 3, 7], Vec3::NEG_X),
+            ([1, 5, 6, 2], Vec3::X),
+            ([3, 2, 6, 7], Vec3::Y),
+            ([4, 5, 1, 0], Vec3::NEG_Y),
+        ];
+        for (idx4, n_loc) in faces {
+            let nw = (rot * n_loc).normalize_or_zero();
+            let vbase = verts.len() as u32;
+            for &ci in &idx4 {
+                verts.push(Vertex {
+                    position: (center + rot * corners[ci]).to_array(),
+                    normal: nw.to_array(),
+                    uv: [0.5, 0.5],
+                    color: col,
+                });
+            }
+            idxs.extend_from_slice(&[vbase, vbase + 1, vbase + 2, vbase, vbase + 2, vbase + 3]);
+        }
+    };
+
+    for a in actors {
+        let rot = Quat::from_rotation_y(a.yaw_rad);
+        match a.kind {
+            AmbientWorldActorKind::HotAirBalloon => {
+                // Multi-tiered colorful hot-air balloon envelope + wicker basket + burner flame
+                let alt_col = [0.98, 0.96, 0.92, 1.0];
+                add_box(a.position + Vec3::Y * 14.0, rot, Vec3::new(7.5, 5.5, 7.5), a.primary_color);
+                add_box(a.position + Vec3::Y * 20.5, rot, Vec3::new(5.6, 2.8, 5.6), alt_col);
+                add_box(a.position + Vec3::Y * 8.0, rot, Vec3::new(5.2, 3.2, 5.2), alt_col);
+                add_box(a.position + Vec3::Y * 4.5, rot, Vec3::new(2.8, 1.8, 2.8), a.primary_color);
+                add_box(a.position + Vec3::Y * 2.2, rot, Vec3::new(0.7, 0.9, 0.7), [1.0, 0.62, 0.12, 1.0]); // flame
+                add_box(a.position, rot, Vec3::new(1.3, 1.1, 1.3), [0.55, 0.36, 0.18, 1.0]); // basket
+            }
+            AmbientWorldActorKind::FerryShip => {
+                // Washington State Ferry on Puget Sound (green trim + white superstructure + twin pilot houses)
+                add_box(a.position + Vec3::Y * 2.5, rot, Vec3::new(11.0, 3.0, 48.0), [0.94, 0.96, 0.98, 1.0]);
+                add_box(a.position + Vec3::Y * 5.8, rot, Vec3::new(10.5, 0.9, 46.0), [0.10, 0.52, 0.28, 1.0]);
+                add_box(a.position + Vec3::Y * 9.5, rot, Vec3::new(9.0, 3.2, 34.0), [0.96, 0.97, 0.99, 1.0]);
+                add_box(a.position + Vec3::Y * 14.2, rot, Vec3::new(5.5, 2.0, 12.0), [0.96, 0.97, 0.99, 1.0]);
+            }
+        }
+    }
+
+    (verts, idxs)
+}
+
 /// Draw rotating 3D dual-beam (green + white) airport beacons (`apt.dat` row `18`) and
 /// synchronized pulsing red FAA obstruction strobes on surrounding high-rise towers at dusk/night.
 pub fn append_airport_beacon_and_obstruction_lights(
@@ -5040,5 +5218,34 @@ mod particle_tests {
         assert_eq!(lines.len(), 18);
         // Midpoint of catenary rope must sag below straight chord midpoint (60m)
         assert!(lines[8].1.y < 59.0, "Glider tow rope midpoint should exhibit realistic catenary sag");
+    }
+
+    #[test]
+    fn wildfire_and_water_bomb_drop_particles() {
+        let mut ps = ParticleSystem::default();
+        ps.spawn_wildfire(Vec3::new(200.0, 10.0, -300.0));
+        assert_eq!(ps.items.len(), 6);
+        ps.spawn_water_bomb_drop(Vec3::new(200.0, 40.0, -300.0), Vec3::new(0.0, 0.0, -50.0));
+        assert_eq!(ps.items.len(), 12);
+    }
+
+    #[test]
+    fn ambient_balloons_and_ferry_build_valid_geometry() {
+        let actors = vec![
+            AmbientWorldActor {
+                kind: AmbientWorldActorKind::HotAirBalloon,
+                position: Vec3::new(300.0, 180.0, -400.0),
+                yaw_rad: 0.4,
+                primary_color: [0.92, 0.22, 0.18, 1.0],
+            },
+            AmbientWorldActor {
+                kind: AmbientWorldActorKind::FerryShip,
+                position: Vec3::new(-4200.0, -130.0, -400.0),
+                yaw_rad: 0.0,
+                primary_color: [0.10, 0.52, 0.28, 1.0],
+            },
+        ];
+        let (v, i) = build_ambient_actors_geometry(&actors);
+        assert!(v.len() >= 200 && i.len() >= 300, "expected full 3D balloon + ferry geometry");
     }
 }

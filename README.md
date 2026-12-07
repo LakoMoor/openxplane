@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-106%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-110%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| F-4 Phantom II Air-to-Air Refueling (GIF, `v5.8.0`) | CL-415 Wildfire Water-Bomb Drop (GIF, `v5.8.0`) |
+| :---: | :---: |
+| ![Aerial Refueling Rendezvous GIF](docs/assets/screenshots/aerial_refueling_rendezvous.gif) | ![CL-415 Wildfire Water Drop GIF](docs/assets/screenshots/cl415_wildfire_water_drop.gif) |
+| *Flexible 3D refueling hose, orange/white drogue basket & live fuel transfer* | *Blazing 3D hillside wildfire + CL-415 cascading 3D water-retardant drop curtain* |
+
+| Air-to-Air Refueling Drogue Contact (`v5.8.0`) | Puget Sound 3D Hot-Air Balloons & Ferry (`v5.8.0`) |
+| :---: | :---: |
+| ![Aerial Refueling Closeup](docs/assets/screenshots/aerial_refueling_closeup.png) | ![Puget Sound Balloons & Ferry](docs/assets/screenshots/puget_sound_balloons_and_ferry.png) |
+| *F-4 Phantom II (`VF-161`) plugged into tanker drogue basket at golden sunset* | *Drifting colorful 3D Hot-Air Balloons, Puget Sound water & Cessna 172SP* |
 
 | B747-400 Engine #2 Fire & 3D Smoke Plume (GIF) | F-4 Phantom II Carrier Steam Catapult Launch (GIF) |
 | :---: | :---: |
@@ -172,7 +182,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v5.6.0` — 106/106 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v5.8.0` — 110/110 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -239,7 +249,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 106 workspace unit & integration tests
+# Run all 110 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

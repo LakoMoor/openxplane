@@ -256,6 +256,49 @@ pub struct TcasAlert {
     pub advisory: String,
 }
 
+/// 1:1 X-Plane Air-to-Air Refueling Tanker rendezvous & fuel-transfer state.
+#[derive(Debug, Clone)]
+pub struct AerialTankerState {
+    pub position_m: Vec3,
+    pub orientation: Quat,
+    pub speed_mps: f32,
+    pub connected: bool,
+    pub fuel_transferred_kg: f32,
+}
+
+impl AerialTankerState {
+    pub fn ahead_of(own_pos: Vec3, own_rot: Quat, speed_mps: f32) -> Self {
+        let fwd = (own_rot * Vec3::NEG_Z).normalize_or_zero();
+        Self {
+            position_m: own_pos + fwd * 85.0 + Vec3::Y * 12.0,
+            orientation: own_rot,
+            speed_mps: speed_mps.max(90.0),
+            connected: false,
+            fuel_transferred_kg: 0.0,
+        }
+    }
+
+    /// World position of the trailing refueling drogue basket (`24m` aft, `5.5m` below tail).
+    pub fn drogue_pos(&self) -> Vec3 {
+        let fwd = (self.orientation * Vec3::NEG_Z).normalize_or_zero();
+        self.position_m - fwd * 24.0 - Vec3::Y * 5.5
+    }
+
+    /// Advance tanker and transfer fuel (`45 kg/s`) whenever `own_pos` is within `12m` of the drogue.
+    pub fn step(&mut self, dt: f32, own_pos: Vec3, own_fuel_kg: &mut f32, fuel_max_kg: f32) -> bool {
+        let fwd = (self.orientation * Vec3::NEG_Z).normalize_or_zero();
+        self.position_m += fwd * (self.speed_mps * dt);
+        let dist = (own_pos - self.drogue_pos()).length();
+        self.connected = dist <= 12.0;
+        if self.connected && *own_fuel_kg < fuel_max_kg {
+            let xfer = (45.0 * dt).min(fuel_max_kg - *own_fuel_kg);
+            *own_fuel_kg += xfer;
+            self.fuel_transferred_kg += xfer;
+        }
+        self.connected
+    }
+}
+
 fn update_ai_pose(ac: &mut AiAircraft) {
     let x = ac.orbit_center.x + ac.phase_rad.cos() * ac.orbit_radius_m;
     let z = ac.orbit_center.z + ac.phase_rad.sin() * ac.orbit_radius_m;
@@ -287,5 +330,15 @@ mod tests {
             g_desc.descending,
             g_desc.required_vs_fpm
         );
+    }
+
+    #[test]
+    fn aerial_refueling_tanker_contact_transfers_fuel() {
+        let mut tanker = AerialTankerState::ahead_of(Vec3::new(0.0, 4000.0, 0.0), Quat::IDENTITY, 130.0);
+        let mut fuel = 1200.0_f32;
+        let probe_pos = tanker.drogue_pos() + Vec3::new(0.0, 0.0, -2.0);
+        let connected = tanker.step(1.0, probe_pos + Vec3::new(0.0, 0.0, -130.0), &mut fuel, 5000.0);
+        assert!(connected, "Probe inside 12m envelope must achieve drogue contact");
+        assert!(fuel > 1240.0 && tanker.fuel_transferred_kg > 40.0);
     }
 }
