@@ -2,6 +2,21 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [6.2.0] - 2026-12-07 (GPU Aurora Borealis & Rainbows, Air-Drop / SCA Piggyback Separation, 3D Bird-Strike Flocks & XPLM 3.0 Map/FMS C-ABI — 118/118 Tests)
+
+### Added & Improved
+- **Procedural GPU Aurora Borealis & Rain Rainbow (`xpl-render/src/shader.wgsl`, `xpl-render`)**:
+  - Wired `SceneRenderer::aurora_intensity` into `weather_fx.w` to render animated emerald-green & violet night Aurora Borealis curtains in `fs_sky`.
+  - Added physical 42° antisolar 7-band GPU Rain Rainbow arc when raining with sun above horizon.
+- **Air-Drop / SCA Piggyback Separation & 8-Engine Jet Exhaust (`xpl-fdm`, `xpl-render`)**:
+  - Added `AirDropState` (`attach_to_carrier`, `release_from_carrier`, `sim/flightmodel/position/airdrop_attached`, `sim/flightmodel/position/airdrop_sep_m`), `AmbientWorldActorKind::ShuttleOrbiter`, and `ParticleSystem::spawn_jet_exhaust_smoke` (+1 test `airdrop_sca_piggyback_separation_physics`).
+- **3D Bird-Strike Flock Hazard & Engine Ingestion (`xpl-fdm`, `xpl-render`)**:
+  - Added `BirdFlockHazard` (`check_bird_strike` -> engine ingestion failure + `sim/operation/failures/rel_bird_strike`) and `append_bird_flock_mesh` animated flapping 3D V-wing gulls/geese (+2 tests `bird_strike_triggers_engine_failure_dataref`, `bird_flock_and_jet_exhaust_particles`).
+- **XPLM 3.0 Map Layer & FMS Entry Read/Write C-ABI (`xpl-xplm`)**:
+  - Exported `XPLMGetFMSEntryInfo`, `XPLMSetFMSEntryInfo`, `XPLMSetFMSEntryLatLon`, `XPLMClearFMSEntry`, `XPLMCreateMapLayer`, `XPLMDestroyMapLayer`, `XPLMMapExists`, `XPLMMapProject`, `XPLMMapUnproject` (+1 test `xplm_map_layer_and_fms_entry_rw_c_abi` — **118/118 workspace tests passing!**).
+- **Metal GPU Visual Showcase (`--capture-showcase-v62`)**:
+  - Captured and published `aurora_borealis_kingair_night.png`, `b52_nasa_8engine_climb.gif`, `shuttle_sca_747_separation.gif`, and `ksea_bird_flock_rainbow_c130.png`.
+
 ## [6.0.0] - 2026-12-07 (3D Offshore Oil Rig Helipad, Space Shuttle Re-Entry Plasma & XPLM Messaging/KeySniffer/FMS — 114/114 Tests)
 
 ### Added & Improved

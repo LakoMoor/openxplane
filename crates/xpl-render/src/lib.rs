@@ -160,6 +160,8 @@ pub struct SceneRenderer {
     pub precipitation: f32,
     pub lightning_flash: f32,
     pub wiper_angle_rad: f32,
+    /// Procedural Night Aurora Borealis curtain intensity (`0.0..1.0`, mapped to `weather_fx.w`).
+    pub aurora_intensity: f32,
     airport_beacons: Vec<Vec3>,
     frame_time_sec: f32,
     model_buffer: wgpu::Buffer,
@@ -402,6 +404,19 @@ impl ParticleSystem {
                 color: col,
             });
         }
+    }
+
+    /// Spawn classic dark turbojet exhaust smoke trail (e.g. 8-engine B-52G NASA climb).
+    pub fn spawn_jet_exhaust_smoke(&mut self, nozzle_pos: Vec3, fwd: Vec3) {
+        self.push(Particle {
+            pos: nozzle_pos,
+            vel: -fwd * 18.0 + Vec3::Y * 0.8,
+            size_m: 1.5,
+            growth_mps: 3.2,
+            age: 0.0,
+            max_age: 2.2,
+            color: [0.16, 0.16, 0.18, 0.62],
+        });
     }
 
     fn push(&mut self, p: Particle) {
@@ -903,6 +918,7 @@ impl SceneRenderer {
             precipitation: 0.0,
             lightning_flash: 0.0,
             wiper_angle_rad: 0.0,
+            aurora_intensity: 0.0,
             airport_beacons: Vec::new(),
             frame_time_sec: 0.0,
             model_buffer,
@@ -2574,7 +2590,7 @@ impl SceneRenderer {
                 self.precipitation,
                 self.lightning_flash,
                 self.wiper_angle_rad,
-                0.0,
+                self.aurora_intensity,
             ],
         };
         self.queue
@@ -4400,6 +4416,8 @@ pub fn append_aerial_refueling_hose(
 pub enum AmbientWorldActorKind {
     HotAirBalloon,
     FerryShip,
+    BirdFlock,
+    ShuttleOrbiter,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -4468,10 +4486,83 @@ fn build_ambient_actors_geometry(actors: &[AmbientWorldActor]) -> (Vec<Vertex>, 
                 add_box(a.position + Vec3::Y * 9.5, rot, Vec3::new(9.0, 3.2, 34.0), [0.96, 0.97, 0.99, 1.0]);
                 add_box(a.position + Vec3::Y * 14.2, rot, Vec3::new(5.5, 2.0, 12.0), [0.96, 0.97, 0.99, 1.0]);
             }
+            AmbientWorldActorKind::BirdFlock => {}
+            AmbientWorldActorKind::ShuttleOrbiter => {
+                // High-detail NASA Space Shuttle Orbiter for B747-100 SCA piggyback separation
+                let white = [0.95, 0.96, 0.97, 1.0];
+                let tps_black = [0.12, 0.13, 0.15, 1.0];
+                // Main fuselage + black thermal protection belly
+                add_box(a.position + rot * Vec3::new(0.0, 1.2, 0.0), rot, Vec3::new(2.7, 2.1, 14.5), white);
+                add_box(a.position + rot * Vec3::new(0.0, -0.7, 0.0), rot, Vec3::new(2.75, 0.45, 14.2), tps_black);
+                // Nose cone (black RCC cap)
+                add_box(a.position + rot * Vec3::new(0.0, 0.7, -16.8), rot, Vec3::new(1.4, 1.2, 2.6), tps_black);
+                // Double-delta wings (white top, black leading edge & TPS underside)
+                add_box(a.position + rot * Vec3::new(0.0, -0.2, 4.5), rot, Vec3::new(11.8, 0.45, 5.2), white);
+                add_box(a.position + rot * Vec3::new(0.0, -0.65, 4.5), rot, Vec3::new(11.6, 0.25, 5.0), tps_black);
+                add_box(a.position + rot * Vec3::new(0.0, -0.2, -2.5), rot, Vec3::new(6.8, 0.40, 4.2), white);
+                // Tall vertical tail stabilizer + twin OMS engine pods
+                add_box(a.position + rot * Vec3::new(0.0, 5.8, 12.2), rot, Vec3::new(0.45, 4.6, 3.4), white);
+                add_box(a.position + rot * Vec3::new(-2.4, 2.6, 13.5), rot, Vec3::new(1.1, 1.1, 2.4), white);
+                add_box(a.position + rot * Vec3::new(2.4, 2.6, 13.5), rot, Vec3::new(1.1, 1.1, 2.4), white);
+            }
+        }
+    }
+    for a in actors {
+        if a.kind == AmbientWorldActorKind::BirdFlock {
+            append_bird_flock_mesh(&mut verts, &mut idxs, a.position, a.yaw_rad, 18);
         }
     }
 
     (verts, idxs)
+}
+
+/// Append an animated flapping 3D V-wing bird flock (gulls/geese hazard near KSEA / Puget Sound).
+pub fn append_bird_flock_mesh(
+    verts: &mut Vec<Vertex>,
+    idxs: &mut Vec<u32>,
+    center: Vec3,
+    time_sec: f32,
+    count: usize,
+) {
+    let body_col = [0.92, 0.93, 0.95, 1.0];
+    let wing_tip_col = [0.22, 0.24, 0.28, 1.0];
+    for b in 0..count {
+        let fb = b as f32;
+        let angle = fb * 0.62 + time_sec * 0.45;
+        let rad = 6.0 + (fb * 2.3).sin().abs() * 14.0;
+        let pos = center
+            + Vec3::new(
+                angle.cos() * rad,
+                (fb * 1.7 + time_sec * 1.2).sin() * 4.5,
+                angle.sin() * rad,
+            );
+        let flap = (time_sec * 8.5 + fb * 1.3).sin() * 0.55;
+        let base_idx = verts.len() as u32;
+        let p_c = pos;
+        let p_nose = pos + Vec3::new(0.0, 0.0, -0.75);
+        let p_l = pos + Vec3::new(-1.35, flap, 0.25);
+        let p_r = pos + Vec3::new(1.35, flap, 0.25);
+        for (p, c) in [
+            (p_c, body_col),
+            (p_nose, body_col),
+            (p_l, wing_tip_col),
+            (p_r, wing_tip_col),
+        ] {
+            verts.push(Vertex {
+                position: p.to_array(),
+                normal: [0.0, 1.0, 0.0],
+                uv: [0.0, 0.0],
+                color: c,
+            });
+        }
+        // Left & right double-sided wings
+        idxs.extend_from_slice(&[
+            base_idx, base_idx + 1, base_idx + 2,
+            base_idx, base_idx + 2, base_idx + 1,
+            base_idx, base_idx + 3, base_idx + 1,
+            base_idx, base_idx + 1, base_idx + 3,
+        ]);
+    }
 }
 
 /// Draw rotating 3D dual-beam (green + white) airport beacons (`apt.dat` row `18`) and
@@ -5386,5 +5477,17 @@ mod particle_tests {
         let mut ps = ParticleSystem::default();
         ps.spawn_reentry_plasma(Vec3::new(0.0, 22_000.0, 0.0), Vec3::NEG_Z);
         assert_eq!(ps.items.len(), 5);
+    }
+
+    #[test]
+    fn bird_flock_and_jet_exhaust_particles() {
+        let mut v = Vec::new();
+        let mut i = Vec::new();
+        append_bird_flock_mesh(&mut v, &mut i, Vec3::new(0.0, 80.0, -200.0), 1.5, 12);
+        assert_eq!(v.len(), 48);
+        assert_eq!(i.len(), 144);
+        let mut ps = ParticleSystem::default();
+        ps.spawn_jet_exhaust_smoke(Vec3::new(0.0, 200.0, 0.0), Vec3::NEG_Z);
+        assert_eq!(ps.items.len(), 1);
     }
 }

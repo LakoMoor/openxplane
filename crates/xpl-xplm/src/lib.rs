@@ -270,9 +270,32 @@ pub extern "C" fn XPLMGetLanguage() -> c_int {
     1 // xplm_Language_English
 }
 
+#[derive(Debug, Clone)]
+struct XplmFmsEntry {
+    nav_type: c_int,
+    id: String,
+    nav_ref: c_int,
+    altitude_ft: c_int,
+    lat: f32,
+    lon: f32,
+}
+
+static FMS_ENTRIES: OnceLock<Mutex<Vec<XplmFmsEntry>>> = OnceLock::new();
+
+fn fms_entries() -> &'static Mutex<Vec<XplmFmsEntry>> {
+    FMS_ENTRIES.get_or_init(|| {
+        Mutex::new(vec![
+            XplmFmsEntry { nav_type: 1, id: "KSEA".to_string(), nav_ref: 0, altitude_ft: 433, lat: 47.449, lon: -122.309 },
+            XplmFmsEntry { nav_type: 512, id: "SEA".to_string(), nav_ref: 1, altitude_ft: 5000, lat: 47.435, lon: -122.310 },
+            XplmFmsEntry { nav_type: 512, id: "PAE".to_string(), nav_ref: 2, altitude_ft: 10000, lat: 47.920, lon: -122.278 },
+            XplmFmsEntry { nav_type: 1, id: "KPDX".to_string(), nav_ref: 3, altitude_ft: 31, lat: 45.589, lon: -122.597 },
+        ])
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn XPLMCountFMSEntries() -> c_int {
-    4
+    fms_entries().lock().map(|v| v.len() as c_int).unwrap_or(0)
 }
 
 #[no_mangle]
@@ -283,6 +306,148 @@ pub extern "C" fn XPLMGetDisplayedFMSEntry() -> c_int {
 #[no_mangle]
 pub extern "C" fn XPLMGetDestinationFMSEntry() -> c_int {
     1
+}
+
+/// XPLM Navigation `XPLMGetFMSEntryInfo` — reads FMS waypoint metadata, altitude, and lat/lon.
+///
+/// # Safety
+/// Non-null output pointers must be valid and writable.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMGetFMSEntryInfo(
+    in_index: c_int,
+    out_type: *mut c_int,
+    out_id: *mut c_char,
+    out_ref: *mut c_int,
+    out_altitude: *mut c_int,
+    out_lat: *mut f32,
+    out_lon: *mut f32,
+) {
+    let Ok(list) = fms_entries().lock() else { return };
+    let Some(entry) = list.get(in_index as usize) else { return };
+    if !out_type.is_null() { *out_type = entry.nav_type; }
+    if !out_ref.is_null() { *out_ref = entry.nav_ref; }
+    if !out_altitude.is_null() { *out_altitude = entry.altitude_ft; }
+    if !out_lat.is_null() { *out_lat = entry.lat; }
+    if !out_lon.is_null() { *out_lon = entry.lon; }
+    if !out_id.is_null() {
+        let bytes = entry.id.as_bytes();
+        let n = bytes.len().min(31);
+        std::ptr::copy_nonoverlapping(bytes.as_ptr() as *const c_char, out_id, n);
+        *out_id.add(n) = 0;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMSetFMSEntryInfo(in_index: c_int, in_ref: c_int, in_altitude: c_int) {
+    if let Ok(mut list) = fms_entries().lock() {
+        let idx = in_index.max(0) as usize;
+        if idx >= list.len() {
+            list.resize(
+                idx + 1,
+                XplmFmsEntry { nav_type: 2048, id: "WPT".to_string(), nav_ref: in_ref, altitude_ft: in_altitude, lat: 47.45, lon: -122.31 },
+            );
+        } else {
+            list[idx].nav_ref = in_ref;
+            list[idx].altitude_ft = in_altitude;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMSetFMSEntryLatLon(in_index: c_int, in_lat: f32, in_lon: f32, in_altitude: c_int) {
+    if let Ok(mut list) = fms_entries().lock() {
+        let idx = in_index.max(0) as usize;
+        if idx >= list.len() {
+            list.resize(
+                idx + 1,
+                XplmFmsEntry { nav_type: 2048, id: "LATLON".to_string(), nav_ref: -1, altitude_ft: in_altitude, lat: in_lat, lon: in_lon },
+            );
+        } else {
+            list[idx].nav_type = 2048;
+            list[idx].id = "LATLON".to_string();
+            list[idx].lat = in_lat;
+            list[idx].lon = in_lon;
+            list[idx].altitude_ft = in_altitude;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMClearFMSEntry(in_index: c_int) {
+    if let Ok(mut list) = fms_entries().lock() {
+        let idx = in_index as usize;
+        if idx < list.len() {
+            list.remove(idx);
+        }
+    }
+}
+
+pub type XPLMMapLayerID = *mut c_void;
+pub type XPLMMapProjectionID = *mut c_void;
+
+static NEXT_MAP_LAYER_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+#[no_mangle]
+pub extern "C" fn XPLMCreateMapLayer(_in_params: *const c_void) -> XPLMMapLayerID {
+    NEXT_MAP_LAYER_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst) as XPLMMapLayerID
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMDestroyMapLayer(in_layer: XPLMMapLayerID) -> c_int {
+    if in_layer.is_null() { 0 } else { 1 }
+}
+
+/// XPLM 3.0 `XPLMMapExists` — returns `1` for standard X-Plane map identifiers (`XPLM_MAP_USER_INTERFACE`, `XPLM_MAP_IOS`).
+///
+/// # Safety
+/// `in_map_identifier` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMMapExists(in_map_identifier: *const c_char) -> c_int {
+    if in_map_identifier.is_null() {
+        return 0;
+    }
+    let Ok(s) = CStr::from_ptr(in_map_identifier).to_str() else { return 0 };
+    if s == "XPLM_MAP_USER_INTERFACE" || s == "XPLM_MAP_IOS" { 1 } else { 0 }
+}
+
+/// XPLM 3.0 `XPLMMapProject` — projects WGS84 `(lat, lon)` into local ENU map coordinates `(x, y)` centered on KSEA.
+///
+/// # Safety
+/// `out_x` and `out_y` must be non-null writable pointers.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMMapProject(
+    _projection: XPLMMapProjectionID,
+    latitude: f64,
+    longitude: f64,
+    out_x: *mut f32,
+    out_y: *mut f32,
+) {
+    const ORIGIN_LAT: f64 = 47.449;
+    const ORIGIN_LON: f64 = -122.309;
+    let x = ((longitude - ORIGIN_LON) * 111_320.0 * ORIGIN_LAT.to_radians().cos()) as f32;
+    let y = ((latitude - ORIGIN_LAT) * 111_320.0) as f32;
+    if !out_x.is_null() { *out_x = x; }
+    if !out_y.is_null() { *out_y = y; }
+}
+
+/// XPLM 3.0 `XPLMMapUnproject` — inverse of `XPLMMapProject`.
+///
+/// # Safety
+/// `out_latitude` and `out_longitude` must be non-null writable pointers.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMMapUnproject(
+    _projection: XPLMMapProjectionID,
+    map_x: f32,
+    map_y: f32,
+    out_latitude: *mut f64,
+    out_longitude: *mut f64,
+) {
+    const ORIGIN_LAT: f64 = 47.449;
+    const ORIGIN_LON: f64 = -122.309;
+    let lat = ORIGIN_LAT + (map_y as f64) / 111_320.0;
+    let lon = ORIGIN_LON + (map_x as f64) / (111_320.0 * ORIGIN_LAT.to_radians().cos());
+    if !out_latitude.is_null() { *out_latitude = lat; }
+    if !out_longitude.is_null() { *out_longitude = lon; }
 }
 
 pub type XPLMFlightLoopID = *mut c_void;
@@ -2549,5 +2714,33 @@ mod tests {
         assert_eq!(XPLMUnregisterKeySniffer(std::ptr::null(), 1, std::ptr::null_mut()), 1);
         assert_eq!(XPLMGetLanguage(), 1);
         assert!(XPLMCountFMSEntries() >= 1 && XPLMGetDestinationFMSEntry() >= 0);
+    }
+
+    #[test]
+    fn xplm_map_layer_and_fms_entry_rw_c_abi() {
+        let map_id = CString::new("XPLM_MAP_USER_INTERFACE").unwrap();
+        assert_eq!(unsafe { XPLMMapExists(map_id.as_ptr()) }, 1);
+        let layer = XPLMCreateMapLayer(std::ptr::null());
+        assert!(!layer.is_null());
+        assert_eq!(XPLMDestroyMapLayer(layer), 1);
+
+        let (mut mx, mut my) = (0.0f32, 0.0f32);
+        let (mut lat, mut lon) = (0.0f64, 0.0f64);
+        unsafe {
+            XPLMMapProject(std::ptr::null_mut(), 47.55, -122.20, &mut mx, &mut my);
+            XPLMMapUnproject(std::ptr::null_mut(), mx, my, &mut lat, &mut lon);
+        }
+        assert!((lat - 47.55).abs() < 1e-3 && (lon - (-122.20)).abs() < 1e-3);
+
+        XPLMSetFMSEntryLatLon(4, 48.12, -122.45, 14000);
+        let (mut ty, mut nref, mut alt) = (0, 0, 0);
+        let (mut flt, mut fln) = (0.0f32, 0.0f32);
+        let mut id_buf = [0 as c_char; 32];
+        unsafe {
+            XPLMGetFMSEntryInfo(4, &mut ty, id_buf.as_mut_ptr(), &mut nref, &mut alt, &mut flt, &mut fln);
+        }
+        assert_eq!(alt, 14000);
+        assert!((flt - 48.12).abs() < 0.01 && (fln - (-122.45)).abs() < 0.01);
+        XPLMClearFMSEntry(4);
     }
 }

@@ -709,6 +709,71 @@ impl ReplayRecorder {
     }
 }
 
+/// X-Plane 10 Air-Drop / Space Shuttle Carrier Aircraft (SCA B747-100 / B-52G) piggyback separation state.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AirDropState {
+    pub attached: bool,
+    pub carrier_pos_m: Vec3,
+    pub separation_m: f32,
+    pub release_time_sec: f32,
+}
+
+impl AirDropState {
+    pub fn attach_to_carrier(&mut self, carrier_pos_m: Vec3) {
+        self.attached = true;
+        self.carrier_pos_m = carrier_pos_m;
+        self.separation_m = 0.0;
+        self.release_time_sec = 0.0;
+    }
+
+    /// Release payload from carrier struts and return initial relative separation velocity impulse (m/s).
+    pub fn release_from_carrier(&mut self, upward_piggyback: bool) -> Vec3 {
+        if !self.attached {
+            return Vec3::ZERO;
+        }
+        self.attached = false;
+        self.release_time_sec = 0.0;
+        if upward_piggyback {
+            Vec3::new(0.0, 4.5, 2.0)
+        } else {
+            Vec3::new(0.0, -3.2, 1.5)
+        }
+    }
+}
+
+/// X-Plane 10/11 3D Bird-Strike flock hazard & engine ingestion detector.
+#[derive(Debug, Clone, Copy)]
+pub struct BirdFlockHazard {
+    pub center_m: Vec3,
+    pub radius_m: f32,
+    pub strike_occurred: bool,
+}
+
+impl Default for BirdFlockHazard {
+    fn default() -> Self {
+        Self {
+            center_m: Vec3::new(-180.0, 95.0, -1450.0),
+            radius_m: 38.0,
+            strike_occurred: false,
+        }
+    }
+}
+
+impl BirdFlockHazard {
+    /// Check if aircraft intersects bird flock; if so, triggers engine #0 ingestion failure.
+    pub fn check_bird_strike(&mut self, ac_pos: Vec3, engine_failed: &mut [bool; 8]) -> bool {
+        if self.strike_occurred {
+            return true;
+        }
+        if ac_pos.distance(self.center_m) <= self.radius_m {
+            self.strike_occurred = true;
+            engine_failed[0] = true;
+            return true;
+        }
+        false
+    }
+}
+
 pub struct BladeElementFdm {
     pub aircraft_name: String,
     pub empty_plus_pilot_kg: f32,
@@ -751,6 +816,8 @@ pub struct BladeElementFdm {
     pub catapult_timer: f32,
     /// Airport pushback tug mode: 0 = off, -1 = straight back, -2 = tail left, -3 = tail right
     pub pushback_mode: i8,
+    pub airdrop: AirDropState,
+    pub bird_flock: BirdFlockHazard,
     last_flaps_cmd: f32,
     turb_phase: f32,
 }
@@ -1009,6 +1076,8 @@ impl BladeElementFdm {
             state,
             catapult_timer: 0.0,
             pushback_mode: 0,
+            airdrop: AirDropState::default(),
+            bird_flock: BirdFlockHazard::default(),
             last_flaps_cmd: 0.0,
             turb_phase: 0.0,
         }
@@ -2323,6 +2392,15 @@ impl BladeElementFdm {
         self.state.skin_temp_c =
             self.state.oat_c + self.state.mach * self.state.mach * rho_ratio * 38.0;
         dr.set("sim/flightmodel2/misc/skin_temp_c", self.state.skin_temp_c);
+        dr.set(
+            "sim/flightmodel/position/airdrop_attached",
+            if self.airdrop.attached { 1.0 } else { 0.0 },
+        );
+        dr.set("sim/flightmodel/position/airdrop_sep_m", self.airdrop.separation_m);
+        dr.set(
+            "sim/operation/failures/rel_bird_strike",
+            if self.bird_flock.strike_occurred { 6.0 } else { 0.0 },
+        );
         for (i, eng) in self.engines.iter().enumerate() {
             let on_fire = self.failures.engine_fire.get(i).copied().unwrap_or(false);
             let egt_display = if on_fire { eng.egt_c.max(980.0) } else { eng.egt_c };
@@ -3919,6 +3997,37 @@ mod tests {
             fdm.state.skin_temp_c
         );
         assert!((dr.get("sim/flightmodel2/misc/skin_temp_c") - fdm.state.skin_temp_c).abs() < 0.1);
+    }
+
+    #[test]
+    fn airdrop_sca_piggyback_separation_physics() {
+        let acf = AcfAircraft::parse("I\n1004 Version\nACF\nP acf/_num_engines 1\n").unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, Path::new("."), Path::new("."));
+        let mut dr = DataRefStore::new();
+        fdm.airdrop.attach_to_carrier(Vec3::new(0.0, 4500.0, -2000.0));
+        let ctrl = FlightControls::default();
+        fdm.publish_datarefs(&ctrl, &mut dr);
+        assert_eq!(dr.get("sim/flightmodel/position/airdrop_attached"), 1.0);
+        let impulse = fdm.airdrop.release_from_carrier(true);
+        assert!(impulse.y > 3.0 && !fdm.airdrop.attached);
+        fdm.airdrop.separation_m = 18.5;
+        fdm.publish_datarefs(&ctrl, &mut dr);
+        assert_eq!(dr.get("sim/flightmodel/position/airdrop_attached"), 0.0);
+        assert!((dr.get("sim/flightmodel/position/airdrop_sep_m") - 18.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn bird_strike_triggers_engine_failure_dataref() {
+        let acf = AcfAircraft::parse("I\n1004 Version\nACF\nP acf/_num_engines 2\n").unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, Path::new("."), Path::new("."));
+        let mut dr = DataRefStore::new();
+        let flock_pos = fdm.bird_flock.center_m;
+        assert!(!fdm.bird_flock.check_bird_strike(Vec3::ZERO, &mut fdm.failures.engine_failed));
+        assert!(fdm.bird_flock.check_bird_strike(flock_pos + Vec3::new(5.0, 0.0, 0.0), &mut fdm.failures.engine_failed));
+        assert!(fdm.failures.engine_failed[0]);
+        let ctrl = FlightControls::default();
+        fdm.publish_datarefs(&ctrl, &mut dr);
+        assert_eq!(dr.get("sim/operation/failures/rel_bird_strike"), 6.0);
     }
 }
 

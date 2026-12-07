@@ -95,6 +95,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v60: Option<PathBuf>,
 
+    /// Render the v6.2.0 showcase PNGs & animated GIFs headlessly to this directory and exit
+    #[arg(long)]
+    capture_showcase_v62: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -7573,6 +7577,213 @@ fn capture_showcase_v60(app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// Capture the v6.2.0 showcase:
+/// 1. `aurora_borealis_kingair_night.png` — King Air C90B under shimmering GPU Aurora Borealis & Full Moon
+/// 2. `b52_nasa_8engine_climb.gif` — 8-engine B-52G NASA climbing with 8 dark turbojet exhaust trails
+/// 3. `shuttle_sca_747_separation.gif` — B747-100 NASA SCA & Space Shuttle Orbiter mid-air separation
+/// 4. `ksea_bird_flock_rainbow_c130.png` — C-130 Hercules approaching KSEA through rain with GPU Rainbow & 3D Bird Flock
+fn capture_showcase_v62(mut app: OpenXPlaneApp, out_dir: &Path) {
+    use xpl_render::{AmbientWorldActor, AmbientWorldActorKind};
+
+    std::fs::create_dir_all(out_dir).expect("create v62 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v6.2 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v62"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+
+    // 1. aurora_borealis_kingair_night.png
+    let ka_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/KingAir C90B/KingAirC90B.acf");
+    if ka_path.is_file() {
+        if let Ok(ka_acf) = AcfAircraft::from_file(&ka_path) {
+            let ka_dir = ka_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&ka_acf, &ka_dir);
+            let mut ka_dr = DataRefStore::new();
+            ka_dr.set("sim/flightmodel/engine/ENGN_prop_angle_deg[0]", 45.0);
+            ka_dr.set("sim/flightmodel/engine/ENGN_prop_angle_deg[1]", 135.0);
+            ka_dr.set("sim/cockpit/electrical/nav_lights_on", 1.0);
+            ka_dr.set("sim/cockpit/electrical/beacon_lights_on", 1.0);
+            renderer.aurora_intensity = 1.0;
+            renderer.precipitation = 0.0;
+            let ac_p = Vec3::new(-900.0, 780.0, -1800.0);
+            let ac_r = Quat::from_rotation_y(0.28) * Quat::from_rotation_z(-0.18);
+            let cam = ac_p + Vec3::new(22.0, -4.5, 18.0);
+            renderer
+                .render_to_png(
+                    cam,
+                    ac_p + Vec3::new(-18.0, 8.0, -25.0),
+                    ac_p,
+                    ac_r,
+                    &ka_dr,
+                    22.8,
+                    &[],
+                    &out_dir.join("aurora_borealis_kingair_night.png"),
+                )
+                .expect("save aurora_borealis_kingair_night.png");
+            log::info!("Saved aurora_borealis_kingair_night.png");
+        }
+    }
+    renderer.aurora_intensity = 0.0;
+
+    // 2. b52_nasa_8engine_climb.gif (24 frames — 8-engine B-52G NASA with 8 dark turbojet smoke trails)
+    let b52_path = app
+        .xplane_dir
+        .join("Aircraft/Mega-Planes!/B-52G NASA/B-52G NASA.acf");
+    if b52_path.is_file() {
+        if let Ok(b52_acf) = AcfAircraft::from_file(&b52_path) {
+            let b52_dir = b52_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b52_acf, &b52_dir);
+            let b52_dr = DataRefStore::new();
+            renderer.particles.items.clear();
+            let mut frames = Vec::with_capacity(24);
+            // 4 twin-pod engine stations across B-52G's 56m wingspan
+            let pod_x = [-16.8f32, -15.2, -9.8, -8.2, 8.2, 9.8, 15.2, 16.8];
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                let ac_p = Vec3::new(-400.0 + t * 180.0, 520.0 + t * 190.0, -1400.0 - t * 420.0);
+                let ac_r = Quat::from_rotation_y(-0.32)
+                    * Quat::from_rotation_x(0.11)
+                    * Quat::from_rotation_z(-0.08 * (t * std::f32::consts::PI).sin());
+                let fwd = (ac_r * Vec3::NEG_Z).normalize_or_zero();
+                let right = (ac_r * Vec3::X).normalize_or_zero();
+                for &px in &pod_x {
+                    let noz = ac_p + right * px - fwd * 3.5 - Vec3::Y * 2.2;
+                    renderer.particles.spawn_jet_exhaust_smoke(noz, fwd);
+                }
+                renderer.particles.step(0.08);
+                let cam = ac_p - fwd * 54.0 + right * 38.0 + Vec3::Y * 14.0;
+                let rgba = renderer
+                    .render_to_rgba(cam, ac_p, ac_p, ac_r, &b52_dr, 16.2, &[])
+                    .expect("render b52 frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                85,
+                &out_dir.join("b52_nasa_8engine_climb.gif"),
+            )
+            .expect("save b52_nasa_8engine_climb.gif");
+            log::info!("Saved b52_nasa_8engine_climb.gif (24 frames)");
+        }
+    }
+
+    // 3. shuttle_sca_747_separation.gif (24 frames — B747-100 NASA SCA + Space Shuttle Orbiter piggyback release)
+    let sca_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B747-100 NASA/B747-100 NASA.acf");
+    if sca_path.is_file() {
+        if let Ok(sca_acf) = AcfAircraft::from_file(&sca_path) {
+            let sca_dir = sca_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&sca_acf, &sca_dir);
+            let sca_dr = DataRefStore::new();
+            renderer.particles.items.clear();
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                let sep = ((t - 0.18).max(0.0) / 0.82).powf(1.45);
+                let sca_p = Vec3::new(-650.0, 960.0 - sep * 22.0, -1600.0 - t * 380.0);
+                let sca_r = Quat::from_rotation_x(-0.08 * sep);
+                let orb_p = sca_p + Vec3::new(0.0, 9.8 + sep * 32.0, 2.5 + sep * 24.0);
+                renderer.set_ambient_world_actors(&[AmbientWorldActor {
+                    kind: AmbientWorldActorKind::ShuttleOrbiter,
+                    position: orb_p,
+                    yaw_rad: 0.0,
+                    primary_color: [0.95, 0.96, 0.97, 1.0],
+                }]);
+                let cam = sca_p + Vec3::new(56.0, 18.0 + sep * 10.0, 44.0);
+                let look = sca_p.lerp(orb_p, 0.55);
+                let rgba = renderer
+                    .render_to_rgba(cam, look, sca_p, sca_r, &sca_dr, 14.5, &[])
+                    .expect("render shuttle_sca_747_separation frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                85,
+                &out_dir.join("shuttle_sca_747_separation.gif"),
+            )
+            .expect("save shuttle_sca_747_separation.gif");
+            log::info!("Saved shuttle_sca_747_separation.gif (24 frames)");
+        }
+    }
+
+    // 4. ksea_bird_flock_rainbow_c130.png (C-130 Hercules approaching KSEA through rain with GPU Rainbow & 3D Bird Flock)
+    let c130_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/C-130/C-130.acf");
+    if c130_path.is_file() {
+        if let Ok(c130_acf) = AcfAircraft::from_file(&c130_path) {
+            let c130_dir = c130_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c130_acf, &c130_dir);
+            let mut c130_dr = DataRefStore::new();
+            c130_dr.set("sim/flightmodel2/gear/deploy_ratio[0]", 1.0);
+            c130_dr.set("sim/flightmodel2/gear/deploy_ratio[1]", 1.0);
+            c130_dr.set("sim/flightmodel2/gear/deploy_ratio[2]", 1.0);
+            renderer.particles.items.clear();
+            renderer.precipitation = 0.78;
+            let ac_p = Vec3::new(-40.0, 155.0, -920.0);
+            let ac_r = Quat::from_rotation_y(std::f32::consts::PI) * Quat::from_rotation_x(-0.04);
+            let flock_p = ac_p + Vec3::new(26.0, 10.0, 42.0);
+            renderer.set_ambient_world_actors(&[AmbientWorldActor {
+                kind: AmbientWorldActorKind::BirdFlock,
+                position: flock_p,
+                yaw_rad: 2.4,
+                primary_color: [0.92, 0.93, 0.95, 1.0],
+            }]);
+            // Position camera looking East-Southeast (~42° antisolar cone at 16.8h) so the GPU Rainbow frames C-130 + Bird Flock
+            let cam = ac_p + Vec3::new(-46.0, -8.0, -34.0);
+            let look = ac_p + Vec3::new(14.0, 6.0, 22.0);
+            renderer
+                .render_to_png(
+                    cam,
+                    look,
+                    ac_p,
+                    ac_r,
+                    &c130_dr,
+                    16.8,
+                    &[],
+                    &out_dir.join("ksea_bird_flock_rainbow_c130.png"),
+                )
+                .expect("save ksea_bird_flock_rainbow_c130.png");
+            log::info!("Saved ksea_bird_flock_rainbow_c130.png");
+        }
+    }
+    renderer.precipitation = 0.0;
+    app.fdm.airdrop.separation_m = 0.0;
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -7586,7 +7797,12 @@ fn main() {
     let showcase_v56_dir = cli.capture_showcase_v56.clone();
     let showcase_v58_dir = cli.capture_showcase_v58.clone();
     let showcase_v60_dir = cli.capture_showcase_v60.clone();
+    let showcase_v62_dir = cli.capture_showcase_v62.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v62_dir {
+        capture_showcase_v62(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v60_dir {
         capture_showcase_v60(app, &dir);
         return;

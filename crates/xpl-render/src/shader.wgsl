@@ -12,7 +12,7 @@ struct CameraUniform {
     point_lights_pos: array<vec4<f32>, 4>, // xyz = world pos, w = radius
     point_lights_col: array<vec4<f32>, 4>, // rgb = color, w = intensity
     aircraft_shadow_info: vec4<f32>,       // xyz = aircraft pos, w = contact AO radius
-    weather_fx: vec4<f32>,                 // x = precip, y = lightning, z = wiper_angle, w = unused
+    weather_fx: vec4<f32>,                 // x = precip, y = lightning, z = wiper_angle, w = aurora_intensity
 };
 
 struct ModelUniform {
@@ -421,6 +421,42 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
             let twinkle = 0.76 + 0.24 * sin(camera.sun_dir.w * 2.5 + rnd * 900.0);
             let mag = (rnd - 0.9925) / 0.0075;
             sky = sky + vec3<f32>(0.90, 0.94, 1.0) * pinpoint * (0.45 + 0.55 * mag) * twinkle * star_vis * 1.65;
+        }
+    }
+
+    // Procedural Night Aurora Borealis curtains (emerald-green -> cyan -> violet ribbons)
+    let aurora_str = camera.weather_fx.w * clamp((0.45 - daylight) * 2.5, 0.0, 1.0) * (1.0 - space_blend * 0.4);
+    if aurora_str > 0.01 && ray_dir.y > 0.04 {
+        let t_a = camera.sun_dir.w * 0.35;
+        let az = atan2(ray_dir.x, -ray_dir.z);
+        let wave1 = sin(az * 3.8 + t_a + sin(az * 7.5 - t_a * 0.6) * 0.7);
+        let wave2 = cos(az * 5.2 - t_a * 0.8 + ray_dir.y * 4.5);
+        let curtain_y = 0.22 + 0.14 * wave1 + 0.07 * wave2;
+        let band = exp(-abs(ray_dir.y - curtain_y) * 9.5);
+        let rays = 0.55 + 0.45 * sin(az * 28.0 + sin(az * 11.0 + t_a) * 2.0);
+        let alt_fade = smoothstep(0.05, 0.22, ray_dir.y) * smoothstep(0.75, 0.28, ray_dir.y);
+        let aurora_col = mix(
+            vec3<f32>(0.10, 0.96, 0.52),
+            vec3<f32>(0.62, 0.28, 0.98),
+            smoothstep(curtain_y - 0.04, curtain_y + 0.16, ray_dir.y),
+        );
+        sky = sky + aurora_col * band * rays * alt_fade * aurora_str * 1.15;
+    }
+
+    // Physical 7-band Rain Rainbow arc (42° antisolar cone when raining with sun above horizon)
+    let rain_bow = clamp(camera.weather_fx.x, 0.0, 1.0) * smoothstep(0.05, 0.25, daylight) * (1.0 - space_blend);
+    if rain_bow > 0.05 && ray_dir.y > 0.01 {
+        let anti_sun = normalize(-sun_dir);
+        let cos_a = dot(ray_dir, anti_sun);
+        // Primary rainbow at ~42 deg (cos = 0.743, width ~0.045)
+        let bow_t = (cos_a - 0.715) / 0.055;
+        if bow_t > 0.0 && bow_t < 1.0 {
+            let env = sin(bow_t * 3.14159265);
+            let r_c = smoothstep(0.55, 0.12, bow_t);
+            let g_c = sin(bow_t * 3.14159265);
+            let b_c = smoothstep(0.35, 0.92, bow_t);
+            let spec = vec3<f32>(r_c, g_c * 0.92, b_c);
+            sky = sky + spec * env * env * rain_bow * 0.48 * smoothstep(0.01, 0.12, ray_dir.y);
         }
     }
 

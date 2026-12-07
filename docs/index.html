@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v6.0.0 &middot; RUST &middot; WGPU &middot; 114/114 TESTS PASSING</div>
+          <div class="pill">v6.2.0 &middot; RUST &middot; WGPU &middot; 118/118 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/b52_nasa_8engine_climb.gif" alt="Animated GIF of 8-engine B-52G NASA climbing with 8 dark turbojet exhaust smoke trails" data-lightbox="8-Engine B-52G NASA Climb (24-frame Metal GPU capture) — Iconic 8-engine NASA Stratofortress climbing through clouds with 8 dark turbojet exhaust smoke trails." />
+            <figcaption>
+              <strong>8-Engine B-52G NASA Climb (GIF)</strong>
+              <span>Iconic 8-engine NASA Stratofortress with 8 billowing dark turbojet smoke trails.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/shuttle_sca_747_separation.gif" alt="Animated GIF of B747-100 NASA Shuttle Carrier Aircraft and Space Shuttle Orbiter mid-air piggyback separation" data-lightbox="B747-100 NASA SCA + Space Shuttle Separation (24-frame Metal GPU capture) — Air-Drop / piggyback release sequence over Puget Sound." />
+            <figcaption>
+              <strong>B747-100 SCA + Space Shuttle Release (GIF)</strong>
+              <span>NASA Shuttle Carrier Aircraft &amp; Space Shuttle Orbiter mid-air piggyback separation.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/aurora_borealis_kingair_night.png" alt="King Air C90B cruising at night beneath shimmering emerald-green and violet GPU Aurora Borealis curtains" data-lightbox="King Air C90B Under GPU Aurora Borealis (v6.2.0) — Shimmering emerald-green & violet procedural Aurora Borealis curtains across the starry Puget Sound night sky." />
+            <figcaption>
+              <strong>GPU Aurora Borealis &amp; King Air C90B (v6.2.0)</strong>
+              <span>Procedural emerald-green &amp; violet Aurora Borealis curtains in <code>shader.wgsl</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ksea_bird_flock_rainbow_c130.png" alt="C-130 Hercules approaching KSEA through rain with physical GPU rainbow arc and 3D flapping bird flock" data-lightbox="C-130 Hercules Rain Rainbow & 3D Bird Flock (v6.2.0) — Physical 42° antisolar GPU Rainbow arc, volumetric clouds & 3D flapping bird-strike flock hazard near KSEA." />
+            <figcaption>
+              <strong>C-130 Rain Rainbow &amp; 3D Bird Flock (v6.2.0)</strong>
+              <span>Physical 42&deg; antisolar GPU Rainbow arc &amp; animated 3D bird-strike flock hazard.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/bell206_oil_rig_landing.gif" alt="Animated GIF of Bell 206 JetRanger descending onto the 3D offshore oil rig helipad in Puget Sound" data-lightbox="Bell 206 Offshore Oil Rig Helipad Landing (24-frame Metal GPU capture) — Bell 206 descending onto the cantilevered green H helipad with deck collision, perimeter lights, glowing flare boom & 3D rotor downwash." />
             <figcaption>
@@ -535,8 +563,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v6.0)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>114/114 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v6.2)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>118/118 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -578,7 +606,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 114 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 118 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher
