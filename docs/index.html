@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v5.2.0 &middot; RUST &middot; WGPU &middot; 100/100 TESTS PASSING</div>
+          <div class="pill">v5.6.0 &middot; RUST &middot; WGPU &middot; 106/106 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,48 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/b747_engine_fire_plume.gif" alt="Animated GIF of Boeing 747-400 with Engine #2 fire flame and billowing 3D black smoke plume" data-lightbox="Boeing 747-400 Engine #2 Fire (24-frame Metal GPU capture) — per-engine fire failure (>950°C EGT), orange flame core & billowing 3D black smoke plume trailing from the inner-left nacelle." />
+            <figcaption>
+              <strong>B747-400 Engine #2 Fire &amp; Smoke (GIF)</strong>
+              <span>Per-engine fire failure, extinguisher bottle physics &amp; 3D orange flame/black smoke plume.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/carrier_catapult_steam_launch.gif" alt="Animated GIF of F-4 Phantom II launching off USS Nimitz through 3D white steam catapult vapor" data-lightbox="USS Nimitz Steam Catapult Launch (24-frame Metal GPU capture) — F-4 Phantom II blasting off the carrier deck through billowing 3D white steam vapor with twin afterburners lit." />
+            <figcaption>
+              <strong>USS Nimitz Steam Catapult Launch (GIF)</strong>
+              <span>F-4 Phantom II launching through 3D white catapult steam plumes on twin afterburners.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/airport_beacon_sweep_night.gif" alt="Animated GIF of rotating 3D green and white airport beacon beams and pulsing red FAA obstruction strobes at KSEA" data-lightbox="KSEA Night Airport Beacon Sweep (24-frame Metal GPU capture) — rotating 12 RPM green & white 3D searchlight beams, pulsing red FAA skyline obstruction strobes & lit highways." />
+            <figcaption>
+              <strong>Rotating 3D Airport Beacon Beams (GIF)</strong>
+              <span>12 RPM green/white volumetric beacon sweep + pulsing red FAA tower obstruction strobes.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ask21_winch_tow_launch.gif" alt="Animated GIF of ASK 21 glider launching on winch with 3D catenary tow rope" data-lightbox="ASK 21 Glider Winch Launch (24-frame Metal GPU capture) — live 3D catenary tow-rope with sag stretching from the glider nose hook to the runway winch." />
+            <figcaption>
+              <strong>ASK 21 Winch Launch &amp; 3D Tow-Rope (GIF)</strong>
+              <span>Real-time 3D catenary tow-rope physics during steep sailplane winch launch at KSEA.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/carrier_iflols_night_deck.png" alt="USS Nimitz night approach showing procedural Full Moon, green IFLOLS datum lights and amber Meatball" data-lightbox="USS Nimitz Night Carrier Approach (v5.6.0) — procedural Full Moon with lunar halo, green IFLOLS horizontal datum lights, live amber Meatball & lit carrier flight deck." />
+            <figcaption>
+              <strong>USS Nimitz <code>IFLOLS</code> &amp; Full Moon (v5.6.0)</strong>
+              <span>Procedural Full Moon, green datum lights, live amber Meatball &amp; carrier deck lighting.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/xpl_v56_full_fleet_ksea.png" alt="Zibo 737-800X at KSEA with 3D Pushback Tug, articulated Jetway, GPU cart and painted 16L" data-lightbox="OpenXPlane v5.6.0 Full Fleet & Ground Ops at KSEA — Zibo 737-800X with 3D Pushback Tug + towbar, docked 3D Jetway at L1, blue GPU cart & FAA painted 16L." />
+            <figcaption>
+              <strong>3D Ground Services &amp; Full Fleet (v5.6.0)</strong>
+              <span>Pushback Tug + towbar, articulated Jetway docked at L1 door, GPU cart &amp; painted <code>16L</code>.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/seattle_night_highway_traffic.gif" alt="Animated GIF of Seattle night DSF highways with warm amber streetlights and moving car headlights and taillights" data-lightbox="Seattle & KSEA Night Highway Traffic (24-frame Metal GPU capture) — warm-amber streetlights and animated opposing lanes of white headlights & red taillights streaming along real DSF highways." />
             <figcaption>
@@ -437,8 +479,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v5.2)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>100/100 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v5.6)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>106/106 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -480,7 +522,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 100 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 106 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

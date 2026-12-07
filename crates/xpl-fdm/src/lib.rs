@@ -643,6 +643,10 @@ pub struct FailureState {
     pub engine_fail_left: bool,
     /// Independent per-engine failures for engines 0..7
     pub engine_failed: [bool; 8],
+    /// Independent per-engine fires for engines 0..7 (triggers EGT > 950°C & 3D flame/smoke plume)
+    pub engine_fire: [bool; 8],
+    /// True once the fire extinguisher bottle has been discharged for engine 0..7
+    pub fire_bottle_discharged: [bool; 8],
     pub electrical_fail: bool,
     pub pitot_blocked: bool,
     pub flaps_jammed: bool,
@@ -1004,6 +1008,15 @@ impl BladeElementFdm {
             pushback_mode: 0,
             last_flaps_cmd: 0.0,
             turb_phase: 0.0,
+        }
+    }
+
+    /// Pull fire handle & discharge fire extinguisher bottle for engine `eng_idx` (`0..7`).
+    pub fn discharge_fire_bottle(&mut self, eng_idx: usize) {
+        if eng_idx < 8 {
+            self.failures.fire_bottle_discharged[eng_idx] = true;
+            self.failures.engine_fire[eng_idx] = false;
+            self.failures.engine_failed[eng_idx] = true;
         }
     }
 
@@ -1706,7 +1719,9 @@ impl BladeElementFdm {
             let mut sum_n1 = 0.0f32;
             let mut sum_rpm = 0.0f32;
             for (idx, eng) in self.engines.iter_mut().enumerate() {
+                let on_fire = self.failures.engine_fire.get(idx).copied().unwrap_or(false);
                 let single_fail = self.failures.engine_failed.get(idx).copied().unwrap_or(false)
+                    || on_fire
                     || (self.failures.engine_fail_left && idx == 0);
                 eng.failed = self.failures.engine_fail || single_fail;
                 let eng_fuel_ok = master_fuel_ok && !eng.failed;
@@ -2300,9 +2315,19 @@ impl BladeElementFdm {
             (self.state.wing_flex_deg + self.state.wing_flex_rate_dps * (1.0 / 60.0)).clamp(-6.0, 18.0);
         dr.set("sim/flightmodel2/wing/wing_flex_deg", self.state.wing_flex_deg);
         for (i, eng) in self.engines.iter().enumerate() {
+            let on_fire = self.failures.engine_fire.get(i).copied().unwrap_or(false);
+            let egt_display = if on_fire { eng.egt_c.max(980.0) } else { eng.egt_c };
             dr.set(&format!("sim/flightmodel/engine/ENGN_N1_[{i}]"), eng.n1_pct);
             dr.set(&format!("sim/flightmodel/engine/ENGN_N2_[{i}]"), eng.n2_pct);
-            dr.set(&format!("sim/flightmodel/engine/ENGN_EGT_c[{i}]"), eng.egt_c);
+            dr.set(&format!("sim/flightmodel/engine/ENGN_EGT_c[{i}]"), egt_display);
+            dr.set(
+                &format!("sim/cockpit2/annunciators/engine_fires[{i}]"),
+                if on_fire { 1.0 } else { 0.0 },
+            );
+            dr.set(
+                &format!("sim/operation/failures/rel_engfir{i}"),
+                if on_fire { 6.0 } else { 0.0 },
+            );
             dr.set(&format!("sim/flightmodel/engine/ENGN_FF_[{i}]"), eng.ff_kg_s);
             dr.set(
                 &format!("sim/flightmodel/engine/ENGN_oil_press_psi[{i}]"),
@@ -3850,6 +3875,23 @@ mod tests {
         assert!(
             (dr.get("sim/flightmodel2/wing/wing_flex_deg") - fdm.state.wing_flex_deg).abs() < 0.01
         );
+    }
+
+    #[test]
+    fn engine_fire_overheat_and_extinguisher_bottle() {
+        let acf = AcfAircraft::parse("I\n1004 Version\nACF\nP acf/_num_engines 2\n").unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, Path::new("."), Path::new("."));
+        let mut dr = DataRefStore::new();
+        fdm.reset_on_runway(Vec3::ZERO, 0.0, 0.0);
+        fdm.failures.engine_fire[0] = true;
+        let ctrl = FlightControls { throttle: 0.8, ..Default::default() };
+        fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
+        assert_eq!(dr.get("sim/cockpit2/annunciators/engine_fires[0]"), 1.0);
+        assert!(dr.get("sim/flightmodel/engine/ENGN_EGT_c[0]") >= 950.0);
+        fdm.discharge_fire_bottle(0);
+        fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
+        assert_eq!(dr.get("sim/cockpit2/annunciators/engine_fires[0]"), 0.0);
+        assert!(fdm.failures.fire_bottle_discharged[0] && fdm.failures.engine_failed[0]);
     }
 }
 

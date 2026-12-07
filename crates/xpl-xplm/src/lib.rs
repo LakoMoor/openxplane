@@ -94,6 +94,9 @@ struct XplmRuntime {
     elapsed_sec: f32,
     hotkeys: HashMap<usize, (c_char, c_int)>,
     next_hotkey_id: usize,
+    aircraft_models: Vec<(String, String)>, // (filename, full_path)
+    spoken_strings: Vec<String>,
+    plugin_enabled: bool,
 }
 
 pub type XPLMHotKeyID = *mut c_void;
@@ -213,7 +216,171 @@ impl XplmRuntime {
             elapsed_sec: 0.0,
             hotkeys: HashMap::new(),
             next_hotkey_id: 1,
+            aircraft_models: vec![(
+                "Cessna_172SP.acf".to_string(),
+                "Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf".to_string(),
+            )],
+            spoken_strings: Vec::new(),
+            plugin_enabled: true,
         }
+    }
+}
+
+/// XPLM Plugin `XPLMGetPluginInfo`.
+///
+/// # Safety
+/// Any non-null output buffer must be at least 256 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMGetPluginInfo(
+    _in_plugin: c_int,
+    out_name: *mut c_char,
+    out_file_path: *mut c_char,
+    out_signature: *mut c_char,
+    out_description: *mut c_char,
+) {
+    let write_c = |dst: *mut c_char, s: &str| {
+        if !dst.is_null() {
+            let b = s.as_bytes();
+            let n = b.len().min(255);
+            std::ptr::copy_nonoverlapping(b.as_ptr() as *const c_char, dst, n);
+            *dst.add(n) = 0;
+        }
+    };
+    write_c(out_name, "OpenXPlane Core XPLM");
+    write_c(out_file_path, "Resources/plugins/openxplane.xpl");
+    write_c(out_signature, "org.openxplane.xplm");
+    write_c(out_description, "Clean-room XPLM 3.03 compatibility runtime");
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMIsPluginEnabled(_in_plugin: c_int) -> c_int {
+    if runtime().lock().map(|rt| rt.plugin_enabled).unwrap_or(true) {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMEnablePlugin(_in_plugin: c_int) -> c_int {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.plugin_enabled = true;
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMDisablePlugin(_in_plugin: c_int) {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.plugin_enabled = false;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMReloadPlugins() {}
+
+/// Drain all ATC/plugin speech strings queued via `XPLMSpeakString`.
+pub fn drain_spoken_strings() -> Vec<String> {
+    runtime()
+        .lock()
+        .map(|mut rt| std::mem::take(&mut rt.spoken_strings))
+        .unwrap_or_default()
+}
+
+/// XPLM Utilities `XPLMSpeakString`.
+///
+/// # Safety
+/// `in_string` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMSpeakString(in_string: *const c_char) {
+    if in_string.is_null() {
+        return;
+    }
+    if let Ok(s) = CStr::from_ptr(in_string).to_str() {
+        if let Ok(mut rt) = runtime().lock() {
+            rt.spoken_strings.push(s.to_string());
+        }
+    }
+}
+
+/// XPLM Planes `XPLMCountAircraft`.
+///
+/// # Safety
+/// Non-null output pointers must be valid for writing a `c_int`.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMCountAircraft(
+    out_total_aircraft: *mut c_int,
+    out_active_aircraft: *mut c_int,
+    out_controller: *mut c_int,
+) {
+    let n = runtime().lock().map(|rt| rt.aircraft_models.len() as c_int).unwrap_or(1);
+    if !out_total_aircraft.is_null() {
+        *out_total_aircraft = n;
+    }
+    if !out_active_aircraft.is_null() {
+        *out_active_aircraft = n;
+    }
+    if !out_controller.is_null() {
+        *out_controller = 0; // XPLM_PLUGIN_XPLANE
+    }
+}
+
+/// XPLM Planes `XPLMGetNthAircraftModel`.
+///
+/// # Safety
+/// `out_file_name` (>= 256 bytes) and `out_path` (>= 512 bytes) must be null or valid writable buffers.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMGetNthAircraftModel(
+    in_index: c_int,
+    out_file_name: *mut c_char,
+    out_path: *mut c_char,
+) {
+    if in_index < 0 {
+        return;
+    }
+    let entry = runtime()
+        .lock()
+        .ok()
+        .and_then(|rt| rt.aircraft_models.get(in_index as usize).cloned());
+    if let Some((fname, fpath)) = entry {
+        if !out_file_name.is_null() {
+            let b = fname.as_bytes();
+            let n = b.len().min(255);
+            std::ptr::copy_nonoverlapping(b.as_ptr() as *const c_char, out_file_name, n);
+            *out_file_name.add(n) = 0;
+        }
+        if !out_path.is_null() {
+            let b = fpath.as_bytes();
+            let n = b.len().min(511);
+            std::ptr::copy_nonoverlapping(b.as_ptr() as *const c_char, out_path, n);
+            *out_path.add(n) = 0;
+        }
+    }
+}
+
+/// XPLM Planes `XPLMSetAircraftModel`.
+///
+/// # Safety
+/// `in_aircraft_path` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPLMSetAircraftModel(in_index: c_int, in_aircraft_path: *const c_char) {
+    if in_index < 0 || in_aircraft_path.is_null() {
+        return;
+    }
+    let Ok(p) = CStr::from_ptr(in_aircraft_path).to_str() else {
+        return;
+    };
+    let fname = Path::new(p)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(p)
+        .to_string();
+    if let Ok(mut rt) = runtime().lock() {
+        let idx = in_index as usize;
+        if idx >= rt.aircraft_models.len() {
+            rt.aircraft_models.resize(idx + 1, (String::new(), String::new()));
+        }
+        rt.aircraft_models[idx] = (fname, p.to_string());
     }
 }
 
@@ -2165,5 +2332,39 @@ mod tests {
         assert!(!hk.is_null());
         assert!(XPLMCountHotKeys() >= 1);
         XPLMUnregisterHotKey(hk);
+    }
+
+    #[test]
+    fn xplm_planes_and_speak_string_c_abi() {
+        let msg = CString::new("Cleared for takeoff runway 16L").unwrap();
+        unsafe { XPLMSpeakString(msg.as_ptr()) };
+        let spoken = drain_spoken_strings();
+        assert!(spoken.iter().any(|s| s.contains("16L")));
+
+        let path = CString::new("Aircraft/Heavy Metal/B737-800X/b738.acf").unwrap();
+        unsafe { XPLMSetAircraftModel(1, path.as_ptr()) };
+        let (mut total, mut active, mut ctrl) = (0, 0, -1);
+        unsafe { XPLMCountAircraft(&mut total, &mut active, &mut ctrl) };
+        assert!(total >= 2 && active >= 2 && ctrl == 0);
+        let mut fbuf = [0i8; 256];
+        let mut pbuf = [0i8; 512];
+        unsafe { XPLMGetNthAircraftModel(1, fbuf.as_mut_ptr(), pbuf.as_mut_ptr()) };
+        assert_eq!(unsafe { CStr::from_ptr(fbuf.as_ptr()).to_str().unwrap() }, "b738.acf");
+    }
+
+    #[test]
+    fn xplm_plugin_manager_c_abi() {
+        let mut name = [0i8; 256];
+        let mut sig = [0i8; 256];
+        unsafe {
+            XPLMGetPluginInfo(1, name.as_mut_ptr(), std::ptr::null_mut(), sig.as_mut_ptr(), std::ptr::null_mut());
+        }
+        assert_eq!(unsafe { CStr::from_ptr(sig.as_ptr()).to_str().unwrap() }, "org.openxplane.xplm");
+        assert_eq!(XPLMIsPluginEnabled(1), 1);
+        XPLMDisablePlugin(1);
+        assert_eq!(XPLMIsPluginEnabled(1), 0);
+        assert_eq!(XPLMEnablePlugin(1), 1);
+        assert_eq!(XPLMIsPluginEnabled(1), 1);
+        XPLMReloadPlugins();
     }
 }

@@ -283,6 +283,49 @@ impl ParticleSystem {
         }
     }
 
+    /// Spawn glowing orange flame core + billowing dark charcoal engine-fire smoke plume.
+    pub fn spawn_engine_fire_plume(&mut self, nacelle_pos: Vec3, air_vel: Vec3) {
+        // Bright orange-red flame core right at the nacelle
+        self.push(Particle {
+            pos: nacelle_pos,
+            vel: air_vel * 0.18 + Vec3::new(0.0, 0.4, 0.0),
+            size_m: 1.5,
+            growth_mps: 1.4,
+            age: 0.0,
+            max_age: 0.45,
+            color: [1.0, 0.42, 0.06, 0.92],
+        });
+        // Billowing black/charcoal smoke puffs streaming aft
+        for k in 0..3 {
+            let jitter = (k as f32 - 1.0) * 0.45;
+            self.push(Particle {
+                pos: nacelle_pos + Vec3::new(jitter, jitter * 0.5, jitter),
+                vel: air_vel * 0.12 + Vec3::new(jitter * 1.2, 1.1 + k as f32 * 0.35, 0.0),
+                size_m: 1.85,
+                growth_mps: 3.4,
+                age: 0.0,
+                max_age: 2.8,
+                color: [0.14, 0.13, 0.13, 0.78],
+            });
+        }
+    }
+
+    /// Spawn dense white steam catapult vapor plumes billowing along the carrier deck track.
+    pub fn spawn_catapult_steam(&mut self, deck_pos: Vec3) {
+        for k in 0..5 {
+            let off = (k as f32 - 2.0) * 1.8;
+            self.push(Particle {
+                pos: deck_pos + Vec3::new(off * 0.5, 0.35, off),
+                vel: Vec3::new(off * 0.65, 2.2 + (k % 3) as f32 * 0.4, -2.5),
+                size_m: 1.6,
+                growth_mps: 3.6,
+                age: 0.0,
+                max_age: 2.2,
+                color: [0.95, 0.97, 1.0, 0.68],
+            });
+        }
+    }
+
     fn push(&mut self, p: Particle) {
         if self.items.len() >= Self::MAX_PARTICLES {
             self.items.remove(0);
@@ -4131,6 +4174,141 @@ pub fn append_alsf2_approach_lights(
     }
 }
 
+/// Draw rotating 3D dual-beam (green + white) airport beacons (`apt.dat` row `18`) and
+/// synchronized pulsing red FAA obstruction strobes on surrounding high-rise towers at dusk/night.
+pub fn append_airport_beacon_and_obstruction_lights(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    scene: &RunwayScene,
+    time_of_day_hours: f32,
+    time_sec: f32,
+) {
+    let is_dark = !(7.2..=17.8).contains(&time_of_day_hours);
+    if !is_dark {
+        return;
+    }
+    let green_beam = [0.16, 1.0, 0.36, 0.85];
+    let white_beam = [1.0, 0.98, 0.90, 0.85];
+    let red_strobe = [1.0, 0.12, 0.10, 1.0];
+
+    // Standard FAA civil land airport beacon: 12 RPM (1.256 rad/s), alternating white & green beams
+    let yaw = time_sec * 1.2566;
+    let dir_w = Vec3::new(yaw.cos(), 0.09, yaw.sin()).normalize();
+    let dir_g = Vec3::new(-yaw.cos(), 0.09, -yaw.sin()).normalize();
+    let beam_len = 260.0_f32;
+
+    let beacons: Vec<Vec3> = if scene.beacons.is_empty() {
+        vec![Vec3::new(260.0, 26.0, 0.0)]
+    } else {
+        scene.beacons.iter().map(|b| b.position + Vec3::Y * 22.0).collect()
+    };
+
+    for &bpos in beacons.iter().take(4) {
+        // Fan of 5 rays per beam for a crisp volumetric searchlight cone
+        for k in -2..=2 {
+            let spread = k as f32 * 0.022;
+            let side = Vec3::new(-dir_w.z, 0.0, dir_w.x);
+            let rw = (dir_w + side * spread).normalize();
+            let rg = (dir_g - side * spread).normalize();
+            lines.push((bpos, bpos + rw * beam_len, white_beam));
+            lines.push((bpos, bpos + rg * beam_len, green_beam));
+        }
+        // Bright lantern core
+        lines.push((bpos - Vec3::Y * 2.0, bpos + Vec3::Y * 2.0, white_beam));
+    }
+
+    // Synchronized pulsing red FAA obstruction beacons atop Seattle skyline / ATC towers
+    let pulse = (time_sec * 2.5).sin();
+    if pulse > -0.15 {
+        let r = 1.6 + pulse.max(0.0) * 1.4;
+        for &(x, y, z) in &[
+            (280.0, 58.0, 40.0),
+            (920.0, 72.0, -420.0),
+            (1140.0, 88.0, 180.0),
+            (1380.0, 96.0, -180.0),
+            (1560.0, 84.0, 520.0),
+            (-620.0, 65.0, -340.0),
+        ] {
+            let p = Vec3::new(x, y, z);
+            lines.push((p - Vec3::X * r, p + Vec3::X * r, red_strobe));
+            lines.push((p - Vec3::Y * r, p + Vec3::Y * r, red_strobe));
+            lines.push((p - Vec3::Z * r, p + Vec3::Z * r, red_strobe));
+        }
+    }
+}
+
+/// Draw a realistic 3D catenary tow-rope stretching from a glider's nose hook to the winch/towplane.
+pub fn append_glider_tow_rope(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    hook_world: Vec3,
+    anchor_world: Vec3,
+) {
+    let dist = (anchor_world - hook_world).length();
+    if dist < 2.0 {
+        return;
+    }
+    let segs = 18usize;
+    let sag_max = (dist * 0.045).clamp(0.5, 14.0);
+    let col = [0.95, 0.88, 0.35, 0.92];
+    let mut prev = hook_world;
+    for i in 1..=segs {
+        let t = i as f32 / segs as f32;
+        let sag = 4.0 * t * (1.0 - t) * sag_max;
+        let cur = hook_world.lerp(anchor_world, t) - Vec3::Y * sag;
+        lines.push((prev, cur, col));
+        prev = cur;
+    }
+}
+
+/// Draw illuminated USS Nimitz carrier deck perimeter lights & live optical IFLOLS ("Meatball")
+/// glide-slope lens (green horizontal datum lights + vertical amber/red ball at 3.5° nominal).
+pub fn append_carrier_deck_and_iflols_lights(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    aircraft_pos: Vec3,
+    time_of_day_hours: f32,
+) {
+    let deck = CARRIER_DECK_POS;
+    let is_dark = !(7.5..=17.5).contains(&time_of_day_hours);
+    let r = if is_dark { 1.4 } else { 0.85 };
+    let add_pt = |lines: &mut Vec<(Vec3, Vec3, [f32; 4])>, p: Vec3, sz: f32, c: [f32; 4]| {
+        lines.push((p - Vec3::X * sz, p + Vec3::X * sz, c));
+        lines.push((p - Vec3::Y * sz, p + Vec3::Y * sz, c));
+        lines.push((p - Vec3::Z * sz, p + Vec3::Z * sz, c));
+    };
+
+    let green = [0.12, 1.0, 0.32, 1.0];
+    let amber = [1.0, 0.72, 0.10, 1.0];
+    let red = [1.0, 0.14, 0.12, 1.0];
+    let white = [1.0, 0.98, 0.90, 1.0];
+
+    // Port-side IFLOLS "Meatball" optical lens box
+    let lens_origin = deck + Vec3::new(-32.0, 4.2, -10.0);
+    // Horizontal green datum bar (left & right of center cell)
+    for k in [-4, -3, -2, 2, 3, 4] {
+        add_pt(lines, lens_origin + Vec3::X * (k as f32 * 1.4), r * 1.1, green);
+    }
+    // Live glide-slope angle from stern approach (+Z looking toward -Z)
+    let to_ac = aircraft_pos - (deck + Vec3::new(0.0, 0.0, 80.0));
+    let horiz = Vec3::new(to_ac.x, 0.0, to_ac.z).length().max(25.0);
+    let gs_deg = (to_ac.y.max(0.0) / horiz).atan().to_degrees();
+    let gs_err = (gs_deg - 3.5).clamp(-1.8, 1.8);
+    let ball_col = if gs_err < -0.9 { red } else { amber };
+    add_pt(lines, lens_origin + Vec3::Y * (gs_err * 2.2), r * 1.8, ball_col);
+
+    // Deck edge white/red perimeter lights & centerline landing strip lights
+    if is_dark {
+        for iz in -8..=8 {
+            let z = iz as f32 * 18.0;
+            add_pt(lines, deck + Vec3::new(-30.0, 0.7, z), r * 0.85, red);
+            add_pt(lines, deck + Vec3::new(30.0, 0.7, z), r * 0.85, white);
+            add_pt(lines, deck + Vec3::new(-4.0, 0.5, z), r * 0.7, amber);
+        }
+        // Stern round-down drop lights (vertical white/amber line)
+        for iy in 0..5 {
+            add_pt(lines, deck + Vec3::new(-4.0, -(iy as f32) * 2.8, 152.0), r * 0.95, white);
+        }
+    }
+}
+
 /// Draw warm-amber highway streetlights and animated moving 3D car headlights/taillights along road segments.
 pub fn append_highway_lights_for_segments(
     lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
@@ -4819,5 +4997,48 @@ mod particle_tests {
         let mut ps = ParticleSystem::default();
         ps.spawn_water_spray(Vec3::new(0.0, 0.0, 0.0), Vec3::NEG_Z, 28.0);
         assert_eq!(ps.items.len(), 6, "Seaplane water spray should emit 6 twin wake particles");
+    }
+
+    #[test]
+    fn carrier_iflols_and_fire_steam_particles() {
+        let mut lines = Vec::new();
+        append_carrier_deck_and_iflols_lights(
+            &mut lines,
+            CARRIER_DECK_POS + Vec3::new(0.0, 35.0, 450.0),
+            21.4,
+        );
+        assert!(lines.len() >= 120, "Carrier IFLOLS & deck lighting must emit full light array");
+
+        let mut ps = ParticleSystem::default();
+        ps.spawn_engine_fire_plume(Vec3::new(-12.0, 50.0, 0.0), Vec3::new(0.0, 0.0, -80.0));
+        assert_eq!(ps.items.len(), 4);
+        ps.spawn_catapult_steam(CARRIER_DECK_POS);
+        assert_eq!(ps.items.len(), 9);
+    }
+
+    #[test]
+    fn airport_beacon_beams_and_obstruction_strobes_rotate() {
+        let ap = xpl_formats::Airport {
+            icao: "KSEA".to_string(),
+            name: "Seattle".to_string(),
+            elevation_ft: 433.0,
+            ..Default::default()
+        };
+        let scene = RunwayScene::from_airport(&ap);
+        let mut l0 = Vec::new();
+        let mut l1 = Vec::new();
+        append_airport_beacon_and_obstruction_lights(&mut l0, &scene, 21.5, 0.2);
+        append_airport_beacon_and_obstruction_lights(&mut l1, &scene, 21.5, 1.4);
+        assert!(l0.len() >= 10, "Beacon must emit green & white rotating beams");
+        assert_ne!(l0[0].1, l1[0].1, "Airport beacon beams must rotate over time_sec");
+    }
+
+    #[test]
+    fn glider_tow_rope_catenary_sag() {
+        let mut lines = Vec::new();
+        append_glider_tow_rope(&mut lines, Vec3::new(0.0, 120.0, 0.0), Vec3::new(0.0, 0.0, -300.0));
+        assert_eq!(lines.len(), 18);
+        // Midpoint of catenary rope must sag below straight chord midpoint (60m)
+        assert!(lines[8].1.y < 59.0, "Glider tow rope midpoint should exhibit realistic catenary sag");
     }
 }

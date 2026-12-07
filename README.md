@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-100%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-106%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,21 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| B747-400 Engine #2 Fire & 3D Smoke Plume (GIF) | F-4 Phantom II Carrier Steam Catapult Launch (GIF) |
+| :---: | :---: |
+| ![B747 Engine Fire Plume GIF](docs/assets/screenshots/b747_engine_fire_plume.gif) | ![Carrier Steam Catapult Launch GIF](docs/assets/screenshots/carrier_catapult_steam_launch.gif) |
+| *Per-engine fire physics (`>950°C EGT`), orange flame core & billowing black smoke* | *USS Nimitz 3D white steam catapult vapor + twin afterburners & IFLOLS deck lights* |
+
+| Rotating 3D Airport Beacon & FAA Strobes (GIF) | ASK 21 Glider Winch Launch & 3D Tow-Rope (GIF) |
+| :---: | :---: |
+| ![Airport Beacon Sweep Night GIF](docs/assets/screenshots/airport_beacon_sweep_night.gif) | ![ASK 21 Winch Launch Tow Rope GIF](docs/assets/screenshots/ask21_winch_tow_launch.gif) |
+| *Rotating 12 RPM green/white 3D searchlight beams + pulsing red FAA tower strobes* | *Real-time 3D catenary tow-rope sag stretching from glider nose hook to winch* |
+
+| USS Nimitz `IFLOLS` "Meatball" & Full Moon (`v5.6.0`) | Zibo 737-800X + 3D Pushback Tug, Jetway & GPU (`v5.6.0`) |
+| :---: | :---: |
+| ![USS Nimitz IFLOLS & Full Moon](docs/assets/screenshots/carrier_iflols_night_deck.png) | ![Zibo 737 Ground Services & Fleet](docs/assets/screenshots/xpl_v56_full_fleet_ksea.png) |
+| *Procedural Full Moon, green datum bar + live amber Meatball & lit carrier deck* | *3D Pushback Tug + towbar, articulated Jetway at L1, GPU cart & painted `16L`* |
 
 | Night DSF Highways & Moving 3D Cars (GIF, `v5.2.0`) | CL-415 Seaplane Water Spray Wake on Puget Sound (GIF) |
 | :---: | :---: |
@@ -157,7 +172,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v5.2.0` — 100/100 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v5.6.0` — 106/106 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -224,7 +239,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 100 workspace unit & integration tests
+# Run all 106 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

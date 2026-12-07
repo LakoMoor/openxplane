@@ -393,6 +393,18 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
         sky = sky + camera.sun_color.rgb * (halo + disc) * clamp(daylight + 0.25, 0.0, 1.0);
     }
 
+    // Procedural Full Moon disc with lunar maria + silvery-blue atmospheric night halo
+    let moon_dir = normalize(vec3<f32>(-sun_dir.x * 0.65 - 0.25, max(-sun_dir.y * 0.85, 0.28), -sun_dir.z * 0.65 - 0.35));
+    let moon_vis = clamp((0.48 - daylight) * 2.4, 0.0, 1.0) * (1.0 - space_blend * 0.5);
+    if moon_vis > 0.01 && ray_dir.y > 0.02 {
+        let moon_align = max(dot(ray_dir, moon_dir), 0.0);
+        let moon_halo = pow(moon_align, 28.0) * 0.24 + pow(moon_align, 220.0) * 0.48;
+        let moon_disc = smoothstep(0.9986, 0.99925, moon_align);
+        let maria = 0.82 + 0.18 * sin(ray_dir.x * 165.0 + ray_dir.y * 120.0) * cos(ray_dir.z * 145.0);
+        let moon_col = vec3<f32>(0.88, 0.92, 1.0);
+        sky = sky + moon_col * (moon_halo + moon_disc * maria * 1.45) * moon_vis;
+    }
+
     // Procedural pinpoint circular anti-aliased night & orbital starfield
     let star_vis = max(
         clamp((0.45 - daylight) * 2.6, 0.0, 1.0) * smoothstep(0.03, 0.22, ray_dir.y),

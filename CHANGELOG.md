@@ -2,6 +2,22 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [5.6.0] - 2026-12-07 (Engine Fire + 3D Plume, Carrier IFLOLS/Steam, Full Moon, Rotating 3D Beacons, Glider Tow-Rope & XPLM Planes/PluginMgr C-ABI)
+
+### Added & Improved
+- **Per-Engine Fire `[0..7]`, Fire Extinguisher Bottle & 3D Flame/Smoke Plume (`xpl-fdm`, `xpl-render`)**:
+  - Added `engine_fire[0..7]`, `fire_bottle_discharged[0..7]`, `discharge_fire_bottle`, EGT `>950°C` overheat, `sim/cockpit2/annunciators/engine_fires[0..7]` DataRefs, and `ParticleSystem::spawn_engine_fire_plume` (+1 test `engine_fire_overheat_and_extinguisher_bottle`).
+- **USS Nimitz `IFLOLS` "Meatball" Optical Landing Lens & 3D Steam Catapult Plumes (`xpl-render`)**:
+  - Added `append_carrier_deck_and_iflols_lights` (green datum lights, live 3.5° amber/red Meatball, deck perimeter & stern drop lights) and `ParticleSystem::spawn_catapult_steam` (+1 test `carrier_iflols_and_fire_steam_particles`).
+- **Procedural Full Moon & Lunar Atmospheric Halo (`xpl-render/src/shader.wgsl`)**:
+  - Added Full Moon disc with procedural lunar maria and silvery-blue night halo in `fs_sky`.
+- **Rotating 3D Airport Beacons, FAA Obstruction Strobes & 3D Glider Catenary Tow-Rope (`xpl-render`)**:
+  - Added `append_airport_beacon_and_obstruction_lights` (12 RPM dual green/white 3D searchlight cones + pulsing red tower strobes) and `append_glider_tow_rope` (18-segment catenary sag) (+2 tests).
+- **XPLM Planes, Speech & Plugin Manager C-ABI (`xpl-xplm`)**:
+  - Exported `XPLMCountAircraft`, `XPLMGetNthAircraftModel`, `XPLMSetAircraftModel`, `XPLMSpeakString`, `XPLMGetPluginInfo`, `XPLMIsPluginEnabled`, `XPLMEnablePlugin`, `XPLMDisablePlugin`, `XPLMReloadPlugins` (+2 tests — **106/106 workspace tests passing!**).
+- **Metal GPU Visual Showcase (`--capture-showcase-v54` & `--capture-showcase-v56`)**:
+  - Captured and published 7 fresh PNGs & 24-frame animated GIFs (`b747_engine_fire_plume.gif`, `carrier_catapult_steam_launch.gif`, `airport_beacon_sweep_night.gif`, `ask21_winch_tow_launch.gif`, `carrier_iflols_night_deck.png`, `moonlit_puget_sound_night.png`, `xpl_v56_full_fleet_ksea.png`).
+
 ## [5.2.0] - 2026-12-07 (Night DSF Highway Traffic, 3D Runway `16L`/`34R` Numbers, CL-415 Water Spray & 100/100 Tests)
 
 ### Added & Improved
