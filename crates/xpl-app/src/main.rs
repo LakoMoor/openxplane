@@ -107,6 +107,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v66: Option<PathBuf>,
 
+    /// Render the v6.8.0 True sRGB-Correct 1:1 UI & Conifer/Ocean Graphics showcase PNGs & GIFs and exit
+    #[arg(long)]
+    capture_showcase_v68: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -3471,7 +3475,7 @@ impl ApplicationHandler for OpenXPlaneApp {
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::AutoVsync,
             alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
+            view_formats: vec![format.remove_srgb_suffix()],
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
@@ -4474,8 +4478,13 @@ impl ApplicationHandler for OpenXPlaneApp {
                             let view = frame
                                 .texture
                                 .create_view(&wgpu::TextureViewDescriptor::default());
+                            let egui_view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+                                format: Some(renderer.config.format.remove_srgb_suffix()),
+                                ..Default::default()
+                            });
                             renderer.render_frame(
                                 &view,
+                                &egui_view,
                                 cam_pos,
                                 cam_target,
                                 self.fdm.state.position_m,
@@ -8275,6 +8284,198 @@ fn capture_showcase_v66(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved gfx_puget_sound_water_terrain_flyby.gif (24 frames)");
 }
 
+/// Capture the v6.8.0 True sRGB-Correct 1:1 UI & Photorealistic Conifer/Ocean Graphics showcase:
+/// 1. `ui_v68_flight_config_crisp.png` — Zero-double-gamma razor-sharp XP11 4-Card Flight Configuration Launcher
+/// 2. `ui_v68_weather_rendering_dialogs.png` — Live Weather, Rendering Options & Failures dialogs + Data Output
+/// 3. `ui_v68_cockpit_zibo_crisp_hud.png` — Razor-sharp Zibo 737-800X Glass Cockpit + Top Menu + Data Output
+/// 4. `gfx_v68_pnw_ocean_conifer_flyby.gif` — 24-frame flyby of linear-calibrated Deep Navy Ocean & Conifer0_000.dds
+fn capture_showcase_v68(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v68 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v6.8 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v68"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+
+    // 1. ui_v68_flight_config_crisp.png
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+        let c172_dir = c172_path.parent().unwrap().to_path_buf();
+        renderer.load_aircraft(&c172_acf, &c172_dir);
+    }
+    app.in_launcher = true;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let base_dr = DataRefStore::new();
+    let ac_ksea = Vec3::new(0.0, 2.0, -400.0);
+    let cam_bg = Vec3::new(-450.0, 210.0, -900.0);
+    renderer
+        .render_to_png_with_ui(
+            cam_bg,
+            Vec3::new(-2400.0, -40.0, -600.0),
+            ac_ksea,
+            Quat::IDENTITY,
+            &base_dr,
+            15.2,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v68_flight_config_crisp.png"),
+        )
+        .expect("save ui_v68_flight_config_crisp.png");
+    log::info!("Saved ui_v68_flight_config_crisp.png");
+
+    // 2. ui_v68_weather_rendering_dialogs.png (Live Rendering Options + Failures + Local Map + Data Output)
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_local_map = false;
+    app.show_data_output = true;
+    app.show_rendering_options = true;
+    app.show_failures = true;
+    app.fdm.state.position_m = Vec3::new(-1800.0, 420.0, -850.0);
+    app.fdm.state.velocity_world = Vec3::new(-38.0, 2.0, -42.0);
+    app.fdm.state.pitch_deg = 2.4;
+    app.fdm.state.roll_deg = -9.5;
+    app.fdm.state.heading_deg = 225.0;
+    app.fdm.state.mach = 0.17;
+    app.fdm.state.g_load = 1.05;
+    app.fdm.n1_pct = 74.2;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_p = Vec3::new(-1800.0, 420.0, -850.0);
+    let ac_r = Quat::from_rotation_y(0.75) * Quat::from_rotation_z(-0.16);
+    let cam_dlg = ac_p + Vec3::new(15.0, 5.0, 15.0);
+    renderer
+        .render_to_png_with_ui(
+            cam_dlg,
+            ac_p + Vec3::new(-22.0, -5.0, -10.0),
+            ac_p,
+            ac_r,
+            &base_dr,
+            15.6,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v68_weather_rendering_dialogs.png"),
+        )
+        .expect("save ui_v68_weather_rendering_dialogs.png");
+    log::info!("Saved ui_v68_weather_rendering_dialogs.png");
+    app.show_rendering_options = false;
+    app.show_failures = false;
+
+    // 3. ui_v68_cockpit_zibo_crisp_hud.png (Razor-sharp Zibo 737-800X Glass Cockpit + Top Menu + Data Output)
+    app.fdm.state.position_m = Vec3::new(0.0, 1520.0, -1800.0);
+    app.fdm.state.velocity_world = Vec3::new(0.0, 6.0, -128.0);
+    app.fdm.state.pitch_deg = 4.5;
+    app.fdm.state.roll_deg = -1.5;
+    app.fdm.state.heading_deg = 162.0;
+    app.fdm.state.mach = 0.42;
+    app.fdm.n1_pct = 88.4;
+    let zibo_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if zibo_path.is_file() {
+        if let Ok(zibo_acf) = AcfAircraft::from_file(&zibo_path) {
+            let zibo_dir = zibo_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft_with_livery(
+                &zibo_acf,
+                &zibo_dir,
+                Some("AXP KLM PH-BXW 737-800"),
+            );
+            let mut zdr = DataRefStore::new();
+            zdr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", 248.5);
+            zdr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", 5420.0);
+            zdr.set("sim/cockpit2/gauges/indicators/heading_electric_deg_mag_pilot", 162.0);
+            zdr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", 4.5);
+            zdr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", -1.5);
+            zdr.set("sim/flightmodel/engine/ENGN_N1_[0]", 88.4);
+            zdr.set("sim/flightmodel/engine/ENGN_N1_[1]", 88.6);
+            zdr.set("sim/cockpit/autopilot/heading_mag", 162.0);
+            zdr.set("sim/cockpit/autopilot/altitude", 10000.0);
+            zdr.set("sim/cockpit/autopilot/airspeed", 250.0);
+            zdr.set("sim/cockpit/electrical/avionics_on", 1.0);
+            zdr.set("sim/cockpit/electrical/battery_on", 1.0);
+            let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+            let ac_z = Vec3::new(-400.0, 920.0, -1400.0);
+            let ac_zr = Quat::from_rotation_y(-0.35) * Quat::from_rotation_x(0.06);
+            let pilot_eye = ac_z + ac_zr * Vec3::new(-0.48, 0.96, -15.42);
+            let look_fwd = ac_z + ac_zr * Vec3::new(-0.12, 0.56, -24.0);
+            renderer
+                .render_to_png_with_ui(
+                    pilot_eye,
+                    look_fwd,
+                    ac_z,
+                    ac_zr,
+                    &zdr,
+                    15.8,
+                    &[],
+                    &jobs,
+                    &delta,
+                    &out_dir.join("ui_v68_cockpit_zibo_crisp_hud.png"),
+                )
+                .expect("save ui_v68_cockpit_zibo_crisp_hud.png");
+            log::info!("Saved ui_v68_cockpit_zibo_crisp_hud.png");
+        }
+    }
+
+    // 4. gfx_v68_pnw_ocean_conifer_flyby.gif (24 frames — Linear-calibrated Deep Navy Ocean & Conifer0_000.dds)
+    if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+        let c172_dir = c172_path.parent().unwrap().to_path_buf();
+        renderer.load_aircraft(&c172_acf, &c172_dir);
+    }
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let ac_p = Vec3::new(
+            -2650.0 - t * 380.0,
+            260.0 + (t * std::f32::consts::PI).sin() * 22.0,
+            -420.0 - t * 340.0,
+        );
+        let ac_r = Quat::from_rotation_y(0.72)
+            * Quat::from_rotation_z(-0.22 * (t * std::f32::consts::PI).sin());
+        let cam = ac_p + Vec3::new(16.0, 4.5, 14.0);
+        let look = ac_p + Vec3::new(-22.0, -5.0, -14.0);
+        let rgba = renderer
+            .render_to_rgba(cam, look, ac_p, ac_r, &base_dr, 16.0, &[])
+            .expect("render gfx_v68_pnw_ocean_conifer_flyby frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("gfx_v68_pnw_ocean_conifer_flyby.gif"),
+    )
+    .expect("save gfx_v68_pnw_ocean_conifer_flyby.gif");
+    log::info!("Saved gfx_v68_pnw_ocean_conifer_flyby.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -8291,7 +8492,12 @@ fn main() {
     let showcase_v62_dir = cli.capture_showcase_v62.clone();
     let showcase_v64_dir = cli.capture_showcase_v64.clone();
     let showcase_v66_dir = cli.capture_showcase_v66.clone();
+    let showcase_v68_dir = cli.capture_showcase_v68.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v68_dir {
+        capture_showcase_v68(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v66_dir {
         capture_showcase_v66(app, &dir);
         return;

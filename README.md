@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-124%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-126%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| True sRGB-Correct 1:1 XP11 Flight Configuration (`v6.8.0`) | Crisp 1:1 XP10/11 Top Menu, Data Output & Zibo 737 (`v6.8.0`) |
+| :---: | :---: |
+| ![Crisp XP11 Flight Configuration](docs/assets/screenshots/ui_v68_flight_config_crisp.png) | ![Crisp Zibo Cockpit & Data Output](docs/assets/screenshots/ui_v68_cockpit_zibo_crisp_hud.png) |
+| *Zero-double-gamma non-sRGB `egui` view alias over deep-blue Puget Sound & `Conifer0_000.dds`* | *Razor-sharp XP10/11 Top Menu Bar, green `Data Output` telemetry & full Zibo 737-800X cockpit* |
+
+| Live Rendering & Failures Dialogs + Ocean/Conifer World (`v6.8.0`) | Linear-Calibrated Puget Sound Ocean & PNW Conifer Flyby (GIF, `v6.8.0`) |
+| :---: | :---: |
+| ![Rendering & Failures Dialogs](docs/assets/screenshots/ui_v68_weather_rendering_dialogs.png) | ![PNW Ocean & Conifer Flyby GIF](docs/assets/screenshots/gfx_v68_pnw_ocean_conifer_flyby.gif) |
+| *Live in-flight `Rendering Options` & `Equipment Failures` dialogs over lush PNW evergreen hills* | *24-frame Metal GPU flyby over deep Pacific Ocean navy water & real XP10 `Conifer0_000.dds` terrain* |
 
 | 1:1 X-Plane 10/11 Top Menu, Data Output & Zibo Cockpit (`v6.6.0`) | 1:1 X-Plane 11 Flight Configuration Launcher (`v6.6.0`) |
 | :---: | :---: |
@@ -222,7 +232,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v6.6.0` — 124/124 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v6.8.0` — 126/126 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -289,7 +299,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 124 workspace unit & integration tests
+# Run all 126 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

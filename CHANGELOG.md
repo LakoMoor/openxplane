@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [6.8.0] - 2026-12-07 (True sRGB-Correct 1:1 X-Plane 11 UI & Linear-Calibrated Conifer/Ocean Graphics — 126/126 Tests)
+
+### Added & Improved
+- **Zero-Double-Gamma 1:1 X-Plane 11 UI Pipeline (`xpl-render`, `xpl-app`)**:
+  - Initialized `egui_wgpu::Renderer` with `non_srgb_ui_format(config.format)` (`remove_srgb_suffix()`) and added `view_formats: [ui_format]` non-sRGB view aliases on both the live desktop swapchain and offscreen Metal render target — eliminating `egui_wgpu` sRGB warnings and delivering razor-sharp deep-slate X-Plane 11 UI contrast (+2 tests `srgb_and_non_srgb_view_format_mapping`, `xp11_ui_palette_linear_contrast_check` — **126/126 workspace tests passing!**).
+- **Real X-Plane 10 `Conifer0_000.dds` Terrain & Linear-Calibrated Deep Pacific Ocean (`xpl-render`, `shader.wgsl`)**:
+  - Updated `load_runway_scene_textured` to load unmodified X-Plane 10 `Resources/bitmaps/terrain/forest/Conifer0_000.dds` (fallback `Mixed0_000.dds` -> `apt_tmp_wet.dds`).
+  - Calibrated Puget Sound ocean water and Pacific Northwest evergreen/meadow biome albedos in true linear RGB for `Rgba8UnormSrgb` output.
+- **Metal GPU Live UI + Graphics Showcase (`--capture-showcase-v68`)**:
+  - Captured and published `ui_v68_flight_config_crisp.png`, `ui_v68_cockpit_zibo_crisp_hud.png`, `ui_v68_weather_rendering_dialogs.png`, and `gfx_v68_pnw_ocean_conifer_flyby.gif`.
+
 ## [6.6.0] - 2026-12-07 (1:1 X-Plane 10/11 Graphics & Live UI Compositing — 124/124 Tests)
 
 ### Added & Improved

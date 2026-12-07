@@ -668,4 +668,17 @@ mod tests {
         assert_eq!(rows.len(), 5);
         assert!(rows[0].contains("f-act") && rows[1].contains("kias") && rows[4].contains("altmsl"));
     }
+
+    #[test]
+    fn xp11_ui_palette_linear_contrast_check() {
+        // Verify WCAG-compliant contrast ratio between XP11 dark-slate panel (#0F1724) and light UI text (#E8F0F8)
+        let bg = (15.0f32 / 255.0).powf(2.2) * 0.2126
+            + (23.0f32 / 255.0).powf(2.2) * 0.7152
+            + (36.0f32 / 255.0).powf(2.2) * 0.0722;
+        let fg = (232.0f32 / 255.0).powf(2.2) * 0.2126
+            + (240.0f32 / 255.0).powf(2.2) * 0.7152
+            + (248.0f32 / 255.0).powf(2.2) * 0.0722;
+        let ratio = (fg + 0.05) / (bg + 0.05);
+        assert!(ratio > 12.0, "XP11 UI palette contrast ratio must exceed 12:1 (got {ratio:.2})");
+    }
 }

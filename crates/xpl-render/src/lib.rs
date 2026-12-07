@@ -945,7 +945,8 @@ impl SceneRenderer {
 
         let depth_view = create_depth_view(&device, config.width.max(1), config.height.max(1));
         let msaa_view = create_msaa_view(&device, config.width.max(1), config.height.max(1), config.format);
-        let egui_renderer = egui_wgpu::Renderer::new(&device, config.format, None, 1, false);
+        let egui_fmt = non_srgb_ui_format(config.format);
+        let egui_renderer = egui_wgpu::Renderer::new(&device, egui_fmt, None, 1, false);
 
         Self {
             device,
@@ -1023,10 +1024,15 @@ impl SceneRenderer {
         self.world_meshes.clear();
         self.terrain_center_xz = (0.0, 0.0);
 
-        // Load real X-Plane 10 tiled terrain ground & runway asphalt .dds textures when available
+        // Load real X-Plane 10 Pacific Northwest conifer forest terrain texture (fallback -> Mixed -> apt_tmp_wet)
         let terrain_bg = xplane_dir
             .and_then(|xp| {
-                let p = xp.join("Resources/default scenery/1000 world terrain/textures10/apt/apt_tmp_wet.dds");
+                let candidates = [
+                    xp.join("Resources/bitmaps/terrain/forest/Conifer0_000.dds"),
+                    xp.join("Resources/bitmaps/terrain/forest/Mixed0_000.dds"),
+                    xp.join("Resources/default scenery/1000 world terrain/textures10/apt/apt_tmp_wet.dds"),
+                ];
+                let p = candidates.into_iter().find(|c| c.is_file())?;
                 load_image_texture_bg(
                     &self.device,
                     &self.queue,
@@ -2505,6 +2511,7 @@ impl SceneRenderer {
     pub fn render_frame(
         &mut self,
         output_view: &wgpu::TextureView,
+        egui_view: &wgpu::TextureView,
         camera_pos: Vec3,
         camera_target: Vec3,
         aircraft_pos: Vec3,
@@ -3072,12 +3079,12 @@ impl SceneRenderer {
             }
         }
 
-        // Pass 3: egui HUD overlay
+        // Pass 3: egui HUD overlay (rendered onto non-sRGB view alias for zero double-gamma!)
         {
             let rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("egui_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: output_view,
+                    view: egui_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load,
@@ -3144,6 +3151,7 @@ impl SceneRenderer {
         let width = self.config.width;
         let height = self.config.height;
 
+        let ui_format = non_srgb_ui_format(self.config.format);
         let color_tex = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen_color"),
             size: wgpu::Extent3d {
@@ -3156,9 +3164,13 @@ impl SceneRenderer {
             dimension: wgpu::TextureDimension::D2,
             format: self.config.format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
+            view_formats: &[ui_format],
         });
         let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let egui_view = color_tex.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(ui_format),
+            ..Default::default()
+        });
 
         let screen_desc = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [width, height],
@@ -3166,6 +3178,7 @@ impl SceneRenderer {
         };
         self.render_frame(
             &color_view,
+            &egui_view,
             camera_pos,
             camera_target,
             aircraft_pos,
@@ -3314,6 +3327,11 @@ impl SceneRenderer {
         )
         .map_err(|e| e.to_string())
     }
+}
+
+/// Map an sRGB swapchain/offscreen format (`Rgba8UnormSrgb` / `Bgra8UnormSrgb`) to its non-sRGB alias for `egui`.
+pub fn non_srgb_ui_format(fmt: wgpu::TextureFormat) -> wgpu::TextureFormat {
+    fmt.remove_srgb_suffix()
 }
 
 /// Pure helper matching `shader.wgsl` sea-level Puget Sound water classification.
@@ -5767,5 +5785,11 @@ mod particle_tests {
         assert!(classify_water_vertex([0.14, 0.36, 0.62, 1.0], 1.0));
         assert!(!classify_water_vertex([0.72, 0.92, 0.64, 1.0], 1.0));
         assert!(!classify_water_vertex([0.14, 0.36, 0.62, 1.0], 0.2));
+    }
+
+    #[test]
+    fn srgb_and_non_srgb_view_format_mapping() {
+        assert_eq!(non_srgb_ui_format(wgpu::TextureFormat::Rgba8UnormSrgb), wgpu::TextureFormat::Rgba8Unorm);
+        assert_eq!(non_srgb_ui_format(wgpu::TextureFormat::Bgra8UnormSrgb), wgpu::TextureFormat::Bgra8Unorm);
     }
 }

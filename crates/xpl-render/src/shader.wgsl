@@ -281,20 +281,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         + 0.08 * cos(in.world_pos.z * 0.023 - in.world_pos.x * 0.015);
     var base_rgb = select(base.rgb, base.rgb * macro_v, is_ground_macro);
     if is_water {
-        // Pure deep Pacific Northwest ocean navy-teal (never washed out by land terrain texture!)
-        let deep_sea = vec3<f32>(0.015, 0.085, 0.210);
-        let shallow_teal = vec3<f32>(0.035, 0.195, 0.335);
+        // True linear-calibrated deep Pacific Northwest ocean navy-teal (renders rich navy-blue on sRGB target)
+        let deep_sea = vec3<f32>(0.004, 0.026, 0.078);
+        let shallow_teal = vec3<f32>(0.014, 0.072, 0.145);
         base_rgb = mix(deep_sea, shallow_teal, wave_crest * 0.60);
     } else if is_pnw_land {
-        // Rich Pacific Northwest evergreen forest patches + sunlit grass meadows + micro-detail
+        // True linear-calibrated lush Pacific Northwest evergreen conifer forests + sunlit meadows
         let f_noise = 0.5
-            + 0.32 * sin(in.world_pos.x * 0.0042 + sin(in.world_pos.z * 0.0037) * 1.6)
-            + 0.18 * cos(in.world_pos.z * 0.0068 - in.world_pos.x * 0.0051);
-        let evergreen = vec3<f32>(0.06, 0.17, 0.07);
-        let meadow = vec3<f32>(0.18, 0.33, 0.11);
-        let soil_var = vec3<f32>(0.24, 0.25, 0.15);
-        let biome = mix(evergreen, meadow, smoothstep(0.25, 0.75, f_noise));
-        let detail = clamp(0.58 + 0.55 * tex.g, 0.50, 1.20);
+            + 0.32 * sin(in.world_pos.x * 0.0038 + sin(in.world_pos.z * 0.0033) * 1.7)
+            + 0.18 * cos(in.world_pos.z * 0.0064 - in.world_pos.x * 0.0049);
+        let evergreen = vec3<f32>(0.012, 0.048, 0.014);
+        let meadow = vec3<f32>(0.052, 0.108, 0.024);
+        let soil_var = vec3<f32>(0.072, 0.068, 0.036);
+        let biome = mix(evergreen, meadow, smoothstep(0.26, 0.76, f_noise));
+        let detail = clamp(0.45 + 0.85 * tex.g, 0.42, 1.35);
         base_rgb = mix(biome, soil_var, 0.12 * (1.0 - f_noise)) * detail * macro_v;
     }
     if !is_water && in.world_pos.y > 220.0 && n.y > 0.25 {
@@ -322,9 +322,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Exponential atmospheric haze toward horizon sky color (w = dynamic fog density from visibility_m)
     let dist = length(in.world_pos - camera.camera_pos.xyz);
-    let fog_density = max(camera.fog_color.w, 0.00003);
+    let fog_density = max(camera.fog_color.w, 0.000025) * 0.62;
     let fog = 1.0 - exp(-dist * fog_density);
-    let hdr_rgb = mix(lit, camera.fog_color.rgb, clamp(fog, 0.0, 0.92));
+    let hdr_rgb = mix(lit, camera.fog_color.rgb, clamp(fog, 0.0, 0.86));
     // Soft ACES Filmic tone mapping for rich X-Plane 10/11 cockpit & exterior dynamic range
     let x = hdr_rgb * 0.95;
     let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
