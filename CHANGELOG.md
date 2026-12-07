@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [6.4.0] - 2026-12-07 (3D Perry-Class Frigate & Harrier VTOL, JATO Rockets, Helicopter Sling-Load, Mach Vapor Cone & XPWidgets C-ABI — 122/122 Tests)
+
+### Added & Improved
+- **3D Perry-Class Frigate (`FFG-7`) Helideck, Harrier VTOL Plumes & Mach Vapor Cone (`xpl-render`)**:
+  - Added `FRIGATE_POS`, `frigate_deck_y_at`, `append_frigate_mesh` (hull, bridge superstructure, radar mast, hangar & stern helideck with white `H`), `ParticleSystem::spawn_vtol_hover_plume`, `ParticleSystem::spawn_jato_rocket_smoke`, `AmbientWorldActorKind::MachVaporCone` (`append_mach_vapor_cone_mesh`), and `AmbientWorldActorKind::SlingLoadCargo` (`append_sling_load_cable`) (+1 test `frigate_helideck_and_vtol_mach_cone_geometry`).
+- **JATO / RATO Rocket Boosters & Helicopter External Sling-Load Pendulum (`xpl-fdm`)**:
+  - Added `JatoBoosterState` (`ignite`, `step`, `sim/cockpit2/switches/jato_on`, `sim/flightmodel/misc/jato_left`) and `SlingLoadState` (damped 2-axis pendulum `step`, `jettison`, `sim/flightmodel/misc/slung_load_weight`) (+2 tests `jato_rocket_booster_thrust_and_burnout`, `helicopter_sling_load_pendulum_and_jettison`).
+- **`XPWidgets` Core C-ABI (`xpl-xplm`)**:
+  - Exported 9 core `XPWidgets` symbols (`XPCreateWidget`, `XPDestroyWidget`, `XPShowWidget`, `XPHideWidget`, `XPIsWidgetVisible`, `XPSetWidgetDescriptor`, `XPGetWidgetDescriptor`, `XPSetWidgetProperty`, `XPGetWidgetProperty`) (+1 test `xp_widgets_core_c_abi_lifecycle` — **122/122 workspace tests passing!**).
+- **Metal GPU Visual Showcase (`--capture-showcase-v64`)**:
+  - Captured and published `harrier_frigate_vtol_landing.gif`, `c130_jato_rocket_takeoff.gif`, `viggen_mach_vapor_cone.png`, and `bell206_sling_load_cargo.png`.
+
 ## [6.2.0] - 2026-12-07 (GPU Aurora Borealis & Rainbows, Air-Drop / SCA Piggyback Separation, 3D Bird-Strike Flocks & XPLM 3.0 Map/FMS C-ABI — 118/118 Tests)
 
 ### Added & Improved

@@ -22,6 +22,20 @@ pub const CARRIER_DECK_POS: Vec3 = Vec3::new(-4400.0, 20.0, 200.0);
 /// World-space center of the 3D Offshore Oil Rig platform in Puget Sound.
 pub const OIL_RIG_POS: Vec3 = Vec3::new(-4650.0, 26.0, -450.0);
 
+/// World-space center of the 3D Perry-Class Frigate (FFG-7) sailing in Puget Sound.
+pub const FRIGATE_POS: Vec3 = Vec3::new(-4320.0, 8.0, -950.0);
+
+/// Returns `Some(deck_y)` when `(x, z)` lies on the 3D Perry-Class Frigate stern helideck.
+pub fn frigate_deck_y_at(x: f32, z: f32) -> Option<f32> {
+    let dx = (x - FRIGATE_POS.x).abs();
+    let dz = (z - (FRIGATE_POS.z + 36.0)).abs();
+    if dx <= 9.5 && dz <= 14.0 {
+        Some(FRIGATE_POS.y + 0.6)
+    } else {
+        None
+    }
+}
+
 /// Returns `Some(deck_y)` when `(x, z)` lies on the 3D Offshore Oil Rig helipad deck.
 pub fn oil_rig_deck_y_at(x: f32, z: f32) -> Option<f32> {
     let dx = (x - (OIL_RIG_POS.x + 22.0)).abs();
@@ -416,6 +430,45 @@ impl ParticleSystem {
             age: 0.0,
             max_age: 2.2,
             color: [0.16, 0.16, 0.18, 0.62],
+        });
+    }
+
+    /// Spawn vectored-nozzle VTOL exhaust & deck-wash mist beneath Harrier during vertical landing.
+    pub fn spawn_vtol_hover_plume(&mut self, nozzle_pos: Vec3, down_dir: Vec3) {
+        for k in 0..4 {
+            let ang = k as f32 * std::f32::consts::FRAC_PI_2;
+            let rad_dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+            self.push(Particle {
+                pos: nozzle_pos + down_dir * 1.4,
+                vel: down_dir * 16.0 + rad_dir * 9.5,
+                size_m: 1.3,
+                growth_mps: 4.5,
+                age: 0.0,
+                max_age: 0.9,
+                color: [0.85, 0.88, 0.92, 0.58],
+            });
+        }
+    }
+
+    /// Spawn glowing JATO / RATO rocket booster flame + dense white rocket exhaust smoke.
+    pub fn spawn_jato_rocket_smoke(&mut self, nozzle_pos: Vec3, fwd: Vec3) {
+        self.push(Particle {
+            pos: nozzle_pos,
+            vel: -fwd * 32.0,
+            size_m: 1.6,
+            growth_mps: 2.5,
+            age: 0.0,
+            max_age: 0.35,
+            color: [1.0, 0.72, 0.22, 0.95],
+        });
+        self.push(Particle {
+            pos: nozzle_pos - fwd * 2.2,
+            vel: -fwd * 18.0 + Vec3::Y * 1.4,
+            size_m: 2.4,
+            growth_mps: 5.8,
+            age: 0.0,
+            max_age: 2.4,
+            color: [0.96, 0.97, 0.99, 0.76],
         });
     }
 
@@ -1208,6 +1261,7 @@ impl SceneRenderer {
         let mut carrier_idxs = Vec::new();
         append_aircraft_carrier_mesh(&mut carrier_verts, &mut carrier_idxs, CARRIER_DECK_POS);
         append_oil_rig_mesh(&mut carrier_verts, &mut carrier_idxs, OIL_RIG_POS);
+        append_frigate_mesh(&mut carrier_verts, &mut carrier_idxs, FRIGATE_POS);
         self.world_meshes.push(self.upload_mesh(
             &carrier_verts,
             &carrier_idxs,
@@ -4418,6 +4472,8 @@ pub enum AmbientWorldActorKind {
     FerryShip,
     BirdFlock,
     ShuttleOrbiter,
+    MachVaporCone,
+    SlingLoadCargo,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -4505,15 +4561,138 @@ fn build_ambient_actors_geometry(actors: &[AmbientWorldActor]) -> (Vec<Vertex>, 
                 add_box(a.position + rot * Vec3::new(-2.4, 2.6, 13.5), rot, Vec3::new(1.1, 1.1, 2.4), white);
                 add_box(a.position + rot * Vec3::new(2.4, 2.6, 13.5), rot, Vec3::new(1.1, 1.1, 2.4), white);
             }
+            AmbientWorldActorKind::MachVaporCone => {}
+            AmbientWorldActorKind::SlingLoadCargo => {
+                // High-visibility orange/red external helicopter cargo crate with steel frame straps
+                add_box(a.position, rot, Vec3::new(1.35, 1.15, 1.35), a.primary_color);
+                add_box(a.position + Vec3::Y * 1.18, rot, Vec3::new(1.40, 0.10, 1.40), [0.18, 0.20, 0.22, 1.0]);
+                add_box(a.position - Vec3::Y * 1.18, rot, Vec3::new(1.40, 0.10, 1.40), [0.18, 0.20, 0.22, 1.0]);
+            }
         }
     }
     for a in actors {
         if a.kind == AmbientWorldActorKind::BirdFlock {
             append_bird_flock_mesh(&mut verts, &mut idxs, a.position, a.yaw_rad, 18);
+        } else if a.kind == AmbientWorldActorKind::MachVaporCone {
+            append_mach_vapor_cone_mesh(&mut verts, &mut idxs, a.position, a.yaw_rad);
         }
     }
 
     (verts, idxs)
+}
+
+/// Append a 3D Prandtl-Glauert transonic Mach vapor condensation cone around a supersonic fighter.
+pub fn append_mach_vapor_cone_mesh(
+    verts: &mut Vec<Vertex>,
+    idxs: &mut Vec<u32>,
+    center: Vec3,
+    yaw_rad: f32,
+) {
+    let rot = Quat::from_rotation_y(yaw_rad);
+    let segs = 28usize;
+    let tip = center + rot * Vec3::new(0.0, 0.0, -3.5);
+    let base_z = 4.2f32;
+    let radius = 7.4f32;
+    let col_tip = [0.96, 0.98, 1.0, 0.85];
+    let col_rim = [0.92, 0.96, 1.0, 0.42];
+    let tip_idx = verts.len() as u32;
+    verts.push(Vertex {
+        position: tip.to_array(),
+        normal: (rot * Vec3::NEG_Z).to_array(),
+        uv: [0.5, 0.0],
+        color: col_tip,
+    });
+    for s in 0..=segs {
+        let ang = (s as f32 / segs as f32) * std::f32::consts::TAU;
+        let local = Vec3::new(ang.cos() * radius, ang.sin() * radius, base_z);
+        let wp = center + rot * local;
+        let wn = (rot * Vec3::new(ang.cos(), ang.sin(), -0.35)).normalize_or_zero();
+        verts.push(Vertex {
+            position: wp.to_array(),
+            normal: wn.to_array(),
+            uv: [s as f32 / segs as f32, 1.0],
+            color: col_rim,
+        });
+    }
+    for s in 0..segs as u32 {
+        let a = tip_idx + 1 + s;
+        let b = tip_idx + 2 + s;
+        idxs.extend_from_slice(&[tip_idx, a, b, tip_idx, b, a]);
+    }
+}
+
+/// Append a 3D Perry-Class Frigate (FFG-7) sailing in Puget Sound with stern helideck & white `H`.
+pub fn append_frigate_mesh(verts: &mut Vec<Vertex>, idxs: &mut Vec<u32>, center: Vec3) {
+    let mut add_box = |p: Vec3, half: Vec3, col: [f32; 4]| {
+        let corners = [
+            Vec3::new(-half.x, -half.y, -half.z),
+            Vec3::new(half.x, -half.y, -half.z),
+            Vec3::new(half.x, half.y, -half.z),
+            Vec3::new(-half.x, half.y, -half.z),
+            Vec3::new(-half.x, -half.y, half.z),
+            Vec3::new(half.x, -half.y, half.z),
+            Vec3::new(half.x, half.y, half.z),
+            Vec3::new(-half.x, half.y, half.z),
+        ];
+        let faces: [([usize; 4], Vec3); 6] = [
+            ([0, 1, 2, 3], Vec3::NEG_Z),
+            ([5, 4, 7, 6], Vec3::Z),
+            ([4, 0, 3, 7], Vec3::NEG_X),
+            ([1, 5, 6, 2], Vec3::X),
+            ([3, 2, 6, 7], Vec3::Y),
+            ([4, 5, 1, 0], Vec3::NEG_Y),
+        ];
+        for (f, n) in faces {
+            let vbase = verts.len() as u32;
+            for &ci in &f {
+                verts.push(Vertex {
+                    position: (p + corners[ci]).to_array(),
+                    normal: n.to_array(),
+                    uv: [0.0, 0.0],
+                    color: col,
+                });
+            }
+            idxs.extend_from_slice(&[vbase, vbase + 1, vbase + 2, vbase, vbase + 2, vbase + 3]);
+        }
+    };
+    let hull_gray = [0.46, 0.50, 0.54, 1.0];
+    let deck_dark = [0.22, 0.24, 0.27, 1.0];
+    let super_gray = [0.56, 0.60, 0.64, 1.0];
+    let white = [0.96, 0.97, 0.98, 1.0];
+    let yellow = [0.96, 0.80, 0.14, 1.0];
+    // Main hull extending down to Puget Sound waterline
+    add_box(center + Vec3::new(0.0, -72.0, 0.0), Vec3::new(9.2, 72.5, 58.0), hull_gray);
+    // Pointed bow section
+    add_box(center + Vec3::new(0.0, -68.0, -64.0), Vec3::new(5.5, 69.0, 10.0), hull_gray);
+    // Forward bridge superstructure + radar mast + funnel
+    add_box(center + Vec3::new(0.0, 7.5, -18.0), Vec3::new(6.8, 7.2, 16.0), super_gray);
+    add_box(center + Vec3::new(0.0, 21.0, -14.0), Vec3::new(1.1, 10.0, 1.1), super_gray);
+    add_box(center + Vec3::new(0.0, 15.5, -2.0), Vec3::new(3.2, 5.5, 5.0), deck_dark);
+    // Aft helicopter hangar
+    add_box(center + Vec3::new(0.0, 6.0, 12.0), Vec3::new(7.2, 5.6, 10.0), super_gray);
+    // Stern helideck pad (z = +22 .. +50) + crisp white `H` & yellow perimeter lines
+    add_box(center + Vec3::new(0.0, 0.35, 36.0), Vec3::new(8.8, 0.25, 13.5), deck_dark);
+    add_box(center + Vec3::new(-3.2, 0.65, 36.0), Vec3::new(0.55, 0.06, 4.2), white);
+    add_box(center + Vec3::new(3.2, 0.65, 36.0), Vec3::new(0.55, 0.06, 4.2), white);
+    add_box(center + Vec3::new(0.0, 0.65, 36.0), Vec3::new(3.2, 0.06, 0.55), white);
+    add_box(center + Vec3::new(-8.2, 0.65, 36.0), Vec3::new(0.25, 0.06, 12.5), yellow);
+    add_box(center + Vec3::new(8.2, 0.65, 36.0), Vec3::new(0.25, 0.06, 12.5), yellow);
+}
+
+/// Draw taut 3D sling-load cable connecting helicopter belly hook to external cargo crate.
+pub fn append_sling_load_cable(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    heli_pos: Vec3,
+    cargo_pos: Vec3,
+) {
+    let col = [0.22, 0.24, 0.26, 1.0];
+    let hook = heli_pos - Vec3::Y * 1.4;
+    let top = cargo_pos + Vec3::Y * 1.2;
+    lines.push((hook, top, col));
+    // 4-point cargo sling harness straps
+    for &(dx, dz) in &[(-1.2f32, -1.2f32), (1.2, -1.2), (1.2, 1.2), (-1.2, 1.2)] {
+        lines.push((top + Vec3::Y * 1.6, cargo_pos + Vec3::new(dx, 1.15, dz), [0.95, 0.78, 0.14, 1.0]));
+    }
 }
 
 /// Append an animated flapping 3D V-wing bird flock (gulls/geese hazard near KSEA / Puget Sound).
@@ -5489,5 +5668,25 @@ mod particle_tests {
         let mut ps = ParticleSystem::default();
         ps.spawn_jet_exhaust_smoke(Vec3::new(0.0, 200.0, 0.0), Vec3::NEG_Z);
         assert_eq!(ps.items.len(), 1);
+    }
+
+    #[test]
+    fn frigate_helideck_and_vtol_mach_cone_geometry() {
+        let mut v = Vec::new();
+        let mut i = Vec::new();
+        append_frigate_mesh(&mut v, &mut i, FRIGATE_POS);
+        assert!(v.len() >= 200 && i.len() >= 300);
+        assert!(frigate_deck_y_at(FRIGATE_POS.x, FRIGATE_POS.z + 36.0).is_some());
+        assert!(frigate_deck_y_at(0.0, 0.0).is_none());
+
+        let mut cv = Vec::new();
+        let mut ci = Vec::new();
+        append_mach_vapor_cone_mesh(&mut cv, &mut ci, Vec3::ZERO, 0.0);
+        assert!(cv.len() >= 28 && ci.len() >= 150);
+
+        let mut ps = ParticleSystem::default();
+        ps.spawn_vtol_hover_plume(Vec3::ZERO, Vec3::NEG_Y);
+        ps.spawn_jato_rocket_smoke(Vec3::ZERO, Vec3::NEG_Z);
+        assert_eq!(ps.items.len(), 6);
     }
 }

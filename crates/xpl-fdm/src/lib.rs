@@ -774,6 +774,91 @@ impl BirdFlockHazard {
     }
 }
 
+/// X-Plane 10/11 JATO / RATO Rocket-Assisted Takeoff booster physics.
+#[derive(Debug, Clone, Copy)]
+pub struct JatoBoosterState {
+    pub armed: bool,
+    pub firing: bool,
+    pub burn_remaining_s: f32,
+    pub thrust_n: f32,
+}
+
+impl Default for JatoBoosterState {
+    fn default() -> Self {
+        Self {
+            armed: true,
+            firing: false,
+            burn_remaining_s: 12.0,
+            thrust_n: 36_000.0, // 8x 1,000 lbf C-130 "Fat Albert" JATO bottles
+        }
+    }
+}
+
+impl JatoBoosterState {
+    pub fn ignite(&mut self) {
+        if self.armed && self.burn_remaining_s > 0.0 {
+            self.firing = true;
+        }
+    }
+
+    /// Advance JATO burn by `dt` seconds and return instantaneous thrust (Newtons).
+    pub fn step(&mut self, dt: f32) -> f32 {
+        if !self.firing || self.burn_remaining_s <= 0.0 {
+            self.firing = false;
+            return 0.0;
+        }
+        self.burn_remaining_s = (self.burn_remaining_s - dt).max(0.0);
+        if self.burn_remaining_s <= 0.0 {
+            self.firing = false;
+        }
+        self.thrust_n
+    }
+}
+
+/// X-Plane 10/11 Helicopter External Sling-Load damped 2-axis pendulum physics.
+#[derive(Debug, Clone, Copy)]
+pub struct SlingLoadState {
+    pub attached: bool,
+    pub mass_kg: f32,
+    pub cable_len_m: f32,
+    pub swing_rad: [f32; 2],
+    pub swing_rate: [f32; 2],
+}
+
+impl Default for SlingLoadState {
+    fn default() -> Self {
+        Self {
+            attached: false,
+            mass_kg: 450.0,
+            cable_len_m: 12.0,
+            swing_rad: [0.0, 0.0],
+            swing_rate: [0.0, 0.0],
+        }
+    }
+}
+
+impl SlingLoadState {
+    pub fn step(&mut self, dt: f32, lat_accel_mps2: f32, long_accel_mps2: f32) {
+        if !self.attached {
+            return;
+        }
+        let g = 9.81_f32;
+        let l = self.cable_len_m.max(2.0);
+        let damp = 0.85_f32;
+        let acc = [lat_accel_mps2, long_accel_mps2];
+        for (i, &a) in acc.iter().enumerate() {
+            let alpha = -(g / l) * self.swing_rad[i].sin() - (a / l) - damp * self.swing_rate[i];
+            self.swing_rate[i] += alpha * dt;
+            self.swing_rad[i] = (self.swing_rad[i] + self.swing_rate[i] * dt).clamp(-0.75, 0.75);
+        }
+    }
+
+    pub fn jettison(&mut self) {
+        self.attached = false;
+        self.mass_kg = 0.0;
+    }
+}
+
 pub struct BladeElementFdm {
     pub aircraft_name: String,
     pub empty_plus_pilot_kg: f32,
@@ -818,6 +903,8 @@ pub struct BladeElementFdm {
     pub pushback_mode: i8,
     pub airdrop: AirDropState,
     pub bird_flock: BirdFlockHazard,
+    pub jato: JatoBoosterState,
+    pub sling_load: SlingLoadState,
     last_flaps_cmd: f32,
     turb_phase: f32,
 }
@@ -1078,6 +1165,8 @@ impl BladeElementFdm {
             pushback_mode: 0,
             airdrop: AirDropState::default(),
             bird_flock: BirdFlockHazard::default(),
+            jato: JatoBoosterState::default(),
+            sling_load: SlingLoadState::default(),
             last_flaps_cmd: 0.0,
             turb_phase: 0.0,
         }
@@ -2400,6 +2489,15 @@ impl BladeElementFdm {
         dr.set(
             "sim/operation/failures/rel_bird_strike",
             if self.bird_flock.strike_occurred { 6.0 } else { 0.0 },
+        );
+        dr.set(
+            "sim/cockpit2/switches/jato_on",
+            if self.jato.firing { 1.0 } else { 0.0 },
+        );
+        dr.set("sim/flightmodel/misc/jato_left", self.jato.burn_remaining_s);
+        dr.set(
+            "sim/flightmodel/misc/slung_load_weight",
+            if self.sling_load.attached { self.sling_load.mass_kg } else { 0.0 },
         );
         for (i, eng) in self.engines.iter().enumerate() {
             let on_fire = self.failures.engine_fire.get(i).copied().unwrap_or(false);
@@ -4028,6 +4126,41 @@ mod tests {
         let ctrl = FlightControls::default();
         fdm.publish_datarefs(&ctrl, &mut dr);
         assert_eq!(dr.get("sim/operation/failures/rel_bird_strike"), 6.0);
+    }
+
+    #[test]
+    fn jato_rocket_booster_thrust_and_burnout() {
+        let acf = AcfAircraft::parse("I\n1004 Version\nACF\nP acf/_num_engines 4\n").unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, Path::new("."), Path::new("."));
+        let mut dr = DataRefStore::new();
+        fdm.jato.ignite();
+        let thrust = fdm.jato.step(2.0);
+        assert!(thrust > 30_000.0 && fdm.jato.firing);
+        let ctrl = FlightControls::default();
+        fdm.publish_datarefs(&ctrl, &mut dr);
+        assert_eq!(dr.get("sim/cockpit2/switches/jato_on"), 1.0);
+        assert!((dr.get("sim/flightmodel/misc/jato_left") - 10.0).abs() < 0.01);
+        // Burn through remaining 10s
+        let _ = fdm.jato.step(12.0);
+        assert!(!fdm.jato.firing && fdm.jato.step(1.0) == 0.0);
+    }
+
+    #[test]
+    fn helicopter_sling_load_pendulum_and_jettison() {
+        let acf = AcfAircraft::parse("I\n1004 Version\nACF\nP acf/_num_engines 1\n").unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, Path::new("."), Path::new("."));
+        let mut dr = DataRefStore::new();
+        fdm.sling_load.attached = true;
+        for _ in 0..30 {
+            fdm.sling_load.step(0.05, 4.0, 0.0);
+        }
+        assert!(fdm.sling_load.swing_rad[0].abs() > 0.05, "Lateral acceleration must swing cargo pendulum");
+        let ctrl = FlightControls::default();
+        fdm.publish_datarefs(&ctrl, &mut dr);
+        assert!((dr.get("sim/flightmodel/misc/slung_load_weight") - 450.0).abs() < 0.1);
+        fdm.sling_load.jettison();
+        fdm.publish_datarefs(&ctrl, &mut dr);
+        assert_eq!(dr.get("sim/flightmodel/misc/slung_load_weight"), 0.0);
     }
 }
 

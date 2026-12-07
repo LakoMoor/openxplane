@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v6.2.0 &middot; RUST &middot; WGPU &middot; 118/118 TESTS PASSING</div>
+          <div class="pill">v6.4.0 &middot; RUST &middot; WGPU &middot; 122/122 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/harrier_frigate_vtol_landing.gif" alt="Animated GIF of Marines Sea Harrier AV-8B performing VTOL vertical landing onto 3D Perry-Class Frigate stern helideck" data-lightbox="AV-8B Harrier VTOL Frigate Landing (24-frame Metal GPU capture) — Marines Sea Harrier descending vertically onto the 3D Perry-Class Frigate stern helideck with vectored-nozzle exhaust plumes." />
+            <figcaption>
+              <strong>AV-8B Harrier Frigate VTOL Landing (GIF)</strong>
+              <span>3D Perry-Class Frigate stern helideck collision &amp; vectored-nozzle VTOL exhaust plumes.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/c130_jato_rocket_takeoff.gif" alt="Animated GIF of C-130 Hercules firing JATO rocket boosters during steep climb out of KSEA" data-lightbox="C-130 JATO Rocket-Assisted Takeoff (24-frame Metal GPU capture) — C-130 Hercules firing aft fuselage JATO rocket bottles with glowing orange flames & dense white rocket smoke." />
+            <figcaption>
+              <strong>C-130 JATO Rocket Takeoff (GIF)</strong>
+              <span>JATO booster thrust physics, glowing rocket flames &amp; billowing dense white exhaust trails.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/viggen_mach_vapor_cone.png" alt="Saab JA37 Viggen breaking Mach 1.0 with 3D Prandtl-Glauert transonic Mach vapor cone and afterburner" data-lightbox="Saab JA37 Viggen Mach 1.0 Vapor Cone (v6.4.0) — 21 native OBJ8 parts, 3D Prandtl-Glauert transonic condensation cone & glowing afterburner plume over Puget Sound." />
+            <figcaption>
+              <strong>JA37 Viggen Mach 1.0 Vapor Cone (v6.4.0)</strong>
+              <span>3D Prandtl-Glauert transonic condensation cone &amp; afterburner over Puget Sound.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/bell206_sling_load_cargo.png" alt="Bell 206 JetRanger hauling an external 3D orange Sling-Load cargo crate on a swinging cable over KSEA" data-lightbox="Bell 206 External Sling-Load Cargo (v6.4.0) — Damped 2-axis pendulum sling-load physics, taut steel cable, 4-point yellow harness & high-visibility orange cargo crate." />
+            <figcaption>
+              <strong>Bell 206 3D Sling-Load Cargo (v6.4.0)</strong>
+              <span>Damped 2-axis pendulum physics, steel cable, yellow harness &amp; external cargo crate.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/b52_nasa_8engine_climb.gif" alt="Animated GIF of 8-engine B-52G NASA climbing with 8 dark turbojet exhaust smoke trails" data-lightbox="8-Engine B-52G NASA Climb (24-frame Metal GPU capture) — Iconic 8-engine NASA Stratofortress climbing through clouds with 8 dark turbojet exhaust smoke trails." />
             <figcaption>
@@ -563,8 +591,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v6.2)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>118/118 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v6.4)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>122/122 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -606,7 +634,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 118 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 122 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

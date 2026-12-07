@@ -99,6 +99,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v62: Option<PathBuf>,
 
+    /// Render the v6.4.0 showcase PNGs & animated GIFs headlessly to this directory and exit
+    #[arg(long)]
+    capture_showcase_v64: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -7784,6 +7788,216 @@ fn capture_showcase_v62(mut app: OpenXPlaneApp, out_dir: &Path) {
     app.fdm.airdrop.separation_m = 0.0;
 }
 
+/// Capture the v6.4.0 showcase:
+/// 1. `harrier_frigate_vtol_landing.gif` — Marines Sea Harrier VTOL landing on 3D Perry-Class Frigate helideck
+/// 2. `c130_jato_rocket_takeoff.gif` — C-130 Hercules steep JATO rocket-assisted takeoff from KSEA
+/// 3. `viggen_mach_vapor_cone.png` — Saab JA37 Viggen breaking Mach 1.0 with 3D Prandtl-Glauert Mach Vapor Cone
+/// 4. `bell206_sling_load_cargo.png` — Bell 206 JetRanger hauling 3D external Sling-Load cargo crate over KSEA
+fn capture_showcase_v64(app: OpenXPlaneApp, out_dir: &Path) {
+    use xpl_render::{
+        append_sling_load_cable, AmbientWorldActor, AmbientWorldActorKind, FRIGATE_POS,
+    };
+
+    std::fs::create_dir_all(out_dir).expect("create v64 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v6.4 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v64"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+
+    // 1. harrier_frigate_vtol_landing.gif (24 frames — AV-8B Sea Harrier VTOL descent onto Perry-Class Frigate)
+    let av8_path = app
+        .xplane_dir
+        .join("Aircraft/VTOL/Marines Sea Harrier/AV8B.acf");
+    if av8_path.is_file() {
+        if let Ok(av8_acf) = AcfAircraft::from_file(&av8_path) {
+            let av8_dir = av8_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&av8_acf, &av8_dir);
+            let mut av8_dr = DataRefStore::new();
+            av8_dr.set("sim/flightmodel2/gear/deploy_ratio[0]", 1.0);
+            av8_dr.set("sim/flightmodel2/gear/deploy_ratio[1]", 1.0);
+            av8_dr.set("sim/flightmodel2/gear/deploy_ratio[2]", 1.0);
+            av8_dr.set("sim/flightmodel2/controls/thrust_vector_ratio", 1.0);
+            renderer.particles.items.clear();
+            let deck = FRIGATE_POS + Vec3::new(0.0, 0.8, 36.0);
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                let alt = 18.0 * (1.0 - t) + 1.8;
+                let ac_p = deck + Vec3::new(3.0 * (1.0 - t), alt, 6.0 * (1.0 - t));
+                let ac_r = Quat::from_rotation_y(0.05 * (1.0 - t)) * Quat::from_rotation_x(0.06);
+                renderer
+                    .particles
+                    .spawn_vtol_hover_plume(ac_p - Vec3::Y * 1.1, Vec3::NEG_Y);
+                renderer.particles.step(0.08);
+                let cam = FRIGATE_POS + Vec3::new(36.0, 17.0, 64.0);
+                let rgba = renderer
+                    .render_to_rgba(cam, deck + Vec3::Y * 5.0, ac_p, ac_r, &av8_dr, 17.2, &[])
+                    .expect("render harrier_frigate_vtol_landing frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                85,
+                &out_dir.join("harrier_frigate_vtol_landing.gif"),
+            )
+            .expect("save harrier_frigate_vtol_landing.gif");
+            log::info!("Saved harrier_frigate_vtol_landing.gif (24 frames)");
+        }
+    }
+
+    // 2. c130_jato_rocket_takeoff.gif (24 frames — C-130 "Fat Albert" steep JATO rocket takeoff from KSEA)
+    let c130_path = app.xplane_dir.join("Aircraft/Heavy Metal/C-130/C-130.acf");
+    if c130_path.is_file() {
+        if let Ok(c130_acf) = AcfAircraft::from_file(&c130_path) {
+            let c130_dir = c130_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c130_acf, &c130_dir);
+            let mut c130_dr = DataRefStore::new();
+            c130_dr.set("sim/flightmodel2/gear/deploy_ratio[0]", 1.0);
+            c130_dr.set("sim/flightmodel2/gear/deploy_ratio[1]", 1.0);
+            c130_dr.set("sim/flightmodel2/gear/deploy_ratio[2]", 1.0);
+            renderer.particles.items.clear();
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                let pitch = 0.14 + t * 0.44; // steep 33° Blue Angels JATO climb!
+                let ac_p = Vec3::new(0.0, 14.0 + t * t * 145.0, -300.0 - t * 320.0);
+                let ac_r = Quat::from_rotation_x(pitch);
+                let fwd = (ac_r * Vec3::NEG_Z).normalize_or_zero();
+                let right = (ac_r * Vec3::X).normalize_or_zero();
+                // Left & right aft fuselage JATO rocket racks
+                let left_jato = ac_p - right * 2.4 - fwd * 5.2 - Vec3::Y * 0.6;
+                let right_jato = ac_p + right * 2.4 - fwd * 5.2 - Vec3::Y * 0.6;
+                renderer.particles.spawn_jato_rocket_smoke(left_jato, fwd);
+                renderer.particles.spawn_jato_rocket_smoke(right_jato, fwd);
+                renderer.particles.step(0.09);
+                let cam = ac_p + Vec3::new(42.0, 12.0, 38.0);
+                let rgba = renderer
+                    .render_to_rgba(cam, ac_p, ac_p, ac_r, &c130_dr, 15.5, &[])
+                    .expect("render c130_jato_rocket_takeoff frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                85,
+                &out_dir.join("c130_jato_rocket_takeoff.gif"),
+            )
+            .expect("save c130_jato_rocket_takeoff.gif");
+            log::info!("Saved c130_jato_rocket_takeoff.gif (24 frames)");
+        }
+    }
+
+    // 3. viggen_mach_vapor_cone.png (Saab JA37 Viggen breaking Mach 1.0 with 3D Prandtl-Glauert Vapor Cone)
+    let vig_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/Viggen JA37/VIGGEN37.acf");
+    if vig_path.is_file() {
+        if let Ok(vig_acf) = AcfAircraft::from_file(&vig_path) {
+            let vig_dir = vig_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&vig_acf, &vig_dir);
+            let vig_dr = DataRefStore::new();
+            renderer.particles.items.clear();
+            let ac_p = Vec3::new(-1400.0, 420.0, -1800.0);
+            let yaw = -0.35_f32;
+            let ac_r = Quat::from_rotation_y(yaw);
+            renderer.set_ambient_world_actors(&[AmbientWorldActor {
+                kind: AmbientWorldActorKind::MachVaporCone,
+                position: ac_p,
+                yaw_rad: yaw,
+                primary_color: [0.96, 0.98, 1.0, 0.72],
+            }]);
+            let mut ab = Vec::new();
+            append_afterburner_plumes(&mut ab, ac_p, ac_r, 1, 5.5);
+            let fwd = (ac_r * Vec3::NEG_Z).normalize_or_zero();
+            let right = (ac_r * Vec3::X).normalize_or_zero();
+            let cam = ac_p - fwd * 12.0 + right * 20.0 + Vec3::Y * 4.5;
+            renderer
+                .render_to_png(
+                    cam,
+                    ac_p,
+                    ac_p,
+                    ac_r,
+                    &vig_dr,
+                    16.6,
+                    &ab,
+                    &out_dir.join("viggen_mach_vapor_cone.png"),
+                )
+                .expect("save viggen_mach_vapor_cone.png");
+            log::info!("Saved viggen_mach_vapor_cone.png");
+        }
+    }
+
+    // 4. bell206_sling_load_cargo.png (Bell 206 JetRanger hauling 3D external Sling-Load cargo crate over KSEA)
+    let bell_path = app
+        .xplane_dir
+        .join("Aircraft/Helicopters/Bell 206/Jetranger.acf");
+    if bell_path.is_file() {
+        if let Ok(bell_acf) = AcfAircraft::from_file(&bell_path) {
+            let bell_dir = bell_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&bell_acf, &bell_dir);
+            let mut bell_dr = DataRefStore::new();
+            bell_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+            renderer.particles.items.clear();
+            let ac_p = Vec3::new(120.0, 105.0, -320.0);
+            let ac_r = Quat::from_rotation_y(0.45) * Quat::from_rotation_x(-0.08);
+            let cargo_p = ac_p + Vec3::new(-1.8, -12.5, 2.2);
+            renderer.set_ambient_world_actors(&[AmbientWorldActor {
+                kind: AmbientWorldActorKind::SlingLoadCargo,
+                position: cargo_p,
+                yaw_rad: 0.45,
+                primary_color: [0.92, 0.34, 0.12, 1.0],
+            }]);
+            let mut lines = Vec::new();
+            append_sling_load_cable(&mut lines, ac_p, cargo_p);
+            let cam = ac_p + Vec3::new(22.0, -3.5, 20.0);
+            let look = ac_p.lerp(cargo_p, 0.45);
+            renderer
+                .render_to_png(
+                    cam,
+                    look,
+                    ac_p,
+                    ac_r,
+                    &bell_dr,
+                    14.8,
+                    &lines,
+                    &out_dir.join("bell206_sling_load_cargo.png"),
+                )
+                .expect("save bell206_sling_load_cargo.png");
+            log::info!("Saved bell206_sling_load_cargo.png");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -7798,7 +8012,12 @@ fn main() {
     let showcase_v58_dir = cli.capture_showcase_v58.clone();
     let showcase_v60_dir = cli.capture_showcase_v60.clone();
     let showcase_v62_dir = cli.capture_showcase_v62.clone();
+    let showcase_v64_dir = cli.capture_showcase_v64.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v64_dir {
+        capture_showcase_v64(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v62_dir {
         capture_showcase_v62(app, &dir);
         return;

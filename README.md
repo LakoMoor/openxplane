@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-118%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-122%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| AV-8B Harrier VTOL Frigate Helideck Landing (GIF, `v6.4.0`) | C-130 "Fat Albert" JATO Rocket Takeoff (GIF, `v6.4.0`) |
+| :---: | :---: |
+| ![Harrier Frigate VTOL Landing GIF](docs/assets/screenshots/harrier_frigate_vtol_landing.gif) | ![C-130 JATO Rocket Takeoff GIF](docs/assets/screenshots/c130_jato_rocket_takeoff.gif) |
+| *3D Perry-Class Frigate stern helideck, collision & Harrier vectored-nozzle VTOL plumes* | *JATO rocket booster physics (`sim/cockpit2/switches/jato_on`), flames & dense white smoke* |
+
+| Saab JA37 Viggen Mach 1.0 Vapor Cone (`v6.4.0`) | Bell 206 External 3D Sling-Load Cargo (`v6.4.0`) |
+| :---: | :---: |
+| ![Viggen Mach Vapor Cone](docs/assets/screenshots/viggen_mach_vapor_cone.png) | ![Bell 206 Sling-Load Cargo](docs/assets/screenshots/bell206_sling_load_cargo.png) |
+| *21 OBJ8 parts, 3D Prandtl-Glauert transonic condensation cone & afterburner* | *Damped 2-axis pendulum sling-load physics, taut cable, yellow harness & orange crate* |
 
 | 8-Engine B-52G NASA Turbojet Climb (GIF, `v6.2.0`) | B747-100 NASA SCA + Space Shuttle Separation (GIF, `v6.2.0`) |
 | :---: | :---: |
@@ -202,7 +212,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v6.2.0` — 118/118 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v6.4.0` — 122/122 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -269,7 +279,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 118 workspace unit & integration tests
+# Run all 122 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

@@ -450,6 +450,165 @@ pub unsafe extern "C" fn XPLMMapUnproject(
     if !out_longitude.is_null() { *out_longitude = lon; }
 }
 
+// ---------------------------------------------------------------------------
+// XPWidgets Core C-ABI (XPCreateWidget, XPDestroyWidget, Show/Hide, Descriptor, Properties)
+// ---------------------------------------------------------------------------
+
+pub type XPWidgetID = *mut c_void;
+
+#[derive(Debug, Clone)]
+struct XpWidgetRecord {
+    visible: bool,
+    descriptor: String,
+    properties: HashMap<c_int, isize>,
+}
+
+static XP_WIDGETS: OnceLock<Mutex<HashMap<usize, XpWidgetRecord>>> = OnceLock::new();
+static NEXT_WIDGET_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+fn xp_widgets() -> &'static Mutex<HashMap<usize, XpWidgetRecord>> {
+    XP_WIDGETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// `XPCreateWidget` — creates a native XPWidgets UI node (window, button, text field, subwindow).
+///
+/// # Safety
+/// `in_descriptor` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPCreateWidget(
+    _in_left: c_int,
+    _in_top: c_int,
+    _in_right: c_int,
+    _in_bottom: c_int,
+    in_visible: c_int,
+    in_descriptor: *const c_char,
+    _in_is_root: c_int,
+    _in_container: XPWidgetID,
+    _in_class: c_int,
+) -> XPWidgetID {
+    let desc = if in_descriptor.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(in_descriptor).to_string_lossy().into_owned()
+    };
+    let id = NEXT_WIDGET_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut map) = xp_widgets().lock() {
+        map.insert(
+            id,
+            XpWidgetRecord {
+                visible: in_visible != 0,
+                descriptor: desc,
+                properties: HashMap::new(),
+            },
+        );
+    }
+    id as XPWidgetID
+}
+
+#[no_mangle]
+pub extern "C" fn XPDestroyWidget(in_widget: XPWidgetID, _in_destroy_children: c_int) {
+    if let Ok(mut map) = xp_widgets().lock() {
+        map.remove(&(in_widget as usize));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPShowWidget(in_widget: XPWidgetID) {
+    if let Ok(mut map) = xp_widgets().lock() {
+        if let Some(w) = map.get_mut(&(in_widget as usize)) {
+            w.visible = true;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPHideWidget(in_widget: XPWidgetID) {
+    if let Ok(mut map) = xp_widgets().lock() {
+        if let Some(w) = map.get_mut(&(in_widget as usize)) {
+            w.visible = false;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPIsWidgetVisible(in_widget: XPWidgetID) -> c_int {
+    xp_widgets()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&(in_widget as usize)).map(|w| if w.visible { 1 } else { 0 }))
+        .unwrap_or(0)
+}
+
+/// `XPSetWidgetDescriptor` — updates a widget's caption/text.
+///
+/// # Safety
+/// `in_descriptor` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn XPSetWidgetDescriptor(in_widget: XPWidgetID, in_descriptor: *const c_char) {
+    if in_descriptor.is_null() {
+        return;
+    }
+    let desc = CStr::from_ptr(in_descriptor).to_string_lossy().into_owned();
+    if let Ok(mut map) = xp_widgets().lock() {
+        if let Some(w) = map.get_mut(&(in_widget as usize)) {
+            w.descriptor = desc;
+        }
+    }
+}
+
+/// `XPGetWidgetDescriptor` — copies a widget's caption/text into `out_descriptor`.
+///
+/// # Safety
+/// `out_descriptor` must be null or writable for `in_max_desc_length` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn XPGetWidgetDescriptor(
+    in_widget: XPWidgetID,
+    out_descriptor: *mut c_char,
+    in_max_desc_length: c_int,
+) -> c_int {
+    let Ok(map) = xp_widgets().lock() else { return 0 };
+    let Some(w) = map.get(&(in_widget as usize)) else { return 0 };
+    let bytes = w.descriptor.as_bytes();
+    if !out_descriptor.is_null() && in_max_desc_length > 0 {
+        let n = bytes.len().min((in_max_desc_length - 1) as usize);
+        std::ptr::copy_nonoverlapping(bytes.as_ptr() as *const c_char, out_descriptor, n);
+        *out_descriptor.add(n) = 0;
+    }
+    bytes.len() as c_int
+}
+
+#[no_mangle]
+pub extern "C" fn XPSetWidgetProperty(in_widget: XPWidgetID, in_property: c_int, in_value: isize) {
+    if let Ok(mut map) = xp_widgets().lock() {
+        if let Some(w) = map.get_mut(&(in_widget as usize)) {
+            w.properties.insert(in_property, in_value);
+        }
+    }
+}
+
+/// `XPGetWidgetProperty` — reads an integer/pointer property from an XPWidget.
+///
+/// # Safety
+/// `in_exists` may be null or a valid writable pointer.
+#[no_mangle]
+pub unsafe extern "C" fn XPGetWidgetProperty(
+    in_widget: XPWidgetID,
+    in_property: c_int,
+    in_exists: *mut c_int,
+) -> isize {
+    let Ok(map) = xp_widgets().lock() else {
+        if !in_exists.is_null() { *in_exists = 0; }
+        return 0;
+    };
+    if let Some(val) = map.get(&(in_widget as usize)).and_then(|w| w.properties.get(&in_property).copied()) {
+        if !in_exists.is_null() { *in_exists = 1; }
+        val
+    } else {
+        if !in_exists.is_null() { *in_exists = 0; }
+        0
+    }
+}
+
 pub type XPLMFlightLoopID = *mut c_void;
 
 #[repr(C)]
@@ -2742,5 +2901,35 @@ mod tests {
         assert_eq!(alt, 14000);
         assert!((flt - 48.12).abs() < 0.01 && (fln - (-122.45)).abs() < 0.01);
         XPLMClearFMSEntry(4);
+    }
+
+    #[test]
+    fn xp_widgets_core_c_abi_lifecycle() {
+        let title = CString::new("BetterPushback Planner").unwrap();
+        let w = unsafe {
+            XPCreateWidget(100, 400, 500, 100, 1, title.as_ptr(), 1, std::ptr::null_mut(), 1)
+        };
+        assert!(!w.is_null());
+        assert_eq!(XPIsWidgetVisible(w), 1);
+        XPHideWidget(w);
+        assert_eq!(XPIsWidgetVisible(w), 0);
+        XPShowWidget(w);
+        assert_eq!(XPIsWidgetVisible(w), 1);
+
+        let updated = CString::new("Pushback Ready").unwrap();
+        let mut buf = [0 as c_char; 64];
+        unsafe {
+            XPSetWidgetDescriptor(w, updated.as_ptr());
+            let len = XPGetWidgetDescriptor(w, buf.as_mut_ptr(), 64);
+            assert_eq!(len, 14);
+            assert_eq!(CStr::from_ptr(buf.as_ptr()).to_str().unwrap(), "Pushback Ready");
+        }
+        XPSetWidgetProperty(w, 1101, 42);
+        let mut exists = 0;
+        let val = unsafe { XPGetWidgetProperty(w, 1101, &mut exists) };
+        assert_eq!(exists, 1);
+        assert_eq!(val, 42);
+        XPDestroyWidget(w, 1);
+        assert_eq!(XPIsWidgetVisible(w), 0);
     }
 }
