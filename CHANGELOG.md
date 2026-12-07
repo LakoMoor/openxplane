@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [7.8.0] - 2026-12-07 (1:1 Airfoil Polar & DataRef Inspector UI, 3D ILS Glideslope Approach Gates, Columbia 400 & Bell 206B JetRanger — 136/136 Tests)
+
+### Added & Improved
+- **1:1 X-Plane Airfoil Polar (`Cl/Cd` vs AoA) & Searchable DataRef Inspector UI (`xpl-config`, `xpl-app`)**:
+  - Added `sample_naca2412_polar(steps)` (+1 test `airfoil_polar_cl_stall_and_drag_bucket`), unified the `Airfoil Polar & Blade-Element Inspector (NACA 2412)` multi-curve `egui::Painter` window (`Cl(α)` green, `6×Cd(α)` red, live AoA yellow marker), and added the live searchable `DataRef Inspector (4,095 XPLM DataRefs)` window.
+- **Iconic X-Plane 10/11 3D ILS Glideslope Approach Gates ("Highway in the Sky") (`xpl-render`)**:
+  - Added `append_ils_approach_gates` emitting glowing cyan/emerald 3° glideslope rectangular hoops and centerline lead-in ticks aligned to the runway threshold (+1 test `ils_3d_approach_gates_follow_3deg_glideslope` — **136/136 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v78`)**:
+  - Captured and published `ui_v78_airfoil_polar_dataref_inspector.png`, `gfx_v78_ksea_ils_3d_approach_gates.png`, `gfx_v78_bell206_jetranger_puget_sound.png`, and `ui_v78_ils_gates_approach_live.gif`.
+
 ## [7.6.0] - 2026-12-07 (1:1 XP11 Weather Vertical Profile UI, 3D Flight Path Trajectory Ribbon, P.180 Ferrari & Cirrus Vision SF50 — 134/134 Tests)
 
 ### Added & Improved

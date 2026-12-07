@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-134%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-136%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 Airfoil Polar & DataRef Inspector UI (`v7.8.0`) | Live 3D ILS Approach Gates ("Highway in the Sky") (GIF, `v7.8.0`) |
+| :---: | :---: |
+| ![Airfoil Polar & DataRef Inspector](docs/assets/screenshots/ui_v78_airfoil_polar_dataref_inspector.png) | ![Live 3D ILS Approach Gates GIF](docs/assets/screenshots/ui_v78_ils_gates_approach_live.gif) |
+| *Live NACA 2412 `Cl(α)`/`6×Cd(α)` polar curve & searchable 4,095 XPLM DataRef Inspector* | *24-frame Columbia 400 (`N842X`) descending through glowing 3D ILS glideslope gates + live HUD* |
+
+| Columbia 400 + 3D ILS Glideslope Gates at KSEA (`v7.8.0`) | Bell 206B JetRanger III over Puget Sound (`v7.8.0`) |
+| :---: | :---: |
+| ![KSEA 3D ILS Approach Gates](docs/assets/screenshots/gfx_v78_ksea_ils_3d_approach_gates.png) | ![Bell 206B JetRanger III Puget Sound](docs/assets/screenshots/gfx_v78_bell206_jetranger_puget_sound.png) |
+| *Iconic X-Plane 10/11 3° 3D ILS Approach Gates aligned straight down KSEA Runway 16L* | *Turquoise Bell 206B JetRanger III (`HeliJet`) hovering over PNW conifers & Puget Sound* |
 
 | 1:1 XP11 Weather Vertical Profile & Keyboard Ref (`v7.6.0`) | P.180 Ferrari Live 3D Flight Path Ribbon + HUD (GIF, `v7.6.0`) |
 | :---: | :---: |
@@ -272,7 +282,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v7.6.0` — 134/134 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v7.8.0` — 136/136 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -339,7 +349,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 134 workspace unit & integration tests
+# Run all 136 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

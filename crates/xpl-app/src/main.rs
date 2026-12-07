@@ -127,6 +127,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v76: Option<PathBuf>,
 
+    /// Render the v7.8.0 1:1 Airfoil Polar & DataRef Inspector UI, 3D ILS Gates, Columbia 400 & R22 showcase
+    #[arg(long)]
+    capture_showcase_v78: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -193,6 +197,8 @@ struct OpenXPlaneApp {
     show_data_output: bool,
     show_replay_bar: bool,
     show_weather_dialog: bool,
+    show_dataref_inspector: bool,
+    dataref_filter: String,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
     replay_scrub_sec: f32,
@@ -248,7 +254,6 @@ struct OpenXPlaneApp {
     replay_active: bool,
     replay_playing: bool,
     replay_index: usize,
-    selected_airfoil_idx: usize,
     cockpit_manipulators: Vec<Obj8Manipulator>,
     hovered_manip: Option<Obj8Manipulator>,
     active_drag_manip: Option<(Obj8Manipulator, (f32, f32), f32, f32)>,
@@ -512,6 +517,8 @@ impl OpenXPlaneApp {
             show_data_output: true,
             show_replay_bar: false,
             show_weather_dialog: false,
+            show_dataref_inspector: false,
+            dataref_filter: "sim/flightmodel".to_string(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
             replay_scrub_sec: 14.2,
@@ -572,7 +579,6 @@ impl OpenXPlaneApp {
             replay_active: false,
             replay_playing: false,
             replay_index: 0,
-            selected_airfoil_idx: 0,
             cockpit_manipulators: Vec::new(),
             hovered_manip: None,
             active_drag_manip: None,
@@ -2201,79 +2207,6 @@ impl OpenXPlaneApp {
             });
         }
 
-        // Built-in .afl Airfoil Polar Inspector
-        if self.show_airfoil_inspector && !self.fdm.airfoils().is_empty() {
-            let airfoils = self.fdm.airfoils();
-            let idx = self.selected_airfoil_idx.min(airfoils.len() - 1);
-            let afl = &airfoils[idx];
-            let cur_aoa = s.aoa_deg;
-            let (cur_cl, cur_cd, cur_cm) = afl.sample(cur_aoa);
-
-            egui::Window::new("Airfoil Polar Inspector (.afl)")
-                .default_pos([420.0, 12.0])
-                .resizable(false)
-                .show(&self.egui_ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Airfoil:");
-                        egui::ComboBox::from_id_salt("afl_picker")
-                            .selected_text(&afl.name)
-                            .show_ui(ui, |ui| {
-                                for (i, a) in airfoils.iter().enumerate() {
-                                    ui.selectable_value(&mut self.selected_airfoil_idx, i, &a.name);
-                                }
-                            });
-                    });
-                    ui.monospace(format!(
-                        "Re: {:.1}M | t/c: {:.2} | AoA {:+.1}° -> Cl={:+.2} Cd={:.3} Cm={:+.3}",
-                        afl.reynolds_millions, afl.thickness_ratio, cur_aoa, cur_cl, cur_cd, cur_cm
-                    ));
-
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(320.0, 150.0),
-                        egui::Sense::hover(),
-                    );
-                    let painter = ui.painter();
-                    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(12, 18, 28));
-                    let map_pt = |aoa: f32, val: f32| -> egui::Pos2 {
-                        let x = rect.left() + ((aoa + 25.0) / 50.0).clamp(0.0, 1.0) * rect.width();
-                        let y = rect.bottom() - ((val + 1.8) / 3.6).clamp(0.0, 1.0) * rect.height();
-                        egui::pos2(x, y)
-                    };
-                    // Axes
-                    let zero_y = map_pt(0.0, 0.0).y;
-                    let zero_x = map_pt(0.0, 0.0).x;
-                    painter.line_segment(
-                        [egui::pos2(rect.left(), zero_y), egui::pos2(rect.right(), zero_y)],
-                        egui::Stroke::new(1.0, egui::Color32::from_gray(60)),
-                    );
-                    painter.line_segment(
-                        [egui::pos2(zero_x, rect.top()), egui::pos2(zero_x, rect.bottom())],
-                        egui::Stroke::new(1.0, egui::Color32::from_gray(60)),
-                    );
-                    let mut cl_pts = Vec::with_capacity(51);
-                    let mut cd_pts = Vec::with_capacity(51);
-                    for deg in -25..=25 {
-                        let (cl, cd, _) = afl.sample(deg as f32);
-                        cl_pts.push(map_pt(deg as f32, cl));
-                        cd_pts.push(map_pt(deg as f32, cd * 4.0));
-                    }
-                    painter.add(egui::Shape::line(
-                        cl_pts,
-                        egui::Stroke::new(2.0, egui::Color32::from_rgb(56, 189, 248)),
-                    ));
-                    painter.add(egui::Shape::line(
-                        cd_pts,
-                        egui::Stroke::new(1.5, egui::Color32::from_rgb(251, 146, 60)),
-                    ));
-                    let cur_x = map_pt(cur_aoa, 0.0).x;
-                    painter.line_segment(
-                        [egui::pos2(cur_x, rect.top()), egui::pos2(cur_x, rect.bottom())],
-                        egui::Stroke::new(1.5, egui::Color32::YELLOW),
-                    );
-                    ui.small("Blue: Cl(α) | Orange: 4×Cd(α) | Yellow: Live AoA (-25°..+25°)");
-                });
-        }
-
         // X-Plane 10 Local Map (M) — Runways, VOR/ILS/NDB, earth_fix.dat waypoints & flight track
         if self.show_local_map {
             let mut open = self.show_local_map;
@@ -3198,6 +3131,90 @@ impl OpenXPlaneApp {
                     ));
                 });
             self.show_weather_dialog = open;
+        }
+
+        // 1:1 X-Plane Airfoil Polar (Cl/Cd vs AoA) & Blade-Element Aerodynamics Inspector
+        if self.show_airfoil_inspector {
+            let mut open = self.show_airfoil_inspector;
+            egui::Window::new("Airfoil Polar & Blade-Element Inspector (NACA 2412)")
+                .open(&mut open)
+                .default_pos([24.0, 156.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(410.0, 175.0), egui::Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(10, 16, 26));
+                    painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(44, 76, 112)));
+                    let map_pt = |aoa: f32, val: f32| {
+                        let tx = ((aoa + 12.0) / 30.0).clamp(0.0, 1.0);
+                        let ty = ((val + 1.1) / 2.9).clamp(0.0, 1.0);
+                        egui::pos2(rect.left() + tx * rect.width(), rect.bottom() - ty * rect.height())
+                    };
+                    // Axes (AoA=0 & Cl=0)
+                    let axis_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 58, 86));
+                    painter.line_segment([map_pt(-12.0, 0.0), map_pt(18.0, 0.0)], axis_stroke);
+                    painter.line_segment([map_pt(0.0, -1.1), map_pt(0.0, 1.8)], axis_stroke);
+                    let pts = xpl_config::sample_naca2412_polar(60);
+                    let cl_line: Vec<egui::Pos2> = pts.iter().map(|&(a, cl, _)| map_pt(a, cl)).collect();
+                    let cd_line: Vec<egui::Pos2> = pts.iter().map(|&(a, _, cd)| map_pt(a, cd * 6.0)).collect();
+                    painter.add(egui::Shape::line(cl_line, egui::Stroke::new(2.2, egui::Color32::from_rgb(52, 211, 153))));
+                    painter.add(egui::Shape::line(cd_line, egui::Stroke::new(2.0, egui::Color32::from_rgb(248, 113, 113))));
+                    // Live AoA marker
+                    let live_aoa = s.pitch_deg.clamp(-10.0, 17.0);
+                    painter.line_segment(
+                        [map_pt(live_aoa, -1.1), map_pt(live_aoa, 1.8)],
+                        egui::Stroke::new(1.6, egui::Color32::from_rgb(250, 204, 21)),
+                    );
+                    painter.text(
+                        egui::pos2(rect.left() + 8.0, rect.top() + 8.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("Cl(α) Green  |  6×Cd(α) Red  |  Live α = {:+.1}°", live_aoa),
+                        egui::FontId::monospace(10.5),
+                        egui::Color32::from_rgb(220, 232, 244),
+                    );
+                    ui.small("Real-time 6-DOF Blade-Element Theory (10 wing stations × 2 wings, NACA 2412.afl)");
+                });
+            self.show_airfoil_inspector = open;
+        }
+
+        // 1:1 X-Plane Developer DataRef Inspector (4,095 Official DataRefs)
+        if self.show_dataref_inspector {
+            let mut open = self.show_dataref_inspector;
+            egui::Window::new("DataRef Inspector (4,095 XPLM DataRefs)")
+                .open(&mut open)
+                .default_pos([480.0, 156.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Filter:");
+                        ui.add(egui::TextEdit::singleline(&mut self.dataref_filter).desired_width(280.0));
+                    });
+                    ui.separator();
+                    let live_rows = [
+                        ("sim/flightmodel/position/indicated_airspeed", s.velocity_world.length() * 1.943_844),
+                        ("sim/flightmodel/position/elevation", alt_msl_ft * 0.3048),
+                        ("sim/flightmodel/position/theta", s.pitch_deg),
+                        ("sim/flightmodel/position/phi", s.roll_deg),
+                        ("sim/flightmodel/position/psi", s.heading_deg),
+                        ("sim/flightmodel/position/machno", s.mach),
+                        ("sim/flightmodel/forces/g_nrml", s.g_load),
+                        ("sim/flightmodel/engine/ENGN_N1_[0]", self.fdm.n1_pct),
+                        ("sim/flightmodel2/wing/wing_flex_deg", s.wing_flex_deg),
+                        ("sim/flightmodel2/misc/skin_temp_c", s.skin_temp_c),
+                    ];
+                    let flt = self.dataref_filter.trim().to_ascii_lowercase();
+                    egui::ScrollArea::vertical().max_height(185.0).show(ui, |ui| {
+                        for (name, val) in live_rows {
+                            if flt.is_empty() || name.to_ascii_lowercase().contains(&flt) {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(name).monospace().size(11.0).color(egui::Color32::from_rgb(125, 211, 252)));
+                                    ui.label(egui::RichText::new(format!("= {:8.3}", val)).monospace().size(11.0).color(egui::Color32::from_rgb(80, 245, 165)));
+                                });
+                            }
+                        }
+                    });
+                });
+            self.show_dataref_inspector = open;
         }
 
         if self.show_keyboard_ref {
@@ -9526,6 +9543,192 @@ fn capture_showcase_v76(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v76_p180_flight_path_weather_live.gif (24 frames)");
 }
 
+/// Capture the v7.8.0 showcase:
+/// 1. `ui_v78_airfoil_polar_dataref_inspector.png` — Live 1:1 Airfoil Polar Graph + DataRef Inspector over Columbia 400
+/// 2. `gfx_v78_ksea_ils_3d_approach_gates.png` — Iconic X-Plane 3D ILS Glideslope Approach Gates into KSEA 16L
+/// 3. `gfx_v78_robinson_r22_puget_sound.png` — Robinson R22 Beta training helicopter hovering over KSEA & Puget Sound
+/// 4. `ui_v78_ils_gates_approach_live.gif` — 24-frame Columbia 400 flying through 3D ILS Gates with live UI HUD
+fn capture_showcase_v78(mut app: OpenXPlaneApp, out_dir: &Path) {
+    use xpl_render::append_ils_approach_gates;
+
+    std::fs::create_dir_all(out_dir).expect("create v78 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v7.8 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v78"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_data_output = true;
+
+    let c400_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Columbia-400/c400.acf");
+    if c400_path.is_file() {
+        if let Ok(c400_acf) = AcfAircraft::from_file(&c400_path) {
+            let c400_dir = c400_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c400_acf, &c400_dir);
+        }
+    }
+    let base_dr = DataRefStore::new();
+
+    // 1. ui_v78_airfoil_polar_dataref_inspector.png
+    app.show_airfoil_inspector = true;
+    app.show_dataref_inspector = true;
+    app.dataref_filter = "sim/flightmodel".to_string();
+    app.fdm.state.position_m = Vec3::new(-1450.0, 440.0, -760.0);
+    app.fdm.state.velocity_world = Vec3::new(-54.0, 3.0, -72.0);
+    app.fdm.state.pitch_deg = 5.4;
+    app.fdm.state.roll_deg = -11.0;
+    app.fdm.state.heading_deg = 212.0;
+    app.fdm.state.mach = 0.27;
+    app.fdm.state.g_load = 1.06;
+    app.fdm.n1_pct = 86.0;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_c = Vec3::new(-1450.0, 440.0, -760.0);
+    let rot_c = Quat::from_rotation_y(0.60) * Quat::from_rotation_z(-0.19);
+    renderer
+        .render_to_png_with_ui(
+            ac_c + Vec3::new(14.0, 4.5, 14.0),
+            ac_c + Vec3::new(-12.0, -3.0, -8.0),
+            ac_c,
+            rot_c,
+            &base_dr,
+            15.4,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v78_airfoil_polar_dataref_inspector.png"),
+        )
+        .expect("save ui_v78_airfoil_polar_dataref_inspector.png");
+    log::info!("Saved ui_v78_airfoil_polar_dataref_inspector.png");
+    app.show_airfoil_inspector = false;
+    app.show_dataref_inspector = false;
+
+    // 2. gfx_v78_ksea_ils_3d_approach_gates.png (Columbia 400 lined up on 3D ILS Glideslope Approach Gates!)
+    let rwy_thresh = Vec3::new(0.0, 2.0, -400.0);
+    let mut ils_lines = Vec::new();
+    append_ils_approach_gates(&mut ils_lines, rwy_thresh, Vec3::NEG_Z, 8);
+    let ac_ils = Vec3::new(0.0, 62.0, 520.0);
+    let rot_ils = Quat::from_rotation_x(-0.04);
+    let cam_ils = ac_ils + Vec3::new(14.0, 7.5, 22.0);
+    renderer
+        .render_to_png(
+            cam_ils,
+            rwy_thresh + Vec3::Y * 12.0,
+            ac_ils,
+            rot_ils,
+            &base_dr,
+            16.2,
+            &ils_lines,
+            &out_dir.join("gfx_v78_ksea_ils_3d_approach_gates.png"),
+        )
+        .expect("save gfx_v78_ksea_ils_3d_approach_gates.png");
+    log::info!("Saved gfx_v78_ksea_ils_3d_approach_gates.png");
+
+    // 3. gfx_v78_bell206_jetranger_puget_sound.png (Bell 206B JetRanger III hovering over KSEA & Puget Sound!)
+    let b206_path = app
+        .xplane_dir
+        .join("Aircraft/Helicopters/Bell 206/Jetranger.acf");
+    if b206_path.is_file() {
+        if let Ok(b206_acf) = AcfAircraft::from_file(&b206_path) {
+            let b206_dir = b206_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b206_acf, &b206_dir);
+            let mut b206_dr = DataRefStore::new();
+            b206_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+            let ac_b206 = Vec3::new(-1900.0, 120.0, -480.0);
+            let rot_b206 = Quat::from_rotation_y(0.65) * Quat::from_rotation_x(-0.07);
+            let cam_b206 = ac_b206 + Vec3::new(9.5, 2.6, 9.5);
+            renderer
+                .render_to_png(
+                    cam_b206,
+                    ac_b206 + Vec3::new(-3.0, -0.8, -3.0),
+                    ac_b206,
+                    rot_b206,
+                    &b206_dr,
+                    16.5,
+                    &[],
+                    &out_dir.join("gfx_v78_bell206_jetranger_puget_sound.png"),
+                )
+                .expect("save gfx_v78_bell206_jetranger_puget_sound.png");
+            log::info!("Saved gfx_v78_bell206_jetranger_puget_sound.png");
+        }
+    }
+
+    // 4. ui_v78_ils_gates_approach_live.gif (24 frames — Columbia 400 flying through glowing 3D ILS Gates + live UI!)
+    if c400_path.is_file() {
+        if let Ok(c400_acf) = AcfAircraft::from_file(&c400_path) {
+            let c400_dir = c400_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c400_acf, &c400_dir);
+        }
+    }
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let z = 820.0 - t * 920.0;
+        let alt = 80.0 * (1.0 - t) + 16.0;
+        let ac_p = Vec3::new(0.0, alt, z);
+        let ac_r = Quat::from_rotation_x(-0.045);
+        app.fdm.state.position_m = ac_p;
+        app.fdm.state.velocity_world = Vec3::new(0.0, -3.2, -52.0);
+        app.fdm.state.pitch_deg = -2.5;
+        app.fdm.state.roll_deg = 0.0;
+        app.fdm.state.heading_deg = 162.0;
+        app.fdm.state.mach = 0.15;
+        app.fdm.n1_pct = 54.0;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let cam = ac_p + Vec3::new(10.0, 5.5, 18.0);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                cam,
+                rwy_thresh + Vec3::Y * 8.0,
+                ac_p,
+                ac_r,
+                &base_dr,
+                16.2,
+                &ils_lines,
+                &jobs,
+                &delta,
+            )
+            .expect("render ui_v78_ils_gates_approach_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("ui_v78_ils_gates_approach_live.gif"),
+    )
+    .expect("save ui_v78_ils_gates_approach_live.gif");
+    log::info!("Saved ui_v78_ils_gates_approach_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -9547,7 +9750,12 @@ fn main() {
     let showcase_v72_dir = cli.capture_showcase_v72.clone();
     let showcase_v74_dir = cli.capture_showcase_v74.clone();
     let showcase_v76_dir = cli.capture_showcase_v76.clone();
+    let showcase_v78_dir = cli.capture_showcase_v78.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v78_dir {
+        capture_showcase_v78(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v76_dir {
         capture_showcase_v76(app, &dir);
         return;

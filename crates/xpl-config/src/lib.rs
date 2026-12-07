@@ -491,6 +491,25 @@ impl FlightSituation {
     }
 }
 
+/// Sample `(aoa_deg, cl, cd)` over `-12°..+18°` for the 1:1 X-Plane Airfoil Polar (`NACA 2412`) inspector.
+pub fn sample_naca2412_polar(steps: usize) -> Vec<(f32, f32, f32)> {
+    let n = steps.max(4);
+    (0..=n)
+        .map(|i| {
+            let aoa = -12.0 + 30.0 * (i as f32 / n as f32);
+            let cl_lin = 0.24 + 0.105 * aoa;
+            let cl = if aoa > 13.5 {
+                let stall = (aoa - 13.5) * 0.18;
+                (cl_lin - stall * stall * 2.2).max(0.75)
+            } else {
+                cl_lin.clamp(-1.05, 1.62)
+            };
+            let cd = 0.008 + 0.00055 * (aoa - 1.5).powi(2) + if aoa > 13.5 { (aoa - 13.5) * 0.032 } else { 0.0 };
+            (aoa, cl, cd)
+        })
+        .collect()
+}
+
 /// ISA lapse-rate temperature (°C) at `alt_ft` (clamped at tropopause 36,089 ft).
 pub fn isa_temp_c_at_alt_ft(alt_ft: f32, sea_level_c: f32) -> f32 {
     let clamped = alt_ft.clamp(0.0, 36_089.0);
@@ -780,5 +799,15 @@ mod tests {
         assert!((isa_temp_c_at_alt_ft(0.0, 15.0) - 15.0).abs() < 0.01);
         assert!((isa_temp_c_at_alt_ft(10_000.0, 15.0) - (-4.8)).abs() < 0.1);
         assert!((qnh_inhg_to_hpa(29.92) - 1013.2).abs() < 0.2);
+    }
+
+    #[test]
+    fn airfoil_polar_cl_stall_and_drag_bucket() {
+        let pts = sample_naca2412_polar(60);
+        assert_eq!(pts.len(), 61);
+        let peak_cl = pts.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+        let min_cd = pts.iter().map(|p| p.2).fold(f32::INFINITY, f32::min);
+        assert!(peak_cl > 1.4 && peak_cl < 1.75, "NACA 2412 peak Cl ~1.6 (got {peak_cl})");
+        assert!(min_cd < 0.012, "NACA 2412 minimum drag bucket < 0.012 (got {min_cd})");
     }
 }

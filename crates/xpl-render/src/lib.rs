@@ -4834,6 +4834,43 @@ pub fn append_flight_path_ribbon(
     }
 }
 
+/// Draw X-Plane 10/11 3D ILS Glideslope Approach Gates ("Highway in the Sky") along a 3.0° glideslope.
+pub fn append_ils_approach_gates(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    rwy_threshold: Vec3,
+    approach_dir: Vec3,
+    gate_count: usize,
+) {
+    let dir = Vec3::new(approach_dir.x, 0.0, approach_dir.z).normalize_or_zero();
+    if dir.length_squared() < 0.01 {
+        return;
+    }
+    let right = Vec3::new(-dir.z, 0.0, dir.x);
+    let slope = 3.0_f32.to_radians().tan();
+    for g in 1..=gate_count {
+        let dist = g as f32 * 220.0;
+        let alt = 14.0 + dist * slope;
+        let center = rwy_threshold - dir * dist + Vec3::Y * alt;
+        let hw = 26.0 + g as f32 * 3.0;
+        let hh = 15.0 + g as f32 * 1.8;
+        let col = if g % 2 == 0 {
+            [0.14, 0.96, 0.56, 0.92] // glowing emerald ILS gate
+        } else {
+            [0.20, 0.88, 1.0, 0.92] // glowing cyan ILS gate
+        };
+        let bl = center - right * hw - Vec3::Y * hh;
+        let br = center + right * hw - Vec3::Y * hh;
+        let tr = center + right * hw + Vec3::Y * hh;
+        let tl = center - right * hw + Vec3::Y * hh;
+        lines.push((bl, br, col));
+        lines.push((br, tr, col));
+        lines.push((tr, tl, col));
+        lines.push((tl, bl, col));
+        // Bottom centerline lead-in tick
+        lines.push((center - Vec3::Y * hh, center - Vec3::Y * (hh + 6.0), [0.98, 0.84, 0.22, 0.9]));
+    }
+}
+
 /// Append an animated flapping 3D V-wing bird flock (gulls/geese hazard near KSEA / Puget Sound).
 pub fn append_bird_flock_mesh(
     verts: &mut Vec<Vertex>,
@@ -5874,5 +5911,14 @@ mod particle_tests {
         let mut lines = Vec::new();
         append_flight_path_ribbon(&mut lines, &samples);
         assert_eq!(lines.len(), 8);
+    }
+
+    #[test]
+    fn ils_3d_approach_gates_follow_3deg_glideslope() {
+        let mut lines = Vec::new();
+        append_ils_approach_gates(&mut lines, Vec3::ZERO, Vec3::NEG_Z, 6);
+        assert_eq!(lines.len(), 30, "6 gates * 5 segments each");
+        // Gate 6 must be higher than Gate 1 along the 3° glideslope
+        assert!(lines[25].0.y > lines[0].0.y + 45.0);
     }
 }

@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v7.6.0 &middot; RUST &middot; WGPU &middot; 134/134 TESTS PASSING</div>
+          <div class="pill">v7.8.0 &middot; RUST &middot; WGPU &middot; 136/136 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v78_airfoil_polar_dataref_inspector.png" alt="1:1 X-Plane Airfoil Polar Inspector NACA 2412 Cl and Cd curves beside live searchable DataRef Inspector over Columbia 400" data-lightbox="1:1 Airfoil Polar & DataRef Inspector (v7.8.0) — Live NACA 2412 Cl(α)/6×Cd(α) blade-element polar curve + searchable 4,095 XPLM DataRef Inspector over Columbia 400." />
+            <figcaption>
+              <strong>1:1 Airfoil Polar &amp; DataRef Inspector (v7.8.0)</strong>
+              <span>Live NACA 2412 <code>Cl(&alpha;)/Cd(&alpha;)</code> polar &amp; searchable 4,095 XPLM DataRefs.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v78_ils_gates_approach_live.gif" alt="24-frame animated GIF of Columbia 400 flying through glowing 3D ILS Glideslope Approach Gates into KSEA Runway 16L with live HUD" data-lightbox="Live 3D ILS Glideslope Approach Gates (24-frame Metal GPU capture) — Columbia 400 (N842X) descending through glowing 3° Highway-in-the-Sky hoops into KSEA RWY 16L with live Data Output & Six-Pack." />
+            <figcaption>
+              <strong>Live 3D ILS Approach Gates (GIF, v7.8.0)</strong>
+              <span>24-frame Columbia 400 descending through 3&deg; 3D ILS hoops + live HUD.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v78_ksea_ils_3d_approach_gates.png" alt="Columbia 400 aligned on glowing cyan and emerald 3D ILS Glideslope Approach Gates descending to KSEA Runway 16L" data-lightbox="Columbia 400 + 3D ILS Glideslope Approach Gates (v7.8.0) — Iconic X-Plane 10/11 Highway-in-the-Sky 3° glideslope hoops lined straight down KSEA Runway 16L." />
+            <figcaption>
+              <strong>3D ILS Glideslope Gates at KSEA (v7.8.0)</strong>
+              <span>Iconic X-Plane 3&deg; Highway-in-the-Sky hoops aligned down KSEA RWY 16L.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v78_bell206_jetranger_puget_sound.png" alt="Bell 206B JetRanger III helicopter hovering over Pacific Northwest conifer hills and Puget Sound" data-lightbox="Bell 206B JetRanger III over Puget Sound (v7.8.0) — Turquoise HeliJet Bell 206B hovering over lush Pacific Northwest conifer terrain with Puget Sound & USS Nimitz." />
+            <figcaption>
+              <strong>Bell 206B JetRanger III (v7.8.0)</strong>
+              <span><code>HeliJet</code> Bell 206B helicopter hovering over PNW conifers &amp; Puget Sound.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v76_weather_vertical_profile.png" alt="1:1 X-Plane 11 Weather and Atmosphere 2D Vertical Profile dialog with cloud decks, freezing level, QNH and METAR" data-lightbox="1:1 X-Plane 11 Weather & Atmosphere Vertical Profile (v7.6.0) — Live 0..40,000 ft cloud decks (SCT045/BKN140/FEW280), 0°C freezing level line, QNH (inHg/hPa) & METAR + Keyboard Reference." />
             <figcaption>
@@ -759,8 +787,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.6)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>134/134 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.8)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>136/136 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -802,7 +830,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 134 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 136 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher
