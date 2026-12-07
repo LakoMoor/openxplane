@@ -171,14 +171,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let l = normalize(camera.sun_dir.xyz);
     let time = camera.sun_dir.w;
 
-    // 2-octave animated water wave ripples & swell on Puget Sound / coastal water
+    // 3-octave animated Pacific Ocean water wave ripples & swell on Puget Sound / coastal water
     let is_water = (in.color.b > in.color.r * 1.45) && (in.color.b > 0.30) && (abs(n.y) > 0.94);
+    var wave_crest = 0.5;
     if is_water {
-        let wx1 = sin(in.world_pos.x * 0.055 + time * 1.35) * cos(in.world_pos.z * 0.045 - time * 0.95) * 0.055;
-        let wz1 = cos(in.world_pos.z * 0.068 + time * 1.15) * 0.055;
-        let wx2 = sin(in.world_pos.x * 0.21 - time * 2.4 + in.world_pos.z * 0.14) * 0.028;
-        let wz2 = cos(in.world_pos.z * 0.24 + time * 2.1 - in.world_pos.x * 0.12) * 0.028;
-        n = normalize(vec3<f32>(n.x + wx1 + wx2, n.y, n.z + wz1 + wz2));
+        let wx1 = sin(in.world_pos.x * 0.048 + time * 1.25) * cos(in.world_pos.z * 0.041 - time * 0.85) * 0.065;
+        let wz1 = cos(in.world_pos.z * 0.062 + time * 1.05) * 0.065;
+        let wx2 = sin(in.world_pos.x * 0.18 - time * 2.3 + in.world_pos.z * 0.13) * 0.032;
+        let wz2 = cos(in.world_pos.z * 0.22 + time * 1.9 - in.world_pos.x * 0.11) * 0.032;
+        let wx3 = sin(in.world_pos.x * 0.55 + in.world_pos.z * 0.48 + time * 3.4) * 0.016;
+        n = normalize(vec3<f32>(n.x + wx1 + wx2 + wx3, n.y, n.z + wz1 + wz2));
+        wave_crest = clamp(0.5 + (wx1 + wx2) * 5.0, 0.0, 1.0);
     }
 
     let ndotl = max(dot(n, l), 0.0);
@@ -225,10 +228,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let spec_rgb = fresnel_rgb * clamp(d_ggx * 0.28, 0.0, 4.0) * ndotl * daylight * shadow
         * select(1.0, 1.65, is_water || is_wet_ground);
     let clearcoat = pow(ndoth, 160.0) * fresnel_rgb * (0.45 + 0.55 * gloss) * daylight * shadow;
-    let env_horizon = mix(vec3<f32>(0.24, 0.27, 0.32), vec3<f32>(0.58, 0.74, 0.96), hemi);
+    let env_horizon = mix(vec3<f32>(0.12, 0.20, 0.32), vec3<f32>(0.34, 0.56, 0.86), hemi);
     let ibl_str = select(
-        mix(0.32, 1.15, metalness) * gloss,
-        select(0.95, 0.85 * rain_wet, is_wet_ground),
+        mix(0.28, 1.05, metalness) * gloss,
+        select(0.38, 0.72 * rain_wet, is_wet_ground),
         is_water || is_wet_ground,
     );
     let sky_refl = env_horizon * fresnel_rgb * ibl_str * daylight * (0.45 + 0.55 * shadow);
@@ -270,17 +273,35 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    // Multi-scale anti-tiling macro variation & Multi-Biome DSF Terrain Splatting (grass -> rocky slope -> alpine snow)
-    let is_ground_macro = (n.y > 0.90) && !is_water;
+    // Multi-scale anti-tiling macro variation, 1:1 Puget Sound Deep Ocean Water & Lush Pacific Northwest Biomes
+    let is_ground_macro = (n.y > 0.72) && !is_water;
+    let is_pnw_land = !is_water && (in.color.g > in.color.r * 1.06) && (in.color.g > in.color.b * 1.06);
     let macro_v = 1.0
-        + 0.07 * sin(in.world_pos.x * 0.023 + sin(in.world_pos.z * 0.017))
-        + 0.05 * cos(in.world_pos.z * 0.031 - in.world_pos.x * 0.019);
+        + 0.10 * sin(in.world_pos.x * 0.017 + sin(in.world_pos.z * 0.013))
+        + 0.08 * cos(in.world_pos.z * 0.023 - in.world_pos.x * 0.015);
     var base_rgb = select(base.rgb, base.rgb * macro_v, is_ground_macro);
-    if !is_water && in.world_pos.y > 260.0 && n.y > 0.25 {
-        let rock_blend = smoothstep(0.88, 0.58, n.y) * smoothstep(260.0, 620.0, in.world_pos.y);
-        let snow_blend = smoothstep(1150.0, 1550.0, in.world_pos.y) * smoothstep(0.50, 0.80, n.y);
-        base_rgb = mix(base_rgb, vec3<f32>(0.36, 0.37, 0.40) * macro_v, rock_blend * 0.72);
-        base_rgb = mix(base_rgb, vec3<f32>(0.90, 0.93, 0.97), snow_blend * 0.85);
+    if is_water {
+        // Pure deep Pacific Northwest ocean navy-teal (never washed out by land terrain texture!)
+        let deep_sea = vec3<f32>(0.015, 0.085, 0.210);
+        let shallow_teal = vec3<f32>(0.035, 0.195, 0.335);
+        base_rgb = mix(deep_sea, shallow_teal, wave_crest * 0.60);
+    } else if is_pnw_land {
+        // Rich Pacific Northwest evergreen forest patches + sunlit grass meadows + micro-detail
+        let f_noise = 0.5
+            + 0.32 * sin(in.world_pos.x * 0.0042 + sin(in.world_pos.z * 0.0037) * 1.6)
+            + 0.18 * cos(in.world_pos.z * 0.0068 - in.world_pos.x * 0.0051);
+        let evergreen = vec3<f32>(0.06, 0.17, 0.07);
+        let meadow = vec3<f32>(0.18, 0.33, 0.11);
+        let soil_var = vec3<f32>(0.24, 0.25, 0.15);
+        let biome = mix(evergreen, meadow, smoothstep(0.25, 0.75, f_noise));
+        let detail = clamp(0.58 + 0.55 * tex.g, 0.50, 1.20);
+        base_rgb = mix(biome, soil_var, 0.12 * (1.0 - f_noise)) * detail * macro_v;
+    }
+    if !is_water && in.world_pos.y > 220.0 && n.y > 0.25 {
+        let rock_blend = smoothstep(0.88, 0.56, n.y) * smoothstep(220.0, 580.0, in.world_pos.y);
+        let snow_blend = smoothstep(1050.0, 1480.0, in.world_pos.y) * smoothstep(0.48, 0.78, n.y);
+        base_rgb = mix(base_rgb, vec3<f32>(0.34, 0.36, 0.40) * macro_v, rock_blend * 0.78);
+        base_rgb = mix(base_rgb, vec3<f32>(0.92, 0.95, 0.99), snow_blend * 0.88);
     }
 
     // Thunderstorm lightning flash & animated raindrop streaks on translucent cockpit glass

@@ -491,6 +491,32 @@ impl FlightSituation {
     }
 }
 
+/// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
+#[allow(clippy::too_many_arguments)]
+pub fn format_xp10_data_output(
+    fps: f32,
+    ias_kts: f32,
+    tas_kts: f32,
+    mach: f32,
+    g_load: f32,
+    pitch_deg: f32,
+    roll_deg: f32,
+    hdg_deg: f32,
+    lat_deg: f64,
+    lon_deg: f64,
+    alt_msl_ft: f32,
+    alt_agl_ft: f32,
+    n1_pct: f32,
+) -> Vec<String> {
+    vec![
+        format!("f-act  {:6.2} /sec | f-sim  {:6.2} /sec | frame {:6.4} time", fps, fps.max(19.9), 1.0 / fps.max(1.0)),
+        format!("Vind   {:6.1} kias | Vtrue  {:6.1} ktas | Mach  {:6.3}      ", ias_kts, tas_kts, mach),
+        format!("Gload  {:6.2} norm | pitch  {:6.2} deg  | roll  {:6.2} deg ", g_load, pitch_deg, roll_deg),
+        format!("hding  {:6.1} mag  | lat   {:8.4} deg | lon  {:9.4} deg", hdg_deg, lat_deg, lon_deg),
+        format!("altmsl {:6.0} ft   | altagl {:6.0} ft   | N1    {:6.1} %   ", alt_msl_ft, alt_agl_ft, n1_pct),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,5 +660,12 @@ mod tests {
         assert_eq!(loaded.vatsim_cid, "1423567");
         assert!(!loaded.auto_hide_menubar);
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn xp10_data_output_formatting_1to1() {
+        let rows = format_xp10_data_output(60.0, 248.5, 272.0, 0.42, 1.02, 4.5, -1.2, 162.0, 47.449, -122.309, 5400.0, 4967.0, 88.4);
+        assert_eq!(rows.len(), 5);
+        assert!(rows[0].contains("f-act") && rows[1].contains("kias") && rows[4].contains("altmsl"));
     }
 }

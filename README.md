@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-122%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-124%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 X-Plane 10/11 Top Menu, Data Output & Zibo Cockpit (`v6.6.0`) | 1:1 X-Plane 11 Flight Configuration Launcher (`v6.6.0`) |
+| :---: | :---: |
+| ![XP10 Cockpit Menu & Data Output](docs/assets/screenshots/ui_xp10_cockpit_menu_data_output.png) | ![XP11 Flight Configuration Launcher](docs/assets/screenshots/ui_xp11_flight_configuration.png) |
+| *Live `egui` UI composited on Metal GPU: Top Menu Bar, green `Data Output` block & live Zibo 737-800X* | *4-Card Flight Configuration UI (`Aircraft`, `Location/Gate`, `Weather/Time`, `Mods/Scenery`) over 3D KSEA* |
+
+| Live Local Map (`M`) + Top Menu & Six-Pack Strip (`v6.6.0`) | Upgraded Puget Sound Ocean Water & PNW Terrain (GIF, `v6.6.0`) |
+| :---: | :---: |
+| ![Live Local Map KSEA](docs/assets/screenshots/ui_local_map_ksea_live.png) | ![Puget Sound Water & Terrain Flyby GIF](docs/assets/screenshots/gfx_puget_sound_water_terrain_flyby.gif) |
+| *Interactive KSEA Local Map (VATSIM traffic, FMS magenta route, VORs), Data Output & Cessna 172SP* | *3-octave animated Puget Sound water with Fresnel reflections & Pacific Northwest biome terrain* |
 
 | AV-8B Harrier VTOL Frigate Helideck Landing (GIF, `v6.4.0`) | C-130 "Fat Albert" JATO Rocket Takeoff (GIF, `v6.4.0`) |
 | :---: | :---: |
@@ -212,7 +222,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v6.4.0` — 122/122 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v6.6.0` — 124/124 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -279,7 +289,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 122 workspace unit & integration tests
+# Run all 124 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

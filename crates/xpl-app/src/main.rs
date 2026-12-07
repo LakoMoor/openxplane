@@ -103,6 +103,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v64: Option<PathBuf>,
 
+    /// Render the v6.6.0 1:1 Graphics & Live UI showcase PNGs & GIFs headlessly and exit
+    #[arg(long)]
+    capture_showcase_v66: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -166,6 +170,7 @@ struct OpenXPlaneApp {
     show_systems_panel: bool,
     show_hud_panel: bool,
     show_local_map: bool,
+    show_data_output: bool,
     map_zoom_nm: f32,
     show_weight_balance: bool,
     show_failures: bool,
@@ -477,6 +482,7 @@ impl OpenXPlaneApp {
             show_systems_panel: false,
             show_hud_panel: true,
             show_local_map: false,
+            show_data_output: true,
             map_zoom_nm: 8.0,
             show_weight_balance: false,
             show_failures: false,
@@ -864,6 +870,9 @@ impl OpenXPlaneApp {
         let alt_msl_ft = s.altitude_msl_ft(self.runway_scene.elevation_m);
         let alt_agl_ft = s.altitude_agl_m() / 0.3048;
 
+        // Apply authentic X-Plane 10/11 dark-slate translucent UI theme
+        apply_xplane_ui_style(&self.egui_ctx);
+
         // openOMSI + X-Plane 11 4-Card Flight Configuration Launcher
         if self.in_launcher {
             let mut livery_changed = false;
@@ -1188,6 +1197,50 @@ impl OpenXPlaneApp {
                 self.status_msg = format!("Applied livery: {liv}");
             }
             return (teleport_req, aircraft_req, quit_req);
+        }
+
+        // Classic X-Plane 10/11 Top-Left Green/Cyan Monospace Data Output Telemetry Block
+        if self.show_data_output {
+            let (lat_deg, lon_deg) = self
+                .runway_scene
+                .projection
+                .local_to_latlon(s.position_m.x, s.position_m.z);
+            let tas_kts = s.velocity_world.length() * 1.943_844;
+            let ias_kts = tas_kts * (-alt_msl_ft.max(0.0) / 55_000.0).exp();
+            let rows = xpl_config::format_xp10_data_output(
+                60.0,
+                ias_kts,
+                tas_kts,
+                s.mach,
+                s.g_load,
+                s.pitch_deg,
+                s.roll_deg,
+                s.heading_deg,
+                lat_deg,
+                lon_deg,
+                alt_msl_ft,
+                alt_agl_ft,
+                self.fdm.n1_pct,
+            );
+            egui::Area::new(egui::Id::new("xp10_data_output"))
+                .fixed_pos(egui::pos2(10.0, 32.0))
+                .show(&self.egui_ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(egui::Color32::from_rgb(10, 16, 26))
+                        .stroke(egui::Stroke::new(1.2, egui::Color32::from_rgb(42, 118, 138)))
+                        .rounding(egui::Rounding::same(4.0))
+                        .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+                        .show(ui, |ui| {
+                            for line in &rows {
+                                ui.label(
+                                    egui::RichText::new(line)
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(egui::Color32::from_rgb(80, 245, 165)),
+                                );
+                            }
+                        });
+                });
         }
 
         // X-Plane 11 style auto-hiding top menu bar (reveals when cursor approaches top edge)
@@ -1664,7 +1717,7 @@ impl OpenXPlaneApp {
 
         if self.show_hud_panel {
         egui::Window::new("OpenXPlane HUD")
-            .default_pos([12.0, 36.0])
+            .default_pos([12.0, 148.0])
             .resizable(false)
             .show(&self.egui_ctx, |ui| {
                 ui.strong(&self.acf.name);
@@ -7998,6 +8051,230 @@ fn capture_showcase_v64(app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// Apply authentic X-Plane 11 high-contrast dark-slate UI styling (`#0F1724` panels, `#0EA5E9` cyan accents).
+fn apply_xplane_ui_style(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.window_fill = egui::Color32::from_rgb(15, 23, 36);
+    visuals.panel_fill = egui::Color32::from_rgb(13, 20, 32);
+    visuals.faint_bg_color = egui::Color32::from_rgb(20, 31, 48);
+    visuals.extreme_bg_color = egui::Color32::from_rgb(10, 15, 24);
+    visuals.override_text_color = Some(egui::Color32::from_rgb(232, 240, 248));
+    visuals.window_stroke = egui::Stroke::new(1.5, egui::Color32::from_rgb(48, 84, 126));
+    visuals.window_rounding = egui::Rounding::same(8.0);
+    visuals.selection.bg_fill = egui::Color32::from_rgb(14, 132, 208);
+    visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(125, 211, 252));
+    visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(20, 30, 46);
+    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(28, 44, 68);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(38, 66, 102);
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(14, 132, 208);
+    ctx.set_visuals(visuals);
+}
+
+/// Run two headless `egui` UI layout passes for `1600x900` (uploading font atlas on pass 1) and return crisp paint jobs + delta.
+fn run_headless_ui_pass(
+    app: &mut OpenXPlaneApp,
+    renderer: &mut SceneRenderer,
+) -> (Vec<egui::ClippedPrimitive>, egui::TexturesDelta) {
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1600.0, 900.0),
+        )),
+        ..Default::default()
+    };
+    app.egui_ctx.begin_pass(raw.clone());
+    let _ = app.build_ui();
+    let warm = app.egui_ctx.end_pass();
+    for (id, img_delta) in &warm.textures_delta.set {
+        renderer
+            .egui_renderer
+            .update_texture(&renderer.device, &renderer.queue, *id, img_delta);
+    }
+    app.egui_ctx.begin_pass(raw);
+    let _ = app.build_ui();
+    let full = app.egui_ctx.end_pass();
+    let jobs = app.egui_ctx.tessellate(full.shapes, 1.0);
+    (jobs, full.textures_delta)
+}
+
+/// Capture the v6.6.0 1:1 Graphics & Live UI showcase:
+/// 1. `ui_xp11_flight_configuration.png` — Live 1:1 Flight Configuration 4-Card Launcher over upgraded 3D KSEA
+/// 2. `ui_xp10_cockpit_menu_data_output.png` — Live Zibo 737-800X Glass Cockpit + Top Menu Bar + Data Output HUD
+/// 3. `ui_local_map_ksea_live.png` — Live Local Map (M) + Top Menu Bar over lush green KSEA & deep-blue Puget Sound
+/// 4. `gfx_puget_sound_water_terrain_flyby.gif` — 24-frame flyby of upgraded deep-blue Puget Sound water & PNW terrain
+fn capture_showcase_v66(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v66 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v6.6 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v66"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+    app.profile.auto_hide_menubar = false;
+
+    // 1. ui_xp11_flight_configuration.png (Live 4-Card Flight Configuration Launcher over upgraded 3D KSEA & Puget Sound)
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+        let c172_dir = c172_path.parent().unwrap().to_path_buf();
+        renderer.load_aircraft(&c172_acf, &c172_dir);
+    }
+    app.in_launcher = true;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let base_dr = DataRefStore::new();
+    let ac_ksea = Vec3::new(0.0, 2.0, -400.0);
+    let cam_bg = Vec3::new(-450.0, 195.0, -900.0);
+    renderer
+        .render_to_png_with_ui(
+            cam_bg,
+            Vec3::new(-2200.0, -40.0, -600.0),
+            ac_ksea,
+            Quat::IDENTITY,
+            &base_dr,
+            15.2,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_xp11_flight_configuration.png"),
+        )
+        .expect("save ui_xp11_flight_configuration.png");
+    log::info!("Saved ui_xp11_flight_configuration.png");
+
+    // 2. ui_xp10_cockpit_menu_data_output.png (Live Zibo 737-800X Glass Cockpit + XP10/11 Top Menu Bar + Data Output)
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_local_map = false;
+    app.show_data_output = true;
+    app.fdm.state.position_m = Vec3::new(0.0, 1520.0, -1800.0);
+    app.fdm.state.velocity_world = Vec3::new(0.0, 6.0, -128.0);
+    app.fdm.state.pitch_deg = 4.5;
+    app.fdm.state.roll_deg = -1.5;
+    app.fdm.state.heading_deg = 162.0;
+    app.fdm.state.mach = 0.42;
+    app.fdm.state.g_load = 1.03;
+    app.fdm.n1_pct = 88.4;
+    let zibo_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if zibo_path.is_file() {
+        if let Ok(zibo_acf) = AcfAircraft::from_file(&zibo_path) {
+            let zibo_dir = zibo_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft_with_livery(
+                &zibo_acf,
+                &zibo_dir,
+                Some("AXP KLM PH-BXW 737-800"),
+            );
+            let mut zdr = DataRefStore::new();
+            zdr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", 248.5);
+            zdr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", 5420.0);
+            zdr.set("sim/cockpit2/gauges/indicators/heading_electric_deg_mag_pilot", 162.0);
+            zdr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", 4.5);
+            zdr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", -1.5);
+            zdr.set("sim/flightmodel/engine/ENGN_N1_[0]", 88.4);
+            zdr.set("sim/flightmodel/engine/ENGN_N1_[1]", 88.6);
+            zdr.set("sim/cockpit/autopilot/heading_mag", 162.0);
+            zdr.set("sim/cockpit/autopilot/altitude", 10000.0);
+            zdr.set("sim/cockpit/autopilot/airspeed", 250.0);
+            zdr.set("sim/cockpit/electrical/avionics_on", 1.0);
+            zdr.set("sim/cockpit/electrical/battery_on", 1.0);
+            let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+            let ac_p = Vec3::new(-400.0, 920.0, -1400.0);
+            let ac_r = Quat::from_rotation_y(-0.35) * Quat::from_rotation_x(0.06);
+            let pilot_eye = ac_p + ac_r * Vec3::new(-0.48, 0.96, -15.42);
+            let look_fwd = ac_p + ac_r * Vec3::new(-0.12, 0.56, -24.0);
+            renderer
+                .render_to_png_with_ui(
+                    pilot_eye,
+                    look_fwd,
+                    ac_p,
+                    ac_r,
+                    &zdr,
+                    15.8,
+                    &[],
+                    &jobs,
+                    &delta,
+                    &out_dir.join("ui_xp10_cockpit_menu_data_output.png"),
+                )
+                .expect("save ui_xp10_cockpit_menu_data_output.png");
+            log::info!("Saved ui_xp10_cockpit_menu_data_output.png");
+        }
+    }
+
+    // 3. ui_local_map_ksea_live.png (Live Local Map (M) + Top Menu Bar over lush green KSEA & deep-blue Puget Sound)
+    if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+        let c172_dir = c172_path.parent().unwrap().to_path_buf();
+        renderer.load_aircraft(&c172_acf, &c172_dir);
+    }
+    app.show_local_map = true;
+    app.show_data_output = true;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_map = Vec3::new(-1650.0, 460.0, -700.0);
+    let ac_rot = Quat::from_rotation_y(0.85) * Quat::from_rotation_z(-0.16);
+    let cam_map = ac_map + Vec3::new(14.0, 5.5, 16.0);
+    renderer
+        .render_to_png_with_ui(
+            cam_map,
+            ac_map + Vec3::new(-28.0, -6.0, -8.0),
+            ac_map,
+            ac_rot,
+            &base_dr,
+            15.4,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_local_map_ksea_live.png"),
+        )
+        .expect("save ui_local_map_ksea_live.png");
+    log::info!("Saved ui_local_map_ksea_live.png");
+
+    // 4. gfx_puget_sound_water_terrain_flyby.gif (24 frames — Upgraded 1:1 Deep-Blue Puget Sound Water & Lush PNW Terrain)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let ac_p = Vec3::new(-2600.0 - t * 380.0, 290.0 + (t * std::f32::consts::PI).sin() * 25.0, -400.0 - t * 340.0);
+        let ac_r = Quat::from_rotation_y(0.72) * Quat::from_rotation_z(-0.22 * (t * std::f32::consts::PI).sin());
+        let cam = ac_p + Vec3::new(16.0, 4.5, 14.0);
+        let look = ac_p + Vec3::new(-20.0, -4.0, -14.0);
+        let rgba = renderer
+            .render_to_rgba(cam, look, ac_p, ac_r, &base_dr, 16.0, &[])
+            .expect("render gfx_puget_sound_water_terrain_flyby frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("gfx_puget_sound_water_terrain_flyby.gif"),
+    )
+    .expect("save gfx_puget_sound_water_terrain_flyby.gif");
+    log::info!("Saved gfx_puget_sound_water_terrain_flyby.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -8013,7 +8290,12 @@ fn main() {
     let showcase_v60_dir = cli.capture_showcase_v60.clone();
     let showcase_v62_dir = cli.capture_showcase_v62.clone();
     let showcase_v64_dir = cli.capture_showcase_v64.clone();
+    let showcase_v66_dir = cli.capture_showcase_v66.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v66_dir {
+        capture_showcase_v66(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v64_dir {
         capture_showcase_v64(app, &dir);
         return;

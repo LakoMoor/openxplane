@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [6.6.0] - 2026-12-07 (1:1 X-Plane 10/11 Graphics & Live UI Compositing — 124/124 Tests)
+
+### Added & Improved
+- **1:1 Puget Sound Deep Ocean Water & Pacific Northwest Multi-Biome Terrain (`xpl-render/src/shader.wgsl`, `xpl-render`)**:
+  - Upgraded `fs_main` water shading to pure 3-octave animated Pacific Ocean navy-teal (eliminating terrain-texture washout) with balanced Schlick Fresnel sky reflections, plus lush Pacific Northwest evergreen forest & sunlit meadow biome splatting (+1 test `xp11_ui_theme_and_water_altitude_helpers`).
+- **Headless 3D + `egui` Metal GPU UI Compositor (`xpl-render`)**:
+  - Added `SceneRenderer::render_to_rgba_with_ui` and `render_to_png_with_ui` compositing live `egui` paint jobs directly over the 3D Metal framebuffer.
+- **1:1 X-Plane 10/11 UI Styling & Classic `Data Output` Telemetry HUD (`xpl-config`, `xpl-app`)**:
+  - Added `apply_xplane_ui_style` (high-contrast XP11 dark-slate `#0F1724` + `#0EA5E9` cyan palette) and classic X-Plane 10 green monospace `Data Output` telemetry block (`format_xp10_data_output`) (+1 test `xp10_data_output_formatting_1to1` — **124/124 workspace tests passing!**).
+- **Metal GPU Live UI + Graphics Showcase (`--capture-showcase-v66`)**:
+  - Captured and published `ui_xp10_cockpit_menu_data_output.png`, `ui_xp11_flight_configuration.png`, `ui_local_map_ksea_live.png`, and `gfx_puget_sound_water_terrain_flyby.gif`.
+
 ## [6.4.0] - 2026-12-07 (3D Perry-Class Frigate & Harrier VTOL, JATO Rockets, Helicopter Sling-Load, Mach Vapor Cone & XPWidgets C-ABI — 122/122 Tests)
 
 ### Added & Improved

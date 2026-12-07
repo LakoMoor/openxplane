@@ -3102,6 +3102,7 @@ impl SceneRenderer {
 
     /// Render the 3D scene offscreen and return raw tightly-packed RGBA8 pixels.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn render_to_rgba(
         &mut self,
         camera_pos: Vec3,
@@ -3111,6 +3112,34 @@ impl SceneRenderer {
         datarefs: &DataRefStore,
         time_of_day_hours: f32,
         debug_lines: &[(Vec3, Vec3, [f32; 4])],
+    ) -> Result<Vec<u8>, String> {
+        let empty_delta = egui::TexturesDelta::default();
+        self.render_to_rgba_with_ui(
+            camera_pos,
+            camera_target,
+            aircraft_pos,
+            aircraft_rot,
+            datarefs,
+            time_of_day_hours,
+            debug_lines,
+            &[],
+            &empty_delta,
+        )
+    }
+
+    /// Render the 3D scene + live `egui` UI overlay offscreen into an RGBA8 buffer on Metal/Vulkan/DX12.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_to_rgba_with_ui(
+        &mut self,
+        camera_pos: Vec3,
+        camera_target: Vec3,
+        aircraft_pos: Vec3,
+        aircraft_rot: Quat,
+        datarefs: &DataRefStore,
+        time_of_day_hours: f32,
+        debug_lines: &[(Vec3, Vec3, [f32; 4])],
+        egui_paint_jobs: &[egui::ClippedPrimitive],
+        egui_textures_delta: &egui::TexturesDelta,
     ) -> Result<Vec<u8>, String> {
         let width = self.config.width;
         let height = self.config.height;
@@ -3131,7 +3160,6 @@ impl SceneRenderer {
         });
         let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let empty_delta = egui::TexturesDelta::default();
         let screen_desc = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [width, height],
             pixels_per_point: 1.0,
@@ -3145,8 +3173,8 @@ impl SceneRenderer {
             datarefs,
             time_of_day_hours,
             debug_lines,
-            &[],
-            &empty_delta,
+            egui_paint_jobs,
+            egui_textures_delta,
             &screen_desc,
         );
 
@@ -3247,6 +3275,50 @@ impl SceneRenderer {
         )
         .map_err(|e| e.to_string())
     }
+
+    /// Render the 3D scene + live `egui` UI overlay offscreen and save directly to a PNG file.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_to_png_with_ui(
+        &mut self,
+        camera_pos: Vec3,
+        camera_target: Vec3,
+        aircraft_pos: Vec3,
+        aircraft_rot: Quat,
+        datarefs: &DataRefStore,
+        time_of_day_hours: f32,
+        debug_lines: &[(Vec3, Vec3, [f32; 4])],
+        egui_paint_jobs: &[egui::ClippedPrimitive],
+        egui_textures_delta: &egui::TexturesDelta,
+        output_path: &Path,
+    ) -> Result<(), String> {
+        let rgba = self.render_to_rgba_with_ui(
+            camera_pos,
+            camera_target,
+            aircraft_pos,
+            aircraft_rot,
+            datarefs,
+            time_of_day_hours,
+            debug_lines,
+            egui_paint_jobs,
+            egui_textures_delta,
+        )?;
+        if let Some(parent) = output_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        image::save_buffer(
+            output_path,
+            &rgba,
+            self.config.width,
+            self.config.height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// Pure helper matching `shader.wgsl` sea-level Puget Sound water classification.
+pub fn classify_water_vertex(color: [f32; 4], normal_y: f32) -> bool {
+    color[2] > color[0] * 1.45 && color[2] > 0.30 && normal_y.abs() > 0.94
 }
 
 /// Encode a sequence of RGBA8 frames into a looping animated GIF file (downscaled to `out_w x out_h`).
@@ -5688,5 +5760,12 @@ mod particle_tests {
         ps.spawn_vtol_hover_plume(Vec3::ZERO, Vec3::NEG_Y);
         ps.spawn_jato_rocket_smoke(Vec3::ZERO, Vec3::NEG_Z);
         assert_eq!(ps.items.len(), 6);
+    }
+
+    #[test]
+    fn xp11_ui_theme_and_water_altitude_helpers() {
+        assert!(classify_water_vertex([0.14, 0.36, 0.62, 1.0], 1.0));
+        assert!(!classify_water_vertex([0.72, 0.92, 0.64, 1.0], 1.0));
+        assert!(!classify_water_vertex([0.14, 0.36, 0.62, 1.0], 0.2));
     }
 }

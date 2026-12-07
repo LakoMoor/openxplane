@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v6.4.0 &middot; RUST &middot; WGPU &middot; 122/122 TESTS PASSING</div>
+          <div class="pill">v6.6.0 &middot; RUST &middot; WGPU &middot; 124/124 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_xp10_cockpit_menu_data_output.png" alt="Live 1:1 X-Plane 10/11 Top Menu Bar, green Data Output telemetry block and Zibo 737-800X 3D glass cockpit" data-lightbox="1:1 X-Plane 10/11 Cockpit UI & Data Output (v6.6.0) — Live Metal GPU composite of the X-Plane Top Menu Bar, classic green monospace Data Output telemetry block & full Zibo 737-800X glass cockpit." />
+            <figcaption>
+              <strong>1:1 XP10/11 Menu, Data Output &amp; Zibo Cockpit (v6.6.0)</strong>
+              <span>Live Top Menu Bar, classic green monospace <code>Data Output</code> &amp; Zibo 737-800X flight deck.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_xp11_flight_configuration.png" alt="Live 1:1 X-Plane 11 4-Card Flight Configuration Launcher over 3D KSEA and Puget Sound" data-lightbox="1:1 X-Plane 11 Flight Configuration Launcher (v6.6.0) — Live 4-Card UI (Aircraft, Location/Gate, Weather/Time, Mods/Scenery) composited directly over the 3D KSEA world on Metal GPU." />
+            <figcaption>
+              <strong>1:1 XP11 Flight Configuration Launcher (v6.6.0)</strong>
+              <span>4-Card Aircraft, Gate/ILS, Weather &amp; Scenery Launcher composited live over 3D KSEA.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_local_map_ksea_live.png" alt="Live Interactive KSEA Local Map with VATSIM traffic, magenta FMS route, Top Menu Bar and six-pack strip" data-lightbox="Live KSEA Local Map & Telemetry UI (v6.6.0) — Interactive Local Map (M) with VATSIM aircraft, magenta FMS route, classic Data Output & bottom six-pack instrument strip." />
+            <figcaption>
+              <strong>Live Local Map (<code>M</code>) &amp; Telemetry UI (v6.6.0)</strong>
+              <span>VATSIM traffic, magenta FMS route, classic <code>Data Output</code> &amp; bottom six-pack strip.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_puget_sound_water_terrain_flyby.gif" alt="Animated GIF of Cessna 172SP flying over upgraded deep-blue Puget Sound water and Pacific Northwest terrain" data-lightbox="Upgraded 1:1 Puget Sound Water & PNW Terrain (24-frame Metal GPU capture) — 3-octave animated ocean waves, Fresnel sky reflections & multi-biome Pacific Northwest terrain." />
+            <figcaption>
+              <strong>1:1 Puget Sound Water &amp; PNW Terrain (GIF)</strong>
+              <span>3-octave animated ocean waves, Fresnel sky reflections &amp; Pacific Northwest biome shading.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/harrier_frigate_vtol_landing.gif" alt="Animated GIF of Marines Sea Harrier AV-8B performing VTOL vertical landing onto 3D Perry-Class Frigate stern helideck" data-lightbox="AV-8B Harrier VTOL Frigate Landing (24-frame Metal GPU capture) — Marines Sea Harrier descending vertically onto the 3D Perry-Class Frigate stern helideck with vectored-nozzle exhaust plumes." />
             <figcaption>
@@ -591,8 +619,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v6.4)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>122/122 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v6.6)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>124/124 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -634,7 +662,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 122 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 124 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher
