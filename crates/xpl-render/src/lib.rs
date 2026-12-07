@@ -4871,6 +4871,56 @@ pub fn append_ils_approach_gates(
     }
 }
 
+/// Append iconic X-Plane 10/11 `Ctrl+M` 3D Blade-Element Aerodynamic Force Vectors
+/// (green elliptical Lift vectors, red Drag vectors, and cyan wing-station spar ticks)
+/// along the aircraft's left/right wings and horizontal stabilizer.
+pub fn append_blade_element_force_vectors(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    ac_pos: Vec3,
+    ac_rot: Quat,
+    wing_span_m: f32,
+    lift_scale: f32,
+    drag_scale: f32,
+) {
+    let right = ac_rot * Vec3::X;
+    let up = ac_rot * Vec3::Y;
+    let aft = ac_rot * Vec3::Z;
+    let half_span = (wing_span_m * 0.5).max(3.0);
+    let lift_col = [0.16, 0.98, 0.44, 0.96];
+    let drag_col = [1.0, 0.24, 0.22, 0.96];
+    let spar_col = [0.22, 0.88, 1.0, 0.85];
+    let tail_col = [0.98, 0.84, 0.20, 0.92];
+
+    // Wing spar baseline
+    lines.push((ac_pos - right * half_span, ac_pos + right * half_span, spar_col));
+
+    // 10 stations per wing (left & right) with realistic elliptical lift distribution
+    for side in [-1.0_f32, 1.0_f32] {
+        for s in 1..=10 {
+            let frac = s as f32 / 10.5;
+            let span_pos = ac_pos + right * (side * frac * half_span);
+            let ellip = (1.0 - frac * frac).max(0.08).sqrt();
+            let lift_len = (2.8 * ellip * lift_scale).clamp(0.4, 9.5);
+            let drag_len = (1.35 * (0.45 + 0.55 * frac) * drag_scale).clamp(0.25, 6.0);
+            let lift_tip = span_pos + up * lift_len;
+            let drag_tip = span_pos + aft * drag_len;
+            lines.push((span_pos, lift_tip, lift_col));
+            lines.push((span_pos, drag_tip, drag_col));
+        }
+    }
+
+    // Horizontal stabilizer tail-force stations
+    let tail_center = ac_pos + aft * (half_span * 0.62) + up * 0.35;
+    let tail_half = half_span * 0.30;
+    for side in [-1.0_f32, 1.0_f32] {
+        for s in 1..=2 {
+            let frac = s as f32 / 2.2;
+            let p = tail_center + right * (side * frac * tail_half);
+            lines.push((p, p + up * (1.2 * lift_scale).clamp(0.3, 4.0), tail_col));
+        }
+    }
+}
+
 /// Append an animated flapping 3D V-wing bird flock (gulls/geese hazard near KSEA / Puget Sound).
 pub fn append_bird_flock_mesh(
     verts: &mut Vec<Vertex>,
@@ -5920,5 +5970,17 @@ mod particle_tests {
         assert_eq!(lines.len(), 30, "6 gates * 5 segments each");
         // Gate 6 must be higher than Gate 1 along the 3° glideslope
         assert!(lines[25].0.y > lines[0].0.y + 45.0);
+    }
+
+    #[test]
+    fn blade_element_3d_force_vectors_span_wings() {
+        let mut lines = Vec::new();
+        append_blade_element_force_vectors(&mut lines, Vec3::ZERO, Quat::IDENTITY, 15.0, 1.2, 1.0);
+        // 1 spar + 20 lift + 20 drag + 4 tail = 45 segments
+        assert_eq!(lines.len(), 45);
+        // Wing spar spans full 15 m
+        assert!((lines[0].1.x - lines[0].0.x - 15.0).abs() < 1e-3);
+        // Lift vectors point upward (+Y)
+        assert!(lines[1].1.y > lines[1].0.y + 1.0);
     }
 }

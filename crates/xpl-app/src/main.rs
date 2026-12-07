@@ -127,9 +127,13 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v76: Option<PathBuf>,
 
-    /// Render the v7.8.0 1:1 Airfoil Polar & DataRef Inspector UI, 3D ILS Gates, Columbia 400 & R22 showcase
+    /// Render the v7.8.0 1:1 Airfoil Polar & DataRef Inspector UI, 3D ILS Gates, Columbia 400 & Bell 206 showcase
     #[arg(long)]
     capture_showcase_v78: Option<PathBuf>,
+
+    /// Render the v8.0.0 1:1 Local Map (M) + IOS, Ctrl+M 3D Blade-Element Vectors, King Air C90B & F-4 Phantom showcase
+    #[arg(long)]
+    capture_showcase_v80: Option<PathBuf>,
 
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
@@ -2207,269 +2211,296 @@ impl OpenXPlaneApp {
             });
         }
 
-        // X-Plane 10 Local Map (M) — Runways, VOR/ILS/NDB, earth_fix.dat waypoints & flight track
+        // X-Plane 10/11 Local Map (M) & Instructor Operator Station (IOS) — Runways, ILS Feather Cones, VOR Compass Roses & Track
         if self.show_local_map {
             let mut open = self.show_local_map;
-            egui::Window::new(format!("Local Map — {}", self.runway_scene.airport_icao))
+            egui::Window::new(format!("Local Map (IFR Low Enroute / IOS) — {}", self.runway_scene.airport_icao))
                 .open(&mut open)
-                .default_pos([340.0, 48.0])
-                .default_size([480.0, 460.0])
+                .default_pos([28.0, 148.0])
+                .default_size([670.0, 420.0])
+                .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Range (NM):");
-                        ui.add(egui::Slider::new(&mut self.map_zoom_nm, 2.0..=30.0));
-                        if ui.button("3 NM Final").clicked() {
-                            if let Some(rwy) = self.runway_scene.runways.first() {
-                                let dir = Vec3::new(rwy.end2.x - rwy.end1.x, 0.0, rwy.end2.z - rwy.end1.z)
-                                    .normalize_or_zero();
-                                let dist_m = 3.0 * 1852.0;
-                                let alt_m = dist_m * 3.0_f32.to_radians().tan();
-                                self.fdm.state.position_m = rwy.end1 - dir * dist_m + Vec3::Y * alt_m;
-                                self.fdm.state.orientation = glam::Quat::from_rotation_y(-rwy.heading_rad);
-                                let spd = if self.acf.engine_kind == xpl_formats::EngineKind::Jet { 78.0 } else { 36.0 };
-                                self.fdm.state.velocity_world = dir * spd;
-                                self.fdm.state.on_ground = false;
-                                self.controls.throttle = 0.45;
-                                self.controls.gear_down = true;
-                                self.controls.flaps = 0.5;
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Range (NM):");
+                                ui.add(egui::Slider::new(&mut self.map_zoom_nm, 2.0..=30.0));
+                                ui.label(egui::RichText::new("IFR Low Enroute").small().color(egui::Color32::from_rgb(56, 189, 248)));
+                            });
+
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(455.0, 365.0),
+                                egui::Sense::hover(),
+                            );
+                            let painter = ui.painter_at(rect);
+                            painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(13, 21, 32));
+                            painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(44, 72, 108)));
+
+                            let ac = self.fdm.state.position_m;
+                            let range_m = self.map_zoom_nm * 1852.0;
+                            let px_per_m = (rect.width().min(rect.height()) * 0.48) / range_m;
+
+                            // Live EGPWS DSF Terrain Radar (16×16 color-coded elevation cells relative to aircraft)
+                            let grid_n = 16usize;
+                            let cell_w = rect.width() / grid_n as f32;
+                            let cell_h = rect.height() / grid_n as f32;
+                            for gy in 0..grid_n {
+                                for gx in 0..grid_n {
+                                    let cx = rect.left() + (gx as f32 + 0.5) * cell_w;
+                                    let cy = rect.top() + (gy as f32 + 0.5) * cell_h;
+                                    let wx = ac.x + (cx - rect.center().x) / px_per_m;
+                                    let wz = ac.z + (cy - rect.center().y) / px_per_m;
+                                    let terr_y = self.runway_scene.sample_ground_y_local(wx, wz);
+                                    let rel_ft = (terr_y - ac.y) / 0.3048;
+                                    let col = if terr_y <= 0.5 {
+                                        egui::Color32::from_rgba_unmultiplied(16, 48, 86, 90)
+                                    } else if rel_ft > -300.0 {
+                                        egui::Color32::from_rgba_unmultiplied(210, 42, 42, 115)
+                                    } else if rel_ft > -1000.0 {
+                                        egui::Color32::from_rgba_unmultiplied(220, 180, 35, 95)
+                                    } else {
+                                        egui::Color32::from_rgba_unmultiplied(28, 128, 62, 75)
+                                    };
+                                    let cell_rect = egui::Rect::from_min_size(
+                                        egui::pos2(rect.left() + gx as f32 * cell_w, rect.top() + gy as f32 * cell_h),
+                                        egui::vec2(cell_w + 0.5, cell_h + 0.5),
+                                    );
+                                    painter.rect_filled(cell_rect, 0.0, col);
+                                }
                             }
-                        }
-                    });
-
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 380.0),
-                        egui::Sense::hover(),
-                    );
-                    let painter = ui.painter_at(rect);
-                    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(13, 21, 32));
-
-                    let ac = self.fdm.state.position_m;
-                    let range_m = self.map_zoom_nm * 1852.0;
-                    let px_per_m = (rect.width().min(rect.height()) * 0.48) / range_m;
-
-                    // Live EGPWS DSF Terrain Radar (16×16 color-coded elevation cells relative to aircraft)
-                    let grid_n = 16usize;
-                    let cell_w = rect.width() / grid_n as f32;
-                    let cell_h = rect.height() / grid_n as f32;
-                    for gy in 0..grid_n {
-                        for gx in 0..grid_n {
-                            let cx = rect.left() + (gx as f32 + 0.5) * cell_w;
-                            let cy = rect.top() + (gy as f32 + 0.5) * cell_h;
-                            let wx = ac.x + (cx - rect.center().x) / px_per_m;
-                            let wz = ac.z + (cy - rect.center().y) / px_per_m;
-                            let terr_y = self.runway_scene.sample_ground_y_local(wx, wz);
-                            let rel_ft = (terr_y - ac.y) / 0.3048;
-                            let col = if terr_y <= 0.5 {
-                                egui::Color32::from_rgba_unmultiplied(16, 48, 86, 90)
-                            } else if rel_ft > -300.0 {
-                                egui::Color32::from_rgba_unmultiplied(210, 42, 42, 115)
-                            } else if rel_ft > -1000.0 {
-                                egui::Color32::from_rgba_unmultiplied(220, 180, 35, 95)
-                            } else {
-                                egui::Color32::from_rgba_unmultiplied(28, 128, 62, 75)
+                            let to_screen = |wx: f32, wz: f32| -> egui::Pos2 {
+                                let dx = (wx - ac.x) * px_per_m;
+                                let dz = (wz - ac.z) * px_per_m;
+                                egui::pos2(rect.center().x + dx, rect.center().y + dz)
                             };
-                            let cell_rect = egui::Rect::from_min_size(
-                                egui::pos2(rect.left() + gx as f32 * cell_w, rect.top() + gy as f32 * cell_h),
-                                egui::vec2(cell_w + 0.5, cell_h + 0.5),
-                            );
-                            painter.rect_filled(cell_rect, 0.0, col);
-                        }
-                    }
-                    let to_screen = |wx: f32, wz: f32| -> egui::Pos2 {
-                        let dx = (wx - ac.x) * px_per_m;
-                        let dz = (wz - ac.z) * px_per_m;
-                        egui::pos2(rect.center().x + dx, rect.center().y + dz)
-                    };
 
-                    // Range rings
-                    for frac in [0.5_f32, 1.0] {
-                        painter.circle_stroke(
-                            rect.center(),
-                            rect.width().min(rect.height()) * 0.48 * frac,
-                            egui::Stroke::new(1.0, egui::Color32::from_rgb(35, 55, 78)),
-                        );
-                    }
+                            // Range rings
+                            for frac in [0.5_f32, 1.0] {
+                                painter.circle_stroke(
+                                    rect.center(),
+                                    rect.width().min(rect.height()) * 0.48 * frac,
+                                    egui::Stroke::new(1.0, egui::Color32::from_rgb(35, 55, 78)),
+                                );
+                            }
 
-                    // Runways
-                    for rwy in &self.runway_scene.runways {
-                        let p1 = to_screen(rwy.end1.x, rwy.end1.z);
-                        let p2 = to_screen(rwy.end2.x, rwy.end2.z);
-                        painter.line_segment([p1, p2], egui::Stroke::new(4.0, egui::Color32::from_rgb(200, 210, 220)));
-                    }
+                            // 1:1 X-Plane ILS Localizer Feather Cones on every runway
+                            for rwy in &self.runway_scene.runways {
+                                let tri = xpl_config::compute_ils_feather_polygon(
+                                    rwy.end1.x,
+                                    rwy.end1.z,
+                                    rwy.heading_rad,
+                                    8_500.0,
+                                    3.2,
+                                );
+                                let pts = vec![
+                                    to_screen(tri[0].0, tri[0].1),
+                                    to_screen(tri[1].0, tri[1].1),
+                                    to_screen(tri[2].0, tri[2].1),
+                                ];
+                                painter.add(egui::Shape::convex_polygon(
+                                    pts,
+                                    egui::Color32::from_rgba_unmultiplied(34, 197, 94, 58),
+                                    egui::Stroke::new(1.1, egui::Color32::from_rgb(74, 222, 128)),
+                                ));
+                            }
 
-                    // Navaids (VOR/ILS/NDB)
-                    for nav in &self.nearby_navaids {
-                        let loc = self.runway_scene.projection.latlon_to_local(
-                            nav.lat_deg,
-                            nav.lon_deg,
-                            self.runway_scene.elevation_m,
-                        );
-                        let p = to_screen(loc.x, loc.z);
-                        if rect.contains(p) {
-                            let col = egui::Color32::from_rgb(56, 189, 248);
-                            painter.circle_stroke(p, 5.0, egui::Stroke::new(1.5, col));
-                            painter.text(
-                                p + egui::vec2(7.0, -6.0),
-                                egui::Align2::LEFT_TOP,
-                                format!("{} {:.2}", nav.ident, nav.freq_mhz),
-                                egui::FontId::monospace(10.0),
-                                col,
-                            );
-                        }
-                    }
+                            // Runways
+                            for rwy in &self.runway_scene.runways {
+                                let p1 = to_screen(rwy.end1.x, rwy.end1.z);
+                                let p2 = to_screen(rwy.end2.x, rwy.end2.z);
+                                painter.line_segment([p1, p2], egui::Stroke::new(4.0, egui::Color32::from_rgb(200, 210, 220)));
+                            }
 
-                    // IFR Fixes (earth_fix.dat)
-                    for fx in &self.nearby_fixes {
-                        let loc = self.runway_scene.projection.latlon_to_local(
-                            fx.lat_deg,
-                            fx.lon_deg,
-                            self.runway_scene.elevation_m,
-                        );
-                        let p = to_screen(loc.x, loc.z);
-                        if rect.contains(p) {
-                            let col = egui::Color32::from_rgb(180, 195, 210);
-                            painter.circle_filled(p, 2.5, col);
-                            painter.text(
-                                p + egui::vec2(5.0, -4.0),
-                                egui::Align2::LEFT_TOP,
-                                &fx.ident,
-                                egui::FontId::monospace(9.0),
-                                col,
-                            );
-                        }
-                    }
-
-                    // Flight trail from replay buffer
-                    let trail: Vec<egui::Pos2> = self
-                        .fdm
-                        .replay
-                        .frames
-                        .iter()
-                        .step_by(12)
-                        .map(|f| to_screen(f.position_m.x, f.position_m.z))
-                        .collect();
-                    if trail.len() >= 2 {
-                        painter.add(egui::Shape::line(
-                            trail,
-                            egui::Stroke::new(1.5, egui::Color32::from_rgb(250, 204, 21)),
-                        ));
-                    }
-
-                    // Magenta FMS Flight Plan route
-                    let fms_pts: Vec<egui::Pos2> = self
-                        .fms_route
-                        .waypoints
-                        .iter()
-                        .map(|wp| {
-                            let loc = self.runway_scene.projection.latlon_to_local(
-                                wp.lat_deg,
-                                wp.lon_deg,
-                                self.runway_scene.elevation_m,
-                            );
-                            to_screen(loc.x, loc.z)
-                        })
-                        .collect();
-                    if fms_pts.len() >= 2 {
-                        painter.add(egui::Shape::line(
-                            fms_pts.clone(),
-                            egui::Stroke::new(2.0, egui::Color32::from_rgb(232, 80, 245)),
-                        ));
-                    }
-                    for (idx, p) in fms_pts.iter().enumerate() {
-                        if rect.contains(*p) {
-                            painter.circle_filled(*p, 3.5, egui::Color32::from_rgb(232, 80, 245));
-                            painter.text(
-                                *p + egui::vec2(6.0, -6.0),
-                                egui::Align2::LEFT_TOP,
-                                &self.fms_route.waypoints[idx].ident,
-                                egui::FontId::monospace(10.0),
-                                egui::Color32::from_rgb(245, 160, 255),
-                            );
-                        }
-                    }
-
-                    // Active FMS / SimBrief .fms route legs (magenta)
-                    if self.fms_route.waypoints.len() >= 2 {
-                        let mag = egui::Color32::from_rgb(232, 121, 249);
-                        let pts: Vec<egui::Pos2> = self
-                            .fms_route
-                            .waypoints
-                            .iter()
-                            .map(|wp| {
+                            // Navaids (VOR Compass Roses / ILS / NDB)
+                            for nav in &self.nearby_navaids {
                                 let loc = self.runway_scene.projection.latlon_to_local(
-                                    wp.lat_deg,
-                                    wp.lon_deg,
+                                    nav.lat_deg,
+                                    nav.lon_deg,
                                     self.runway_scene.elevation_m,
                                 );
-                                to_screen(loc.x, loc.z)
-                            })
-                            .collect();
-                        for seg in pts.windows(2) {
-                            painter.line_segment([seg[0], seg[1]], egui::Stroke::new(1.8, mag));
-                        }
-                        for (wp, &pt) in self.fms_route.waypoints.iter().zip(pts.iter()) {
-                            if rect.contains(pt) {
-                                painter.circle_filled(pt, 3.0, mag);
-                                painter.text(
-                                    pt + egui::vec2(5.0, -6.0),
-                                    egui::Align2::LEFT_TOP,
-                                    format!("{} {:.0}", wp.ident, wp.alt_ft),
-                                    egui::FontId::monospace(9.5),
-                                    mag,
-                                );
+                                let p = to_screen(loc.x, loc.z);
+                                if rect.contains(p) {
+                                    let col = egui::Color32::from_rgb(56, 189, 248);
+                                    painter.circle_stroke(p, 14.0, egui::Stroke::new(0.8, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 120)));
+                                    painter.circle_stroke(p, 5.0, egui::Stroke::new(1.5, col));
+                                    painter.text(
+                                        p + egui::vec2(7.0, -6.0),
+                                        egui::Align2::LEFT_TOP,
+                                        format!("{} {:.2}", nav.ident, nav.freq_mhz),
+                                        egui::FontId::monospace(10.0),
+                                        col,
+                                    );
+                                }
                             }
-                        }
-                    }
 
-                    // Live VATSIM online pilots on Moving Map (cyan + Callsign / FL)
-                    if let Some(v) = self.vatsim.as_ref() {
-                        let cyan = egui::Color32::from_rgb(56, 189, 248);
-                        for pilot in v.pilots.values() {
-                            let loc = self.runway_scene.projection.latlon_to_local(
-                                pilot.lat_deg,
-                                pilot.lon_deg,
-                                pilot.alt_ft * 0.3048,
+                            // IFR Fixes (earth_fix.dat)
+                            for fx in &self.nearby_fixes {
+                                let loc = self.runway_scene.projection.latlon_to_local(
+                                    fx.lat_deg,
+                                    fx.lon_deg,
+                                    self.runway_scene.elevation_m,
+                                );
+                                let p = to_screen(loc.x, loc.z);
+                                if rect.contains(p) {
+                                    let col = egui::Color32::from_rgb(180, 195, 210);
+                                    painter.circle_filled(p, 2.5, col);
+                                    painter.text(
+                                        p + egui::vec2(5.0, -4.0),
+                                        egui::Align2::LEFT_TOP,
+                                        &fx.ident,
+                                        egui::FontId::monospace(9.0),
+                                        col,
+                                    );
+                                }
+                            }
+
+                            // Flight trail from replay buffer
+                            let trail: Vec<egui::Pos2> = self
+                                .fdm
+                                .replay
+                                .frames
+                                .iter()
+                                .step_by(12)
+                                .map(|f| to_screen(f.position_m.x, f.position_m.z))
+                                .collect();
+                            if trail.len() >= 2 {
+                                painter.add(egui::Shape::line(
+                                    trail,
+                                    egui::Stroke::new(1.5, egui::Color32::from_rgb(250, 204, 21)),
+                                ));
+                            }
+
+                            // Magenta FMS Flight Plan route
+                            let fms_pts: Vec<egui::Pos2> = self
+                                .fms_route
+                                .waypoints
+                                .iter()
+                                .map(|wp| {
+                                    let loc = self.runway_scene.projection.latlon_to_local(
+                                        wp.lat_deg,
+                                        wp.lon_deg,
+                                        self.runway_scene.elevation_m,
+                                    );
+                                    to_screen(loc.x, loc.z)
+                                })
+                                .collect();
+                            if fms_pts.len() >= 2 {
+                                painter.add(egui::Shape::line(
+                                    fms_pts.clone(),
+                                    egui::Stroke::new(2.0, egui::Color32::from_rgb(232, 80, 245)),
+                                ));
+                            }
+                            for (idx, p) in fms_pts.iter().enumerate() {
+                                if rect.contains(*p) {
+                                    painter.circle_filled(*p, 3.5, egui::Color32::from_rgb(232, 80, 245));
+                                    painter.text(
+                                        *p + egui::vec2(6.0, -6.0),
+                                        egui::Align2::LEFT_TOP,
+                                        &self.fms_route.waypoints[idx].ident,
+                                        egui::FontId::monospace(10.0),
+                                        egui::Color32::from_rgb(245, 160, 255),
+                                    );
+                                }
+                            }
+
+                            // Live VATSIM online pilots on Moving Map (cyan + Callsign / FL)
+                            if let Some(v) = self.vatsim.as_ref() {
+                                let cyan = egui::Color32::from_rgb(56, 189, 248);
+                                for pilot in v.pilots.values() {
+                                    let loc = self.runway_scene.projection.latlon_to_local(
+                                        pilot.lat_deg,
+                                        pilot.lon_deg,
+                                        pilot.alt_ft * 0.3048,
+                                    );
+                                    let p = to_screen(loc.x, loc.z);
+                                    if rect.contains(p) {
+                                        painter.circle_filled(p, 4.0, cyan);
+                                        painter.text(
+                                            p + egui::vec2(6.0, -5.0),
+                                            egui::Align2::LEFT_TOP,
+                                            format!("{} FL{:03}", pilot.callsign, (pilot.alt_ft / 100.0).round() as i32),
+                                            egui::FontId::monospace(9.5),
+                                            cyan,
+                                        );
+                                    }
+                                }
+                            }
+
+                            // Live AI Traffic blips
+                            if self.ai_traffic.enabled {
+                                for ai in &self.ai_traffic.aircraft {
+                                    let p = to_screen(ai.position_m.x, ai.position_m.z);
+                                    if rect.contains(p) {
+                                        let col = egui::Color32::from_rgb(251, 191, 36);
+                                        painter.circle_filled(p, 3.5, col);
+                                        painter.text(
+                                            p + egui::vec2(6.0, -5.0),
+                                            egui::Align2::LEFT_TOP,
+                                            &ai.callsign,
+                                            egui::FontId::monospace(9.5),
+                                            col,
+                                        );
+                                    }
+                                }
+                            }
+
+                            // Aircraft icon + heading line
+                            let hdg_rad = self.fdm.state.heading_deg.to_radians();
+                            let hdg_vec = egui::vec2(hdg_rad.sin(), -hdg_rad.cos());
+                            painter.line_segment(
+                                [rect.center(), rect.center() + hdg_vec * 28.0],
+                                egui::Stroke::new(2.0, egui::Color32::from_rgb(74, 222, 128)),
                             );
-                            let p = to_screen(loc.x, loc.z);
-                            if rect.contains(p) {
-                                painter.circle_filled(p, 4.0, cyan);
-                                painter.text(
-                                    p + egui::vec2(6.0, -5.0),
-                                    egui::Align2::LEFT_TOP,
-                                    format!("{} FL{:03}", pilot.callsign, (pilot.alt_ft / 100.0).round() as i32),
-                                    egui::FontId::monospace(9.5),
-                                    cyan,
-                                );
-                            }
-                        }
-                    }
+                            painter.circle_filled(rect.center(), 4.5, egui::Color32::from_rgb(74, 222, 128));
+                        });
 
-                    // Live AI Traffic blips
-                    if self.ai_traffic.enabled {
-                        for ai in &self.ai_traffic.aircraft {
-                            let p = to_screen(ai.position_m.x, ai.position_m.z);
-                            if rect.contains(p) {
-                                let col = egui::Color32::from_rgb(251, 191, 36);
-                                painter.circle_filled(p, 3.5, col);
-                                painter.text(
-                                    p + egui::vec2(6.0, -5.0),
-                                    egui::Align2::LEFT_TOP,
-                                    &ai.callsign,
-                                    egui::FontId::monospace(9.5),
-                                    col,
-                                );
-                            }
-                        }
-                    }
+                        ui.separator();
 
-                    // Aircraft icon + heading line
-                    let hdg_rad = self.fdm.state.heading_deg.to_radians();
-                    let hdg_vec = egui::vec2(hdg_rad.sin(), -hdg_rad.cos());
-                    painter.line_segment(
-                        [rect.center(), rect.center() + hdg_vec * 28.0],
-                        egui::Stroke::new(2.0, egui::Color32::from_rgb(74, 222, 128)),
-                    );
-                    painter.circle_filled(rect.center(), 4.5, egui::Color32::from_rgb(74, 222, 128));
+                        // 1:1 X-Plane Instructor Operator Station (IOS) Right Sidebar
+                        ui.vertical(|ui| {
+                            ui.set_width(185.0);
+                            ui.label(egui::RichText::new("INSTRUCTOR STATION (IOS)").strong().size(11.0).color(egui::Color32::from_rgb(56, 189, 248)));
+                            ui.separator();
+                            ui.monospace(format!("APT:  {} (433 ft)", self.runway_scene.airport_icao));
+                            ui.monospace("ILS:  16L 110.30 MHz");
+                            ui.monospace("CRS:  162°  GS 3.0°");
+                            ui.separator();
+                            ui.monospace(format!("ALT:  {:5.0} ft MSL", alt_msl_ft));
+                            ui.monospace(format!("IAS:  {:5.1} kt", s.velocity_world.length() * 1.943_844));
+                            ui.monospace(format!("HDG:  {:03.0}° MAG", self.fdm.state.heading_deg));
+                            ui.separator();
+                            ui.label(egui::RichText::new("Quick Position:").small());
+                            if ui.button("✈ 3 NM Final (ILS 16L)").clicked() {
+                                if let Some(rwy) = self.runway_scene.runways.first() {
+                                    let dir = Vec3::new(rwy.end2.x - rwy.end1.x, 0.0, rwy.end2.z - rwy.end1.z)
+                                        .normalize_or_zero();
+                                    let dist_m = 3.0 * 1852.0;
+                                    let alt_m = dist_m * 3.0_f32.to_radians().tan();
+                                    self.fdm.state.position_m = rwy.end1 - dir * dist_m + Vec3::Y * alt_m;
+                                    self.fdm.state.orientation = glam::Quat::from_rotation_y(-rwy.heading_rad);
+                                    let spd = if self.acf.engine_kind == xpl_formats::EngineKind::Jet { 78.0 } else { 36.0 };
+                                    self.fdm.state.velocity_world = dir * spd;
+                                    self.fdm.state.on_ground = false;
+                                    self.controls.throttle = 0.45;
+                                    self.controls.gear_down = true;
+                                    self.controls.flaps = 0.5;
+                                }
+                            }
+                            if ui.button("✈ 10 NM Final (ILS 16L)").clicked() {
+                                if let Some(rwy) = self.runway_scene.runways.first() {
+                                    let dir = Vec3::new(rwy.end2.x - rwy.end1.x, 0.0, rwy.end2.z - rwy.end1.z)
+                                        .normalize_or_zero();
+                                    let dist_m = 10.0 * 1852.0;
+                                    let alt_m = dist_m * 3.0_f32.to_radians().tan();
+                                    self.fdm.state.position_m = rwy.end1 - dir * dist_m + Vec3::Y * alt_m;
+                                    self.fdm.state.orientation = glam::Quat::from_rotation_y(-rwy.heading_rad);
+                                    self.fdm.state.on_ground = false;
+                                }
+                            }
+                            ui.add_space(6.0);
+                            ui.small("Green cones: ILS Localizer\nCyan rings: VOR Roses\nMagenta: Active FMS Route");
+                        });
+                    });
                 });
             self.show_local_map = open;
         }
@@ -9729,6 +9760,194 @@ fn capture_showcase_v78(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v78_ils_gates_approach_live.gif (24 frames)");
 }
 
+/// v8.0.0 Showcase: 1:1 Local Map (M) & IOS with ILS Localizer Feathers, iconic Ctrl+M 3D Blade-Element Force Vectors,
+/// Beechcraft King Air C90B & McDonnell Douglas F-4 Phantom II Metal GPU screenshots + 24-frame live GIF.
+fn capture_showcase_v80(mut app: OpenXPlaneApp, out_dir: &Path) {
+    use xpl_render::append_blade_element_force_vectors;
+    std::fs::create_dir_all(out_dir).expect("create v80 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v8.0 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v80"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_data_output = true;
+
+    let c90_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/KingAir C90B/KingAirC90B.acf");
+    if c90_path.is_file() {
+        if let Ok(c90_acf) = AcfAircraft::from_file(&c90_path) {
+            let c90_dir = c90_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c90_acf, &c90_dir);
+        }
+    }
+    let mut c90_dr = DataRefStore::new();
+    c90_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+    c90_dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+
+    // 1. ui_v80_local_map_ifr_ios.png (1:1 Local Map + IOS over King Air C90B & Puget Sound)
+    app.show_local_map = true;
+    app.map_zoom_nm = 8.0;
+    app.fdm.state.position_m = Vec3::new(-1200.0, 520.0, 1400.0);
+    app.fdm.state.velocity_world = Vec3::new(14.0, -3.5, -82.0);
+    app.fdm.state.pitch_deg = 2.4;
+    app.fdm.state.roll_deg = -14.0;
+    app.fdm.state.heading_deg = 168.0;
+    app.fdm.state.mach = 0.25;
+    app.fdm.state.g_load = 1.08;
+    app.fdm.n1_pct = 88.0;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_m = Vec3::new(-1200.0, 520.0, 1400.0);
+    let rot_m = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.24);
+    renderer
+        .render_to_png_with_ui(
+            ac_m + Vec3::new(18.0, 5.5, 18.0),
+            ac_m + Vec3::new(-12.0, -3.0, -10.0),
+            ac_m,
+            rot_m,
+            &c90_dr,
+            15.6,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v80_local_map_ifr_ios.png"),
+        )
+        .expect("save ui_v80_local_map_ifr_ios.png");
+    log::info!("Saved ui_v80_local_map_ifr_ios.png");
+    app.show_local_map = false;
+
+    // 2. gfx_v80_kingair_c90b_ctrl_m_blade_elements.png (King Air C90B with iconic Ctrl+M 3D Force Vectors!)
+    let ac_c90 = Vec3::new(-1650.0, 380.0, -650.0);
+    let rot_c90 = Quat::from_rotation_y(0.68) * Quat::from_rotation_z(-0.26) * Quat::from_rotation_x(0.06);
+    let mut vec_lines = Vec::new();
+    append_blade_element_force_vectors(&mut vec_lines, ac_c90, rot_c90, 15.3, 1.35, 1.15);
+    renderer
+        .render_to_png(
+            ac_c90 + Vec3::new(16.0, 6.0, 15.5),
+            ac_c90 + Vec3::new(0.0, 0.8, 0.0),
+            ac_c90,
+            rot_c90,
+            &c90_dr,
+            16.1,
+            &vec_lines,
+            &out_dir.join("gfx_v80_kingair_c90b_ctrl_m_blade_elements.png"),
+        )
+        .expect("save gfx_v80_kingair_c90b_ctrl_m_blade_elements.png");
+    log::info!("Saved gfx_v80_kingair_c90b_ctrl_m_blade_elements.png");
+
+    // 3. gfx_v80_f4_phantom_afterburner_puget.png (F-4 Phantom II blasting over Puget Sound with twin J79 afterburners!)
+    let f4_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/F-4 Phantom/F-4.acf");
+    if f4_path.is_file() {
+        if let Ok(f4_acf) = AcfAircraft::from_file(&f4_path) {
+            let f4_dir = f4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f4_acf, &f4_dir);
+        }
+    }
+    let f4_dr = DataRefStore::new();
+    let ac_f4 = Vec3::new(-2100.0, 420.0, -900.0);
+    let rot_f4 = Quat::from_rotation_y(0.55) * Quat::from_rotation_z(-0.38) * Quat::from_rotation_x(0.10);
+    let fwd_f4 = rot_f4 * Vec3::NEG_Z;
+    let right_f4 = rot_f4 * Vec3::X;
+    renderer.particles.items.clear();
+    renderer.particles.spawn_rocket_mach_diamonds(ac_f4 - fwd_f4 * 7.2 - right_f4 * 0.65, fwd_f4);
+    renderer.particles.spawn_rocket_mach_diamonds(ac_f4 - fwd_f4 * 7.2 + right_f4 * 0.65, fwd_f4);
+    renderer
+        .render_to_png(
+            ac_f4 + Vec3::new(15.5, 4.8, 16.0),
+            ac_f4 + Vec3::new(-4.0, -1.0, -4.0),
+            ac_f4,
+            rot_f4,
+            &f4_dr,
+            17.5,
+            &[],
+            &out_dir.join("gfx_v80_f4_phantom_afterburner_puget.png"),
+        )
+        .expect("save gfx_v80_f4_phantom_afterburner_puget.png");
+    log::info!("Saved gfx_v80_f4_phantom_afterburner_puget.png");
+
+    // 4. ui_v80_f4_phantom_ctrl_m_live.gif (24 frames — F-4 Phantom II high-G roll with live Ctrl+M 3D Force Vectors + HUD!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let bank_deg = -18.0 - 38.0 * (t * std::f32::consts::PI).sin();
+        let g_load = 1.15 + 2.4 * (t * std::f32::consts::PI).sin();
+        let ac_p = Vec3::new(-1850.0 + t * 320.0, 410.0 + t * 75.0, -780.0 - t * 620.0);
+        let ac_r = Quat::from_rotation_y(0.45 + t * 0.25)
+            * Quat::from_rotation_z(bank_deg.to_radians())
+            * Quat::from_rotation_x(0.08);
+        let fwd = ac_r * Vec3::NEG_Z;
+        let right = ac_r * Vec3::X;
+        renderer.particles.items.clear();
+        renderer.particles.spawn_rocket_mach_diamonds(ac_p - fwd * 7.2 - right * 0.65, fwd);
+        renderer.particles.spawn_rocket_mach_diamonds(ac_p - fwd * 7.2 + right * 0.65, fwd);
+        let mut live_vecs = Vec::new();
+        append_blade_element_force_vectors(&mut live_vecs, ac_p, ac_r, 11.7, 0.85 * g_load, 0.95 + 0.4 * t);
+
+        app.fdm.state.position_m = ac_p;
+        app.fdm.state.velocity_world = fwd * 245.0;
+        app.fdm.state.pitch_deg = 4.8 + 3.2 * t;
+        app.fdm.state.roll_deg = bank_deg;
+        app.fdm.state.heading_deg = 334.0 - t * 14.0;
+        app.fdm.state.mach = 0.74 + 0.08 * t;
+        app.fdm.state.g_load = g_load;
+        app.fdm.n1_pct = 102.0;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let cam = ac_p + Vec3::new(16.0, 5.8, 17.5);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                cam,
+                ac_p + Vec3::new(0.0, 0.6, 0.0),
+                ac_p,
+                ac_r,
+                &f4_dr,
+                16.6,
+                &live_vecs,
+                &jobs,
+                &delta,
+            )
+            .expect("render ui_v80_f4_phantom_ctrl_m_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("ui_v80_f4_phantom_ctrl_m_live.gif"),
+    )
+    .expect("save ui_v80_f4_phantom_ctrl_m_live.gif");
+    log::info!("Saved ui_v80_f4_phantom_ctrl_m_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -9751,7 +9970,12 @@ fn main() {
     let showcase_v74_dir = cli.capture_showcase_v74.clone();
     let showcase_v76_dir = cli.capture_showcase_v76.clone();
     let showcase_v78_dir = cli.capture_showcase_v78.clone();
+    let showcase_v80_dir = cli.capture_showcase_v80.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v80_dir {
+        capture_showcase_v80(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v78_dir {
         capture_showcase_v78(app, &dir);
         return;

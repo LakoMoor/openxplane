@@ -564,6 +564,28 @@ pub fn discover_aircraft_icon(acf_path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Compute the 3 world-space XZ vertices of an X-Plane 10/11 ILS Localizer Feather Cone
+/// extending outward from a runway threshold along the approach back-course.
+pub fn compute_ils_feather_polygon(
+    thresh_x: f32,
+    thresh_z: f32,
+    heading_rad: f32,
+    length_m: f32,
+    half_angle_deg: f32,
+) -> [(f32, f32); 3] {
+    let back_hdg = heading_rad + std::f32::consts::PI;
+    let half_rad = half_angle_deg.to_radians();
+    let p_left = (
+        thresh_x + (back_hdg - half_rad).sin() * length_m,
+        thresh_z - (back_hdg - half_rad).cos() * length_m,
+    );
+    let p_right = (
+        thresh_x + (back_hdg + half_rad).sin() * length_m,
+        thresh_z - (back_hdg + half_rad).cos() * length_m,
+    );
+    [(thresh_x, thresh_z), p_left, p_right]
+}
+
 /// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn format_xp10_data_output(
@@ -809,5 +831,16 @@ mod tests {
         let min_cd = pts.iter().map(|p| p.2).fold(f32::INFINITY, f32::min);
         assert!(peak_cl > 1.4 && peak_cl < 1.75, "NACA 2412 peak Cl ~1.6 (got {peak_cl})");
         assert!(min_cd < 0.012, "NACA 2412 minimum drag bucket < 0.012 (got {min_cd})");
+    }
+
+    #[test]
+    fn ils_localizer_feather_geometry_valid() {
+        let tri = compute_ils_feather_polygon(0.0, 0.0, 0.0, 10_000.0, 3.0);
+        assert_eq!(tri[0], (0.0, 0.0));
+        // Back-course of heading 0 (North / -Z) extends South (+Z)
+        assert!(tri[1].1 > 9_900.0 && tri[2].1 > 9_900.0);
+        // Symmetric lateral spread around X = 0
+        assert!((tri[1].0 + tri[2].0).abs() < 1e-2);
+        assert!((tri[2].0 - tri[1].0).abs() > 1_000.0);
     }
 }

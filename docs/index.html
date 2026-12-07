@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v7.8.0 &middot; RUST &middot; WGPU &middot; 136/136 TESTS PASSING</div>
+          <div class="pill">v8.0.0 &middot; RUST &middot; WGPU &middot; 138/138 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v80_local_map_ifr_ios.png" alt="1:1 X-Plane 10/11 Local Map IFR Low Enroute and Instructor Operator Station IOS with green ILS localizer feathers and VOR compass roses over King Air C90B" data-lightbox="1:1 Local Map (M) & Instructor Operator Station (v8.0.0) — IFR Low Enroute chart with green ILS Localizer Feathers, cyan VOR Compass Roses, EGPWS terrain radar, AI Traffic & IOS sidebar over King Air C90B." />
+            <figcaption>
+              <strong>1:1 Local Map (M) &amp; IOS (v8.0.0)</strong>
+              <span>Green ILS Localizer Feathers, VOR Roses, EGPWS radar &amp; IOS quick-position sidebar.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v80_f4_phantom_ctrl_m_live.gif" alt="24-frame animated GIF of McDonnell Douglas F-4 Phantom II banking with live Ctrl+M 3D Blade-Element Lift and Drag force vectors and HUD" data-lightbox="F-4 Phantom II Live Ctrl+M 3D Force Vectors (24-frame Metal GPU capture) — High-G banking roll with dynamically scaling green Lift & red Drag blade-element vectors + live Data Output & Six-Pack." />
+            <figcaption>
+              <strong>F-4 Phantom II Live <code>Ctrl+M</code> Vectors (GIF)</strong>
+              <span>24-frame high-G roll with live scaling 3D Lift/Drag vectors + HUD.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v80_kingair_c90b_ctrl_m_blade_elements.png" alt="Beechcraft King Air C90B twin turboprop banking over Puget Sound with iconic X-Plane Ctrl+M green Lift and red Drag 3D blade-element force vectors" data-lightbox="Beechcraft King Air C90B + Ctrl+M 3D Blade-Element Force Vectors (v8.0.0) — 13 native OBJ8 parts with elliptical green Lift, red Drag & yellow Tail aerodynamic vectors over Puget Sound." />
+            <figcaption>
+              <strong>King Air C90B &amp; <code>Ctrl+M</code> Vectors (v8.0.0)</strong>
+              <span>Elliptical green Lift, red Drag &amp; yellow Tail 3D blade-element vectors.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v80_f4_phantom_afterburner_puget.png" alt="McDonnell Douglas F-4 Phantom II banking at golden sunset over Puget Sound with glowing twin J79 afterburners and Mach diamonds" data-lightbox="McDonnell Douglas F-4 Phantom II at Sunset (v8.0.0) — 10 native OBJ8 parts banking over Puget Sound at golden hour with twin J79 afterburner plumes & Mach shock diamonds." />
+            <figcaption>
+              <strong>F-4 Phantom II Afterburners (v8.0.0)</strong>
+              <span>10 native OBJ8 parts blasting over Puget Sound with twin J79 Mach diamonds.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v78_airfoil_polar_dataref_inspector.png" alt="1:1 X-Plane Airfoil Polar Inspector NACA 2412 Cl and Cd curves beside live searchable DataRef Inspector over Columbia 400" data-lightbox="1:1 Airfoil Polar & DataRef Inspector (v7.8.0) — Live NACA 2412 Cl(α)/6×Cd(α) blade-element polar curve + searchable 4,095 XPLM DataRef Inspector over Columbia 400." />
             <figcaption>
@@ -787,8 +815,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.8)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>136/136 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.0)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>138/138 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -830,7 +858,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 136 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 138 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

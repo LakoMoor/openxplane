@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [8.0.0] - 2026-12-07 (Landmark Release: 1:1 Local Map & IOS with ILS Feathers, Iconic Ctrl+M 3D Blade-Element Force Vectors, King Air C90B & F-4 Phantom II — 138/138 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 10/11 Local Map (`M`) & Instructor Operator Station (`IOS`) (`xpl-config`, `xpl-app`)**:
+  - Added `compute_ils_feather_polygon` (+1 test `ils_localizer_feather_geometry_valid`) and upgraded the `Local Map (IFR Low Enroute / IOS)` dialog with green shaded ILS Localizer Feather Cones on every runway, cyan VOR Compass Roses, EGPWS terrain radar, AI Traffic, magenta FMS route, and a dedicated right-hand **Instructor Station (IOS)** sidebar (`3 NM Final`, `10 NM Final`, live ALT/IAS/HDG).
+- **Iconic X-Plane `Ctrl+M` 3D Blade-Element Aerodynamic Force Vectors (`xpl-render`)**:
+  - Added `append_blade_element_force_vectors` emitting 10-station elliptical green Lift vectors, red Drag vectors, cyan wing-spar baselines, and yellow horizontal-stabilizer force vectors (+1 test `blade_element_3d_force_vectors_span_wings` — **138/138 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v80`)**:
+  - Captured and published `ui_v80_local_map_ifr_ios.png`, `gfx_v80_kingair_c90b_ctrl_m_blade_elements.png`, `gfx_v80_f4_phantom_afterburner_puget.png`, and `ui_v80_f4_phantom_ctrl_m_live.gif`.
+
 ## [7.8.0] - 2026-12-07 (1:1 Airfoil Polar & DataRef Inspector UI, 3D ILS Glideslope Approach Gates, Columbia 400 & Bell 206B JetRanger — 136/136 Tests)
 
 ### Added & Improved

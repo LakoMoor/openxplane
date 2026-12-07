@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-136%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-138%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 Local Map (`M`) + IOS & ILS Feathers (`v8.0.0`) | F-4 Phantom II Live `Ctrl+M` 3D Force Vectors (GIF, `v8.0.0`) |
+| :---: | :---: |
+| ![Local Map IFR Low Enroute & IOS](docs/assets/screenshots/ui_v80_local_map_ifr_ios.png) | ![F-4 Phantom II Live Ctrl+M Force Vectors GIF](docs/assets/screenshots/ui_v80_f4_phantom_ctrl_m_live.gif) |
+| *1:1 IFR Low Enroute map with green ILS Localizer Feathers, VOR Roses, AI Traffic & IOS sidebar* | *24-frame F-4 Phantom II high-G roll with live scaling `Ctrl+M` Lift/Drag vectors + HUD* |
+
+| King Air C90B + Iconic `Ctrl+M` 3D Force Vectors (`v8.0.0`) | F-4 Phantom II Twin J79 Afterburners at Sunset (`v8.0.0`) |
+| :---: | :---: |
+| ![King Air C90B Ctrl+M Blade-Element Vectors](docs/assets/screenshots/gfx_v80_kingair_c90b_ctrl_m_blade_elements.png) | ![F-4 Phantom II Afterburner Puget Sound](docs/assets/screenshots/gfx_v80_f4_phantom_afterburner_puget.png) |
+| *Beechcraft King Air C90B with elliptical green Lift, red Drag & yellow Tail `Ctrl+M` vectors* | *McDonnell Douglas F-4 Phantom II (10 native OBJ8 parts) with twin J79 Mach diamonds* |
 
 | 1:1 Airfoil Polar & DataRef Inspector UI (`v7.8.0`) | Live 3D ILS Approach Gates ("Highway in the Sky") (GIF, `v7.8.0`) |
 | :---: | :---: |
@@ -282,7 +292,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v7.8.0` — 136/136 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v8.0.0` — 138/138 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -349,7 +359,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 136 workspace unit & integration tests
+# Run all 138 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly
