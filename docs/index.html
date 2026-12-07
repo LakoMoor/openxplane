@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v7.4.0 &middot; RUST &middot; WGPU &middot; 132/132 TESTS PASSING</div>
+          <div class="pill">v7.6.0 &middot; RUST &middot; WGPU &middot; 134/134 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v76_weather_vertical_profile.png" alt="1:1 X-Plane 11 Weather and Atmosphere 2D Vertical Profile dialog with cloud decks, freezing level, QNH and METAR" data-lightbox="1:1 X-Plane 11 Weather & Atmosphere Vertical Profile (v7.6.0) — Live 0..40,000 ft cloud decks (SCT045/BKN140/FEW280), 0°C freezing level line, QNH (inHg/hPa) & METAR + Keyboard Reference." />
+            <figcaption>
+              <strong>1:1 Weather Vertical Profile UI (v7.6.0)</strong>
+              <span><code>0..40,000 ft</code> cloud decks, <code>0&deg;C</code> freezing level, QNH &amp; live METAR.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v76_p180_flight_path_weather_live.gif" alt="24-frame animated GIF of Piaggio P.180 Avanti Ferrari carving a live 3D Flight Path Trajectory Ribbon over Puget Sound" data-lightbox="P.180 Avanti Ferrari Live 3D Flight Path Ribbon (24-frame Metal GPU capture) — Iconic X-Plane Ctrl+P cyan/magenta 3D trajectory ribbon growing live with Top Menu Bar, green Data Output & Six-Pack." />
+            <figcaption>
+              <strong>P.180 Ferrari Live 3D Flight Path Ribbon (GIF)</strong>
+              <span>24-frame banking climb carving a live X-Plane <code>Ctrl+P</code> 3D trajectory ribbon + HUD.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v76_p180_ferrari_flight_path_ribbon.png" alt="Piaggio P.180 Avanti Ferrari Team banking over Puget Sound with iconic X-Plane cyan and magenta 3D Flight Path Ribbon" data-lightbox="Piaggio P.180 Avanti Ferrari + 3D Flight Path Ribbon (v7.6.0) — Iconic X-Plane Ctrl+P cyan/magenta 3D trajectory ribbon over Puget Sound with USS Nimitz, Oil Rig & Perry Frigate below." />
+            <figcaption>
+              <strong>P.180 Ferrari &amp; 3D Flight Path Ribbon (v7.6.0)</strong>
+              <span>Iconic X-Plane <code>Ctrl+P</code> 3D trajectory ribbon over Puget Sound &amp; naval fleet.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v76_cirrus_jet_ksea_approach.png" alt="Cirrus Vision SF50 V-tail personal jet on afternoon approach over Pacific Northwest hills and Puget Sound" data-lightbox="Cirrus Vision SF50 Final Approach into KSEA (v7.6.0) — V-tail Cirrus TheJet (N163MV) descending gear-down over lush Pacific Northwest conifer hills & Puget Sound." />
+            <figcaption>
+              <strong>Cirrus Vision SF50 Approach (v7.6.0)</strong>
+              <span>V-tail Cirrus Vision SF50 (<code>N163MV</code>) on gear-down golden-afternoon final into KSEA.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v74_joystick_curve_plugins_logbook.png" alt="1:1 X-Plane 11 Joystick Response Curve Graph, Plugin Admin and Pilot Logbook dialogs over Beechcraft Baron B58" data-lightbox="1:1 Joystick Curve Graph, Plugin Admin & Pilot Logbook (v7.4.0) — Live 2D cubic S-curve with shaded deadzone band & deflection crosshair, XPLM Plugin Admin (4,095 DataRefs) & Pilot Logbook." />
             <figcaption>
@@ -731,8 +759,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.4)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>132/132 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.6)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>134/134 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -774,7 +802,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 132 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 134 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

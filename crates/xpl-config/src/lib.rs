@@ -491,6 +491,17 @@ impl FlightSituation {
     }
 }
 
+/// ISA lapse-rate temperature (°C) at `alt_ft` (clamped at tropopause 36,089 ft).
+pub fn isa_temp_c_at_alt_ft(alt_ft: f32, sea_level_c: f32) -> f32 {
+    let clamped = alt_ft.clamp(0.0, 36_089.0);
+    sea_level_c - (clamped / 1000.0) * 1.98
+}
+
+/// Convert barometric altimeter setting from inches of mercury (`inHg`) to hectopascals (`hPa`/`mb`).
+pub fn qnh_inhg_to_hpa(inhg: f32) -> f32 {
+    inhg * 33.8639
+}
+
 /// Sample `steps + 1` points `(x, y)` in `[-1.0, 1.0]` for the 1:1 X-Plane 11 Joystick Response Curve graph.
 pub fn sample_joystick_curve(cfg: &JoystickConfig, steps: usize) -> Vec<(f32, f32)> {
     let n = steps.max(2);
@@ -762,5 +773,12 @@ mod tests {
         for w in pts.windows(2) {
             assert!(w[1].1 >= w[0].1 - 1e-5, "Joystick curve must be monotonically non-decreasing");
         }
+    }
+
+    #[test]
+    fn weather_atmosphere_isa_and_qnh_conversion() {
+        assert!((isa_temp_c_at_alt_ft(0.0, 15.0) - 15.0).abs() < 0.01);
+        assert!((isa_temp_c_at_alt_ft(10_000.0, 15.0) - (-4.8)).abs() < 0.1);
+        assert!((qnh_inhg_to_hpa(29.92) - 1013.2).abs() < 0.2);
     }
 }

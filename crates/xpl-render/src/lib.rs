@@ -4812,6 +4812,28 @@ pub fn append_sling_load_cable(
     }
 }
 
+/// Draw the iconic X-Plane 10/11 3D Flight Path Trajectory Ribbon (`Ctrl+P`) from `(center_pos, wing_right)` samples.
+pub fn append_flight_path_ribbon(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    samples: &[(Vec3, Vec3)],
+) {
+    if samples.len() < 2 {
+        return;
+    }
+    let magenta = [0.96, 0.24, 0.82, 0.92];
+    let cyan = [0.16, 0.88, 1.0, 0.88];
+    let cross_col = [0.62, 0.45, 0.98, 0.55];
+    for w in samples.windows(2) {
+        let (p0, r0) = w[0];
+        let (p1, r1) = w[1];
+        // Centerline spine + left/right wingtip ribbon rails + bank cross-ribs
+        lines.push((p0, p1, magenta));
+        lines.push((p0 - r0, p1 - r1, cyan));
+        lines.push((p0 + r0, p1 + r1, cyan));
+        lines.push((p0 - r0, p0 + r0, cross_col));
+    }
+}
+
 /// Append an animated flapping 3D V-wing bird flock (gulls/geese hazard near KSEA / Puget Sound).
 pub fn append_bird_flock_mesh(
     verts: &mut Vec<Vertex>,
@@ -5840,5 +5862,17 @@ mod particle_tests {
         let mut ps = ParticleSystem::default();
         ps.spawn_rocket_mach_diamonds(Vec3::new(0.0, 42_000.0, 0.0), Vec3::NEG_Z);
         assert_eq!(ps.items.len(), 6);
+    }
+
+    #[test]
+    fn flight_path_ribbon_builds_valid_3d_segments() {
+        let samples = vec![
+            (Vec3::new(0.0, 100.0, 0.0), Vec3::new(6.0, 0.0, 0.0)),
+            (Vec3::new(0.0, 110.0, -50.0), Vec3::new(5.5, 2.0, 0.0)),
+            (Vec3::new(5.0, 125.0, -100.0), Vec3::new(5.0, 3.0, 0.0)),
+        ];
+        let mut lines = Vec::new();
+        append_flight_path_ribbon(&mut lines, &samples);
+        assert_eq!(lines.len(), 8);
     }
 }

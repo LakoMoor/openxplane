@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [7.6.0] - 2026-12-07 (1:1 XP11 Weather Vertical Profile UI, 3D Flight Path Trajectory Ribbon, P.180 Ferrari & Cirrus Vision SF50 — 134/134 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 11 Weather & Atmosphere Vertical Profile UI (`xpl-config`, `xpl-app`)**:
+  - Added `isa_temp_c_at_alt_ft`, `qnh_inhg_to_hpa`, and the `Weather & Atmosphere (1:1 XP11)` dialog with a live `0..40,000 ft` vertical cloud-deck / ISA temperature / `0°C` freezing-level diagram, QNH (`inHg`/`hPa`), and live METAR (+1 test `weather_atmosphere_isa_and_qnh_conversion`).
+- **Iconic X-Plane 3D Flight Path Trajectory Ribbon (`Ctrl+P`) (`xpl-render`)**:
+  - Added `append_flight_path_ribbon` emitting glowing cyan wingtip rails, magenta centerline spine & bank cross-ribs (+1 test `flight_path_ribbon_builds_valid_3d_segments` — **134/134 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v76`)**:
+  - Captured and published `ui_v76_weather_vertical_profile.png`, `gfx_v76_p180_ferrari_flight_path_ribbon.png`, `gfx_v76_cirrus_jet_ksea_approach.png`, and `ui_v76_p180_flight_path_weather_live.gif`.
+
 ## [7.4.0] - 2026-12-07 (1:1 XP11 Joystick Curve Graph, Plugin Admin / Logbook / VATSIM / Systems UI Suite, NASA X-15 & Baron B58 Live Gauges — 132/132 Tests)
 
 ### Added & Improved

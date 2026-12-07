@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-132%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-134%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 XP11 Weather Vertical Profile & Keyboard Ref (`v7.6.0`) | P.180 Ferrari Live 3D Flight Path Ribbon + HUD (GIF, `v7.6.0`) |
+| :---: | :---: |
+| ![Weather Vertical Profile & Keyboard Ref](docs/assets/screenshots/ui_v76_weather_vertical_profile.png) | ![P.180 Ferrari Live Flight Path Ribbon GIF](docs/assets/screenshots/ui_v76_p180_flight_path_weather_live.gif) |
+| *`0..40,000 ft` cloud decks, `0°C` freezing level, QNH (`inHg/hPa`) & live METAR* | *24-frame P.180 Avanti carving a live 3D `Ctrl+P` trajectory ribbon + live HUD* |
+
+| P.180 Avanti Ferrari + 3D Flight Path Ribbon (`v7.6.0`) | Cirrus Vision SF50 (`c4.acf`) Final Approach (`v7.6.0`) |
+| :---: | :---: |
+| ![P.180 Ferrari 3D Flight Path Ribbon](docs/assets/screenshots/gfx_v76_p180_ferrari_flight_path_ribbon.png) | ![Cirrus Vision SF50 Approach](docs/assets/screenshots/gfx_v76_cirrus_jet_ksea_approach.png) |
+| *Iconic X-Plane `Ctrl+P` cyan/magenta 3D trajectory ribbon over Puget Sound & naval fleet* | *V-tail Cirrus Vision SF50 (`N163MV`) on gear-down golden-afternoon final into KSEA* |
 
 | 1:1 Joystick Response Curve, Plugin Admin & Logbook (`v7.4.0`) | Baron B58 Live Animated Six-Pack Gauges & Data Output (GIF, `v7.4.0`) |
 | :---: | :---: |
@@ -262,7 +272,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v7.4.0` — 132/132 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v7.6.0` — 134/134 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -329,7 +339,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 132 workspace unit & integration tests
+# Run all 134 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

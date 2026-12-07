@@ -123,6 +123,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v74: Option<PathBuf>,
 
+    /// Render the v7.6.0 1:1 Weather Vertical Profile UI, 3D Flight Path Ribbon, P.180 & Cirrus Jet showcase
+    #[arg(long)]
+    capture_showcase_v76: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -188,6 +192,9 @@ struct OpenXPlaneApp {
     show_local_map: bool,
     show_data_output: bool,
     show_replay_bar: bool,
+    show_weather_dialog: bool,
+    qnh_inhg: f32,
+    sea_level_temp_c: f32,
     replay_scrub_sec: f32,
     replay_speed: f32,
     launcher_icon_cache: HashMap<PathBuf, egui::TextureHandle>,
@@ -504,6 +511,9 @@ impl OpenXPlaneApp {
             show_local_map: false,
             show_data_output: true,
             show_replay_bar: false,
+            show_weather_dialog: false,
+            qnh_inhg: 29.92,
+            sea_level_temp_c: 15.0,
             replay_scrub_sec: 14.2,
             replay_speed: 1.0,
             launcher_icon_cache: HashMap::new(),
@@ -3114,11 +3124,87 @@ impl OpenXPlaneApp {
         }
 
         // 1:1 X-Plane Keyboard Reference Dialog
+        // 1:1 X-Plane 11 Weather & Atmosphere Vertical Profile Dialog (0..40,000 ft)
+        if self.show_weather_dialog {
+            let mut open = self.show_weather_dialog;
+            egui::Window::new("Weather & Atmosphere (1:1 XP11)")
+                .open(&mut open)
+                .default_pos([24.0, 156.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(420.0, 165.0), egui::Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(10, 18, 30));
+                    painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(44, 76, 112)));
+                    let alt_y = |ft: f32| rect.bottom() - (ft / 40_000.0).clamp(0.0, 1.0) * rect.height();
+                    // Altitude grid lines (10k, 20k, 30k ft)
+                    for ft in [10_000.0f32, 20_000.0, 30_000.0] {
+                        let y = alt_y(ft);
+                        painter.line_segment(
+                            [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                            egui::Stroke::new(1.0, egui::Color32::from_rgb(28, 44, 66)),
+                        );
+                        painter.text(
+                            egui::pos2(rect.left() + 6.0, y - 2.0),
+                            egui::Align2::LEFT_BOTTOM,
+                            format!("FL{:03} ({:+.0}°C)", (ft / 100.0) as i32, xpl_config::isa_temp_c_at_alt_ft(ft, self.sea_level_temp_c)),
+                            egui::FontId::monospace(10.0),
+                            egui::Color32::from_rgb(140, 175, 205),
+                        );
+                    }
+                    // Cloud decks (Cumulus SCT045 + Altocumulus BKN140 + Cirrus FEW280)
+                    for &(base, top, col, label) in &[
+                        (4_500.0f32, 8_200.0f32, egui::Color32::from_rgba_unmultiplied(210, 224, 240, 120), "SCT045 Cumulus"),
+                        (14_000.0, 17_500.0, egui::Color32::from_rgba_unmultiplied(185, 206, 232, 95), "BKN140 Altocumulus"),
+                        (28_000.0, 31_000.0, egui::Color32::from_rgba_unmultiplied(165, 195, 235, 70), "FEW280 Cirrus"),
+                    ] {
+                        let c_rect = egui::Rect::from_min_max(
+                            egui::pos2(rect.left() + 120.0, alt_y(top)),
+                            egui::pos2(rect.right() - 12.0, alt_y(base)),
+                        );
+                        painter.rect_filled(c_rect, 4.0, col);
+                        painter.text(
+                            c_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            label,
+                            egui::FontId::proportional(10.5),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                    // 0°C Freezing Level line
+                    let frz_ft = ((self.sea_level_temp_c / 1.98) * 1000.0).clamp(0.0, 38_000.0);
+                    let fy = alt_y(frz_ft);
+                    painter.line_segment(
+                        [egui::pos2(rect.left(), fy), egui::pos2(rect.right(), fy)],
+                        egui::Stroke::new(1.5, egui::Color32::from_rgb(56, 189, 248)),
+                    );
+                    painter.text(
+                        egui::pos2(rect.right() - 6.0, fy - 2.0),
+                        egui::Align2::RIGHT_BOTTOM,
+                        format!("0°C FRZ {:.0} ft", frz_ft),
+                        egui::FontId::monospace(10.0),
+                        egui::Color32::from_rgb(56, 189, 248),
+                    );
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut self.qnh_inhg, 28.50..=31.00).text("QNH (inHg)"));
+                        ui.monospace(format!("{:.1} hPa", xpl_config::qnh_inhg_to_hpa(self.qnh_inhg)));
+                    });
+                    ui.add(egui::Slider::new(&mut self.sea_level_temp_c, -15.0..=40.0).text("Sea-Level Temp (°C)"));
+                    ui.monospace(format!(
+                        "METAR KSEA 1653Z 21008KT 10SM SCT045 BKN140 {:.0}/08 A{:.0}",
+                        self.sea_level_temp_c,
+                        self.qnh_inhg * 100.0
+                    ));
+                });
+            self.show_weather_dialog = open;
+        }
+
         if self.show_keyboard_ref {
             let mut open = self.show_keyboard_ref;
             egui::Window::new("Keyboard & Controls Reference (1:1 X-Plane)")
                 .open(&mut open)
-                .default_pos([340.0, 120.0])
+                .default_pos([520.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     egui::Grid::new("kb_ref_grid").striped(true).num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
@@ -9250,6 +9336,196 @@ fn capture_showcase_v74(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v74_baron58_flight_gauges_live.gif (24 frames)");
 }
 
+/// Capture the v7.6.0 showcase:
+/// 1. `ui_v76_weather_vertical_profile.png` — Live 1:1 Weather Vertical Profile UI + Keyboard Reference over P.180 Ferrari
+/// 2. `gfx_v76_p180_ferrari_flight_path_ribbon.png` — Piaggio P.180 Avanti Ferrari carving iconic 3D Flight Path Ribbon
+/// 3. `gfx_v76_cirrus_jet_ksea_approach.png` — Cirrus TheJet on afternoon final into KSEA over Puget Sound
+/// 4. `ui_v76_p180_flight_path_weather_live.gif` — 24-frame P.180 Ferrari growing 3D Flight Path Ribbon + live UI HUD
+fn capture_showcase_v76(mut app: OpenXPlaneApp, out_dir: &Path) {
+    use xpl_render::append_flight_path_ribbon;
+
+    std::fs::create_dir_all(out_dir).expect("create v76 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v7.6 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v76"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_data_output = true;
+
+    let p180_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/P180 Avanti Ferrari Team/avanti.acf");
+    if p180_path.is_file() {
+        if let Ok(p180_acf) = AcfAircraft::from_file(&p180_path) {
+            let p180_dir = p180_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&p180_acf, &p180_dir);
+        }
+    }
+    let base_dr = DataRefStore::new();
+
+    // 1. ui_v76_weather_vertical_profile.png
+    app.show_weather_dialog = true;
+    app.show_keyboard_ref = true;
+    app.qnh_inhg = 29.96;
+    app.sea_level_temp_c = 16.0;
+    app.fdm.state.position_m = Vec3::new(-1650.0, 480.0, -720.0);
+    app.fdm.state.velocity_world = Vec3::new(-64.0, 3.0, -82.0);
+    app.fdm.state.pitch_deg = 3.2;
+    app.fdm.state.roll_deg = -16.0;
+    app.fdm.state.heading_deg = 218.0;
+    app.fdm.state.mach = 0.31;
+    app.fdm.n1_pct = 89.5;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_p = Vec3::new(-1650.0, 480.0, -720.0);
+    let ac_r = Quat::from_rotation_y(0.66) * Quat::from_rotation_z(-0.28);
+    renderer
+        .render_to_png_with_ui(
+            ac_p + Vec3::new(19.0, 5.5, 19.0),
+            ac_p + Vec3::new(-14.0, -3.0, -10.0),
+            ac_p,
+            ac_r,
+            &base_dr,
+            15.6,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v76_weather_vertical_profile.png"),
+        )
+        .expect("save ui_v76_weather_vertical_profile.png");
+    log::info!("Saved ui_v76_weather_vertical_profile.png");
+    app.show_weather_dialog = false;
+    app.show_keyboard_ref = false;
+
+    // 2. gfx_v76_p180_ferrari_flight_path_ribbon.png (Piaggio P.180 Avanti Ferrari + 3D Flight Path Ribbon!)
+    let mut path_samples = Vec::with_capacity(32);
+    for k in 0..32 {
+        let u = k as f32 / 31.0;
+        let bank = -0.45 * (u * std::f32::consts::PI).sin();
+        let yaw = 0.55 - u * 0.45;
+        let p = Vec3::new(-1800.0 - u * 420.0, 310.0 + u * 95.0, -240.0 - u * 480.0);
+        let r = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(bank);
+        path_samples.push((p, r * Vec3::X * 7.2));
+    }
+    let (ac_end, _) = *path_samples.last().unwrap();
+    let ac_end_r = Quat::from_rotation_y(0.10) * Quat::from_rotation_z(-0.22);
+    let mut ribbon_lines = Vec::new();
+    append_flight_path_ribbon(&mut ribbon_lines, &path_samples);
+    let cam_rib = ac_end + Vec3::new(28.0, 12.0, 32.0);
+    renderer
+        .render_to_png(
+            cam_rib,
+            ac_end + Vec3::new(-8.0, -3.0, 18.0),
+            ac_end,
+            ac_end_r,
+            &base_dr,
+            16.2,
+            &ribbon_lines,
+            &out_dir.join("gfx_v76_p180_ferrari_flight_path_ribbon.png"),
+        )
+        .expect("save gfx_v76_p180_ferrari_flight_path_ribbon.png");
+    log::info!("Saved gfx_v76_p180_ferrari_flight_path_ribbon.png");
+
+    // 3. gfx_v76_cirrus_jet_ksea_approach.png (Cirrus TheJet c4.acf on afternoon approach over KSEA & Puget Sound)
+    let c4_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cirrus TheJet/c4.acf");
+    if c4_path.is_file() {
+        if let Ok(c4_acf) = AcfAircraft::from_file(&c4_path) {
+            let c4_dir = c4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c4_acf, &c4_dir);
+            let mut c4_dr = DataRefStore::new();
+            c4_dr.set("sim/flightmodel2/gear/deploy_ratio[0]", 1.0);
+            c4_dr.set("sim/flightmodel2/gear/deploy_ratio[1]", 1.0);
+            c4_dr.set("sim/flightmodel2/gear/deploy_ratio[2]", 1.0);
+            let ac_c4 = Vec3::new(-120.0, 135.0, -820.0);
+            let rot_c4 = Quat::from_rotation_y(0.12) * Quat::from_rotation_x(-0.04);
+            let cam_c4 = ac_c4 + Vec3::new(15.0, 4.0, 14.0);
+            renderer
+                .render_to_png(
+                    cam_c4,
+                    ac_c4 + Vec3::new(-4.0, -2.0, -10.0),
+                    ac_c4,
+                    rot_c4,
+                    &c4_dr,
+                    16.9,
+                    &[],
+                    &out_dir.join("gfx_v76_cirrus_jet_ksea_approach.png"),
+                )
+                .expect("save gfx_v76_cirrus_jet_ksea_approach.png");
+            log::info!("Saved gfx_v76_cirrus_jet_ksea_approach.png");
+        }
+    }
+
+    // 4. ui_v76_p180_flight_path_weather_live.gif (24 frames — P.180 Ferrari growing 3D Flight Path Ribbon + live UI!)
+    if p180_path.is_file() {
+        if let Ok(p180_acf) = AcfAircraft::from_file(&p180_path) {
+            let p180_dir = p180_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&p180_acf, &p180_dir);
+        }
+    }
+    let mut frames = Vec::with_capacity(24);
+    let mut live_trail = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let bank_deg = -26.0 * (t * std::f32::consts::PI).sin();
+        let yaw = 0.52 - t * 0.42;
+        let ac_p = Vec3::new(-1900.0 - t * 380.0, 320.0 + t * 85.0, -320.0 - t * 420.0);
+        let ac_r = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(bank_deg.to_radians());
+        live_trail.push((ac_p, ac_r * Vec3::X * 7.2));
+        let mut lines = Vec::new();
+        append_flight_path_ribbon(&mut lines, &live_trail);
+        app.fdm.state.position_m = ac_p;
+        app.fdm.state.velocity_world = Vec3::new(-62.0, 4.0, -84.0);
+        app.fdm.state.pitch_deg = 3.5;
+        app.fdm.state.roll_deg = bank_deg;
+        app.fdm.state.heading_deg = (210.0 + t * 24.0) % 360.0;
+        app.fdm.state.mach = 0.31 + t * 0.04;
+        app.fdm.n1_pct = 88.0 + t * 5.0;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let cam = ac_p + Vec3::new(22.0, 8.0, 24.0);
+        let rgba = renderer
+            .render_to_rgba_with_ui(cam, ac_p, ac_p, ac_r, &base_dr, 16.1, &lines, &jobs, &delta)
+            .expect("render ui_v76_p180_flight_path_weather_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("ui_v76_p180_flight_path_weather_live.gif"),
+    )
+    .expect("save ui_v76_p180_flight_path_weather_live.gif");
+    log::info!("Saved ui_v76_p180_flight_path_weather_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -9270,7 +9546,12 @@ fn main() {
     let showcase_v70_dir = cli.capture_showcase_v70.clone();
     let showcase_v72_dir = cli.capture_showcase_v72.clone();
     let showcase_v74_dir = cli.capture_showcase_v74.clone();
+    let showcase_v76_dir = cli.capture_showcase_v76.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v76_dir {
+        capture_showcase_v76(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v74_dir {
         capture_showcase_v74(app, &dir);
         return;
