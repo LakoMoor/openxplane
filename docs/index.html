@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v7.0.0 &middot; RUST &middot; WGPU &middot; 128/128 TESTS PASSING</div>
+          <div class="pill">v7.2.0 &middot; RUST &middot; WGPU &middot; 130/130 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v72_xp11_aircraft_icon_grid.png" alt="1:1 X-Plane 11 Flight Configuration 2-column visual aircraft thumbnail card grid showing Zibo 737, B747-400, ASK21 and AV-8B Harrier" data-lightbox="1:1 X-Plane 11 Visual Aircraft Thumbnail Card Grid (v7.2.0) — 2-column visual gallery of real X-Plane *_icon11.png / *_icon.png aircraft cards (b738, B747-400, ASK21, AV8B) over Golden-Hour Puget Sound." />
+            <figcaption>
+              <strong>1:1 XP11 Aircraft Thumbnail Grid (v7.2.0)</strong>
+              <span>2-column visual gallery of real X-Plane 10/11 aircraft cards in Flight Configuration.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v72_replay_bar_landing_playback.gif" alt="24-frame animated GIF of Boeing 747-400 touchdown playback on KSEA 16L with live moving X-Plane Replay Scrubber bar" data-lightbox="Live Replay Scrubber Playback (24-frame Metal GPU capture) — Boeing 747-400 touchdown & rollout on KSEA 16L with live moving REPLAY MODE timeline scrubber, tire smoke & telemetry." />
+            <figcaption>
+              <strong>Live Replay Scrubber + B747 Landing (GIF)</strong>
+              <span>24-frame touchdown playback with moving <code>REPLAY MODE</code> timeline &amp; tire smoke.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v72_replay_scrubber_atc_checklists.png" alt="1:1 X-Plane Replay Scrubber Timeline Bar with non-overlapping Flight Checklists, ATC Radio and Ground Services dialogs" data-lightbox="1:1 Replay Scrubber & In-Flight Dialog Suite (v7.2.0) — Bottom REPLAY MODE timeline bar + side-by-side Interactive Flight Checklists, Radio/ATC/ILS & Airport Ground Services." />
+            <figcaption>
+              <strong>Replay Scrubber, Checklists &amp; ATC UI (v7.2.0)</strong>
+              <span>Bottom <code>REPLAY MODE</code> bar + live Checklists, Radio/ATC/ILS &amp; Ground Services.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v72_sr71_mach3_stratosphere.png" alt="Lockheed SR-71 Blackbird cruising at Mach 3.2 in the upper stratosphere against the glowing electric-blue Earth limb" data-lightbox="Lockheed SR-71 Blackbird Mach 3.2 Stratosphere (v7.2.0) — Iconic SR-71 (17978) cruising at FL650 against the glowing electric-blue Earth atmospheric limb & starfield." />
+            <figcaption>
+              <strong>SR-71 Blackbird Mach 3.2 Stratosphere (v7.2.0)</strong>
+              <span>Lockheed SR-71 (<code>17978</code>) at FL650 against the electric-blue Earth limb &amp; stars.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v70_flight_config_icons.png" alt="1:1 X-Plane 11 Flight Configuration Launcher showing real b738_icon11.png aircraft thumbnail over Golden-Hour Puget Sound" data-lightbox="OpenXPlane v7.0.0 — 1:1 X-Plane 11 Flight Configuration Launcher with real b738_icon11.png Zibo 737-800X aircraft thumbnail preview over Golden-Hour Seattle & Puget Sound." />
             <figcaption>
@@ -675,8 +703,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.0)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>128/128 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.2)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>130/130 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -718,7 +746,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 128 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 130 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

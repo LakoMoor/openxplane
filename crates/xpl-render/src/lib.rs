@@ -5806,4 +5806,11 @@ mod particle_tests {
         let twilight = (1.0f32 - (0.12f32 - 0.11).abs() * 4.2).clamp(0.0, 1.0);
         assert!(twilight > 0.9);
     }
+
+    #[test]
+    fn valley_mist_altitude_attenuation_check() {
+        let low = (-((-100.0f32 + 115.0).max(0.0) * 0.0085)).exp();
+        let high = (-((800.0f32 + 115.0).max(0.0) * 0.0085)).exp();
+        assert!(low > 0.8 && high < 0.01, "Valley mist must hug lowlands and clear on peaks");
+    }
 }

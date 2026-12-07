@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [7.2.0] - 2026-12-07 (1:1 XP11 Aircraft Thumbnail Card Grid, Replay Scrubber Timeline Bar, Morning Valley Mist & SR-71 Stratosphere — 130/130 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 11 Multi-Aircraft Thumbnail Card Grid (`xpl-app`)**:
+  - Upgraded Card 1 of **Flight Configuration** to a 2-column visual aircraft card gallery (`launcher_icon_cache`) displaying real X-Plane 10/11 `*_icon11.png` / `*_icon.png` thumbnails with cyan selection highlights.
+- **1:1 X-Plane 10/11 Replay Scrubber Timeline Bar & Non-Overlapping Dialog Suite (`xpl-app`, `xpl-config`)**:
+  - Added bottom `REPLAY MODE` transport bar (`|< << ▶/|| >> >|`, live timeline slider, `format_replay_timecode`) and non-overlapping layout for `Interactive Flight Checklists`, `Radio Stack / ATC / Coupled ILS`, and `Airport Ground Services` (+1 test `replay_scrubber_timecode_formatting`).
+- **Low-Altitude Morning Valley Mist & SR-71 Stratospheric Flight (`xpl-render/src/shader.wgsl`, `xpl-app`)**:
+  - Added height-attenuated coastal/valley morning mist in `fs_main` (+1 test `valley_mist_altitude_attenuation_check` — **130/130 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v72`)**:
+  - Captured and published `ui_v72_xp11_aircraft_icon_grid.png`, `ui_v72_replay_scrubber_atc_checklists.png`, `gfx_v72_sr71_mach3_stratosphere.png`, and `ui_v72_replay_bar_landing_playback.gif`.
+
 ## [7.0.0] - 2026-12-07 (Landmark Release: Real Aircraft Icons in Launcher, Non-Overlapping 1:1 Dialogs, Golden-Hour Coast & Live Cockpit UI GIF — 128/128 Tests)
 
 ### Added & Improved

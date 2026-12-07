@@ -329,11 +329,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         + rain_glint
         + emissive;
 
-    // Exponential atmospheric haze toward horizon sky color (w = dynamic fog density from visibility_m)
+    // Exponential atmospheric haze + low-altitude coastal/valley morning mist (mountain peaks stay crisp)
     let dist = length(in.world_pos - camera.camera_pos.xyz);
     let fog_density = max(camera.fog_color.w, 0.000025) * 0.62;
-    let fog = 1.0 - exp(-dist * fog_density);
-    let hdr_rgb = mix(lit, camera.fog_color.rgb, clamp(fog, 0.0, 0.86));
+    let valley_mist = exp(-max(in.world_pos.y + 115.0, 0.0) * 0.0085) * 0.14 * (1.0 - exp(-dist * 0.00025));
+    let fog = clamp((1.0 - exp(-dist * fog_density)) + valley_mist, 0.0, 0.88);
+    let hdr_rgb = mix(lit, camera.fog_color.rgb, fog);
     // Soft ACES Filmic tone mapping for rich X-Plane 10/11 cockpit & exterior dynamic range
     let x = hdr_rgb * 0.95;
     let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));

@@ -115,6 +115,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v70: Option<PathBuf>,
 
+    /// Render the v7.2.0 1:1 XP11 Aircraft Icon Grid, Replay Scrubber & SR-71 Stratosphere showcase
+    #[arg(long)]
+    capture_showcase_v72: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -179,7 +183,10 @@ struct OpenXPlaneApp {
     show_hud_panel: bool,
     show_local_map: bool,
     show_data_output: bool,
-    launcher_icon_tex: Option<(PathBuf, egui::TextureHandle)>,
+    show_replay_bar: bool,
+    replay_scrub_sec: f32,
+    replay_speed: f32,
+    launcher_icon_cache: HashMap<PathBuf, egui::TextureHandle>,
     map_zoom_nm: f32,
     show_weight_balance: bool,
     show_failures: bool,
@@ -492,7 +499,10 @@ impl OpenXPlaneApp {
             show_hud_panel: true,
             show_local_map: false,
             show_data_output: true,
-            launcher_icon_tex: None,
+            show_replay_bar: false,
+            replay_scrub_sec: 14.2,
+            replay_speed: 1.0,
+            launcher_icon_cache: HashMap::new(),
             map_zoom_nm: 8.0,
             show_weight_balance: false,
             show_failures: false,
@@ -927,83 +937,115 @@ impl OpenXPlaneApp {
                         .inner_margin(egui::Margin::same(10.0));
 
                     ui.columns(2, |cols| {
-                        // CARD 1: AIRCRAFT
+                        // CARD 1: AIRCRAFT (1:1 X-Plane 11 2-Column Visual Aircraft Thumbnail Grid)
                         card_frame.show(&mut cols[0], |ui| {
                             ui.strong(
                                 egui::RichText::new("1. AIRCRAFT")
                                     .color(egui::Color32::from_rgb(56, 189, 248)),
                             );
-                            // Load & display real X-Plane 10/11 aircraft thumbnail icon (*_icon11.png / *_icon.png)
-                            if let Some(sel) = self.aircraft_catalog.get(self.selected_aircraft_idx) {
-                                if let Some(icon_path) = xpl_config::discover_aircraft_icon(&sel.acf_path) {
-                                    let needs_load = self
-                                        .launcher_icon_tex
-                                        .as_ref()
-                                        .map(|(p, _)| p != &icon_path)
-                                        .unwrap_or(true);
-                                    if needs_load {
-                                        if let Some((w, h, raw)) = xpl_render::load_png_rgba(&icon_path) {
-                                            let size = [w as usize, h as usize];
-                                            let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                                                size,
-                                                &raw,
-                                            );
-                                            let tex = ui.ctx().load_texture(
-                                                "launcher_aircraft_icon",
-                                                color_img,
-                                                egui::TextureOptions::LINEAR,
-                                            );
-                                            self.launcher_icon_tex = Some((icon_path, tex));
-                                        }
-                                    }
-                                    if let Some((_, tex)) = &self.launcher_icon_tex {
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::Image::new(tex)
-                                                    .max_size(egui::vec2(168.0, 96.0))
-                                                    .rounding(egui::Rounding::same(6.0)),
-                                            );
-                                            ui.vertical(|ui| {
-                                                ui.strong(
-                                                    egui::RichText::new(&sel.display_name)
-                                                        .color(egui::Color32::WHITE),
-                                                );
-                                                ui.small(
-                                                    egui::RichText::new("Native X-Plane .acf + OBJ8")
-                                                        .color(egui::Color32::from_rgb(138, 178, 214)),
-                                                );
-                                            });
-                                        });
-                                    }
-                                }
-                            }
                             ui.horizontal(|ui| {
                                 ui.label("Filter:");
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.launcher_search)
-                                        .hint_text("e.g. 737, 747, Cessna, Bell...")
+                                        .hint_text("e.g. 737, 747, B-52, F-22, SR-71...")
                                         .desired_width(240.0),
                                 );
                             });
                             let needle = self.launcher_search.trim().to_ascii_lowercase();
-                            egui::ScrollArea::vertical().max_height(125.0).show(ui, |ui| {
-                                for (i, entry) in self.aircraft_catalog.iter().enumerate() {
-                                    if !needle.is_empty()
-                                        && !entry.display_name.to_ascii_lowercase().contains(&needle)
-                                    {
-                                        continue;
-                                    }
-                                    if ui
-                                        .selectable_label(
-                                            self.selected_aircraft_idx == i,
-                                            &entry.display_name,
-                                        )
-                                        .clicked()
-                                    {
-                                        self.selected_aircraft_idx = i;
-                                        aircraft_req = Some(entry.acf_path.clone());
-                                    }
-                                }
+                            // Collect matching aircraft, prioritizing ones with real X-Plane *_icon*.png thumbnails
+                            let mut indices: Vec<usize> = self
+                                .aircraft_catalog
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, e)| {
+                                    needle.is_empty()
+                                        || e.display_name.to_ascii_lowercase().contains(&needle)
+                                })
+                                .map(|(i, _)| i)
+                                .collect();
+                            indices.sort_by_key(|&i| {
+                                let has_icon =
+                                    xpl_config::discover_aircraft_icon(&self.aircraft_catalog[i].acf_path)
+                                        .is_some();
+                                let is_sel = i == self.selected_aircraft_idx;
+                                (!is_sel, !has_icon, i)
+                            });
+
+                            egui::ScrollArea::vertical().max_height(210.0).show(ui, |ui| {
+                                egui::Grid::new("xp11_aircraft_icon_grid")
+                                    .num_columns(2)
+                                    .spacing([8.0, 8.0])
+                                    .show(ui, |ui| {
+                                        for (slot, &i) in indices.iter().take(12).enumerate() {
+                                            let entry = &self.aircraft_catalog[i];
+                                            let selected = self.selected_aircraft_idx == i;
+                                            let icon_path = xpl_config::discover_aircraft_icon(&entry.acf_path);
+                                            if let Some(ref ip) = icon_path {
+                                                if !self.launcher_icon_cache.contains_key(ip) {
+                                                    if let Some((w, h, raw)) = xpl_render::load_png_rgba(ip) {
+                                                        let cimg = egui::ColorImage::from_rgba_unmultiplied(
+                                                            [w as usize, h as usize],
+                                                            &raw,
+                                                        );
+                                                        let tex = ui.ctx().load_texture(
+                                                            format!("ac_icon_{i}"),
+                                                            cimg,
+                                                            egui::TextureOptions::LINEAR,
+                                                        );
+                                                        self.launcher_icon_cache.insert(ip.clone(), tex);
+                                                    }
+                                                }
+                                            }
+                                            let border = if selected {
+                                                egui::Stroke::new(2.0, egui::Color32::from_rgb(56, 189, 248))
+                                            } else {
+                                                egui::Stroke::new(1.0, egui::Color32::from_rgb(42, 66, 98))
+                                            };
+                                            let bg = if selected {
+                                                egui::Color32::from_rgb(20, 46, 76)
+                                            } else {
+                                                egui::Color32::from_rgb(16, 26, 40)
+                                            };
+                                            let resp = egui::Frame::none()
+                                                .fill(bg)
+                                                .stroke(border)
+                                                .rounding(egui::Rounding::same(6.0))
+                                                .inner_margin(egui::Margin::same(5.0))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(172.0);
+                                                    ui.vertical_centered(|ui| {
+                                                        if let Some(tex) = icon_path
+                                                            .as_ref()
+                                                            .and_then(|p| self.launcher_icon_cache.get(p))
+                                                        {
+                                                            ui.add(
+                                                                egui::Image::new(tex)
+                                                                    .max_size(egui::vec2(158.0, 68.0))
+                                                                    .rounding(egui::Rounding::same(4.0)),
+                                                            );
+                                                        }
+                                                        let label = egui::RichText::new(&entry.display_name)
+                                                            .size(11.0)
+                                                            .color(if selected {
+                                                                egui::Color32::WHITE
+                                                            } else {
+                                                                egui::Color32::from_rgb(200, 215, 232)
+                                                            });
+                                                        if ui.selectable_label(selected, label).clicked() {
+                                                            self.selected_aircraft_idx = i;
+                                                            aircraft_req = Some(entry.acf_path.clone());
+                                                        }
+                                                    });
+                                                });
+                                            if resp.response.clicked() {
+                                                self.selected_aircraft_idx = i;
+                                                aircraft_req = Some(entry.acf_path.clone());
+                                            }
+                                            if slot % 2 == 1 {
+                                                ui.end_row();
+                                            }
+                                        }
+                                    });
                             });
                             ui.horizontal(|ui| {
                                 ui.label("Livery:");
@@ -1293,6 +1335,50 @@ impl OpenXPlaneApp {
                                         .color(egui::Color32::from_rgb(80, 245, 165)),
                                 );
                             }
+                        });
+                });
+        }
+
+        // 1:1 X-Plane 10/11 Bottom Replay Scrubber Timeline Bar (Alt+R / Shift+P)
+        if self.show_replay_bar {
+            egui::Area::new(egui::Id::new("xp10_replay_scrubber_bar"))
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -108.0))
+                .show(&self.egui_ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(egui::Color32::from_rgb(14, 22, 34))
+                        .stroke(egui::Stroke::new(1.5, egui::Color32::from_rgb(56, 189, 248)))
+                        .rounding(egui::Rounding::same(8.0))
+                        .inner_margin(egui::Margin::symmetric(14.0, 8.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.strong(
+                                    egui::RichText::new("REPLAY MODE")
+                                        .color(egui::Color32::from_rgb(248, 113, 113)),
+                                );
+                                ui.separator();
+                                if ui.button("|<").clicked() { self.replay_scrub_sec = 0.0; }
+                                if ui.button("<<").clicked() { self.replay_scrub_sec = (self.replay_scrub_sec - 5.0).max(0.0); }
+                                if ui.button(if self.replay_playing { "||" } else { "▶" }).clicked() {
+                                    self.replay_playing = !self.replay_playing;
+                                }
+                                if ui.button(">>").clicked() { self.replay_scrub_sec = (self.replay_scrub_sec + 5.0).min(60.0); }
+                                if ui.button(">|").clicked() { self.replay_scrub_sec = 60.0; }
+                                ui.separator();
+                                ui.add(
+                                    egui::Slider::new(&mut self.replay_scrub_sec, 0.0..=60.0)
+                                        .show_value(false)
+                                        .min_decimals(1),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} / 01:00.0  ({:.1}x)",
+                                        xpl_config::format_replay_timecode(self.replay_scrub_sec),
+                                        self.replay_speed
+                                    ))
+                                    .monospace()
+                                    .color(egui::Color32::from_rgb(125, 211, 252)),
+                                );
+                            });
                         });
                 });
         }
@@ -2548,7 +2634,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_radio_atc;
             egui::Window::new("Radio Stack / ATC / Coupled ILS")
                 .open(&mut open)
-                .default_pos([340.0, 48.0])
+                .default_pos([430.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.horizontal(|ui| {
@@ -3204,7 +3290,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_ground_services;
             egui::Window::new("Airport Ground Services")
                 .open(&mut open)
-                .default_pos([460.0, 220.0])
+                .default_pos([920.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.strong("Pushback Tug (Release Brakes First)");
@@ -3254,7 +3340,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_checklists;
             egui::Window::new("Interactive Flight Checklists")
                 .open(&mut open)
-                .default_pos([480.0, 80.0])
+                .default_pos([24.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     let check_row = |ui: &mut egui::Ui, done: bool, label: &str| {
@@ -8743,6 +8829,198 @@ fn capture_showcase_v70(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// Capture the v7.2.0 showcase:
+/// 1. `ui_v72_xp11_aircraft_icon_grid.png` — 1:1 XP11 2-Column Visual Aircraft Thumbnail Grid in Flight Configuration
+/// 2. `ui_v72_replay_scrubber_atc_checklists.png` — Live Replay Scrubber Bar + Checklists + ATC + Ground Services
+/// 3. `gfx_v72_sr71_mach3_stratosphere.png` — Lockheed SR-71 Blackbird at FL650 / Mach 3.2 against glowing Earth limb
+/// 4. `ui_v72_replay_bar_landing_playback.gif` — 24-frame Replay Scrubber playback of B747-400 touchdown on KSEA 16L
+fn capture_showcase_v72(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v72 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v7.2 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v72"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+
+    // 1. ui_v72_xp11_aircraft_icon_grid.png
+    if let Some(idx) = app
+        .aircraft_catalog
+        .iter()
+        .position(|e| e.acf_path.to_string_lossy().contains("b738.acf"))
+    {
+        app.selected_aircraft_idx = idx;
+    }
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+        let c172_dir = c172_path.parent().unwrap().to_path_buf();
+        renderer.load_aircraft(&c172_acf, &c172_dir);
+    }
+    app.in_launcher = true;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let base_dr = DataRefStore::new();
+    renderer
+        .render_to_png_with_ui(
+            Vec3::new(-450.0, 210.0, -900.0),
+            Vec3::new(-2400.0, -40.0, -600.0),
+            Vec3::new(0.0, 2.0, -400.0),
+            Quat::IDENTITY,
+            &base_dr,
+            17.2,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v72_xp11_aircraft_icon_grid.png"),
+        )
+        .expect("save ui_v72_xp11_aircraft_icon_grid.png");
+    log::info!("Saved ui_v72_xp11_aircraft_icon_grid.png");
+
+    // 2. ui_v72_replay_scrubber_atc_checklists.png
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_data_output = true;
+    app.show_replay_bar = true;
+    app.replay_scrub_sec = 24.6;
+    app.show_checklists = true;
+    app.show_radio_atc = true;
+    app.show_ground_services = true;
+    app.fdm.state.position_m = Vec3::new(0.0, 12.0, -420.0);
+    app.fdm.state.velocity_world = Vec3::new(0.0, 0.0, -52.0);
+    app.fdm.state.heading_deg = 162.0;
+    app.fdm.n1_pct = 62.0;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_k = Vec3::new(0.0, 2.0, -420.0);
+    renderer
+        .render_to_png_with_ui(
+            ac_k + Vec3::new(26.0, 10.0, 22.0),
+            ac_k + Vec3::new(-4.0, 1.5, -6.0),
+            ac_k,
+            Quat::IDENTITY,
+            &base_dr,
+            15.2,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v72_replay_scrubber_atc_checklists.png"),
+        )
+        .expect("save ui_v72_replay_scrubber_atc_checklists.png");
+    log::info!("Saved ui_v72_replay_scrubber_atc_checklists.png");
+    app.show_checklists = false;
+    app.show_radio_atc = false;
+    app.show_ground_services = false;
+
+    // 3. gfx_v72_sr71_mach3_stratosphere.png (Lockheed SR-71 Blackbird at FL650 / Mach 3.2!)
+    let sr71_path = app
+        .xplane_dir
+        .join("Aircraft/Mega-Planes!/SR-71 Blackbird-D21a/SR-71.ACF");
+    if sr71_path.is_file() {
+        if let Ok(sr71_acf) = AcfAircraft::from_file(&sr71_path) {
+            let sr71_dir = sr71_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&sr71_acf, &sr71_dir);
+            let sr71_dr = DataRefStore::new();
+            let ac_p = Vec3::new(0.0, 28_500.0, -2500.0);
+            let ac_r = Quat::from_rotation_y(-0.42)
+                * Quat::from_rotation_x(0.08)
+                * Quat::from_rotation_z(-0.18);
+            let mut ab = Vec::new();
+            append_afterburner_plumes(&mut ab, ac_p, ac_r, 2, 10.5);
+            let fwd = (ac_r * Vec3::NEG_Z).normalize_or_zero();
+            let right = (ac_r * Vec3::X).normalize_or_zero();
+            let cam = ac_p - fwd * 22.0 + right * 20.0 + Vec3::Y * 7.5;
+            renderer
+                .render_to_png(
+                    cam,
+                    ac_p,
+                    ac_p,
+                    ac_r,
+                    &sr71_dr,
+                    16.5,
+                    &ab,
+                    &out_dir.join("gfx_v72_sr71_mach3_stratosphere.png"),
+                )
+                .expect("save gfx_v72_sr71_mach3_stratosphere.png");
+            log::info!("Saved gfx_v72_sr71_mach3_stratosphere.png");
+        }
+    }
+
+    // 4. ui_v72_replay_bar_landing_playback.gif (24 frames — B747-400 touchdown playback with live moving Replay Scrubber!)
+    let b747_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+    if b747_path.is_file() {
+        if let Ok(b747_acf) = AcfAircraft::from_file(&b747_path) {
+            let b747_dir = b747_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b747_acf, &b747_dir);
+            let mut b747_dr = DataRefStore::new();
+            b747_dr.set("sim/flightmodel2/gear/deploy_ratio[0]", 1.0);
+            b747_dr.set("sim/flightmodel2/gear/deploy_ratio[1]", 1.0);
+            b747_dr.set("sim/flightmodel2/gear/deploy_ratio[2]", 1.0);
+            renderer.particles.items.clear();
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                app.replay_scrub_sec = 18.0 + t * 24.0;
+                let flare_y = ((1.0 - t * 1.65).max(0.0)).powf(1.5) * 26.0 + 4.2;
+                let z_pos = 180.0 - t * 620.0;
+                let ac_p = Vec3::new(0.0, flare_y, z_pos);
+                let pitch = if t < 0.6 { 0.11 } else { 0.11 * (1.0 - (t - 0.6) / 0.4) };
+                let ac_r = Quat::from_rotation_x(pitch);
+                if t > 0.52 {
+                    renderer.particles.spawn_touchdown_smoke(ac_p - Vec3::Y * 3.8);
+                }
+                renderer.particles.step(0.08);
+                app.fdm.state.position_m = ac_p;
+                app.fdm.state.velocity_world = Vec3::new(0.0, -2.5 * (1.0 - t), -72.0 * (1.0 - t * 0.45));
+                app.fdm.state.pitch_deg = pitch.to_degrees();
+                app.fdm.state.roll_deg = 0.0;
+                app.fdm.state.heading_deg = 162.0;
+                app.fdm.n1_pct = if t < 0.6 { 38.0 } else { 68.0 };
+                let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+                let cam = ac_p + Vec3::new(56.0, 16.0, 44.0);
+                let rgba = renderer
+                    .render_to_rgba_with_ui(cam, ac_p, ac_p, ac_r, &b747_dr, 15.8, &[], &jobs, &delta)
+                    .expect("render ui_v72_replay_bar_landing_playback frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                85,
+                &out_dir.join("ui_v72_replay_bar_landing_playback.gif"),
+            )
+            .expect("save ui_v72_replay_bar_landing_playback.gif");
+            log::info!("Saved ui_v72_replay_bar_landing_playback.gif (24 frames)");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -8761,7 +9039,12 @@ fn main() {
     let showcase_v66_dir = cli.capture_showcase_v66.clone();
     let showcase_v68_dir = cli.capture_showcase_v68.clone();
     let showcase_v70_dir = cli.capture_showcase_v70.clone();
+    let showcase_v72_dir = cli.capture_showcase_v72.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v72_dir {
+        capture_showcase_v72(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v70_dir {
         capture_showcase_v70(app, &dir);
         return;

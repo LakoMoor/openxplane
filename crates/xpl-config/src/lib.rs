@@ -491,6 +491,14 @@ impl FlightSituation {
     }
 }
 
+/// Format a Replay Timeline timestamp (`MM:SS.d`) matching X-Plane 10/11 Replay Scrubber HUD.
+pub fn format_replay_timecode(sec: f32) -> String {
+    let clamped = sec.max(0.0);
+    let mins = (clamped / 60.0).floor() as u32;
+    let rem = clamped - (mins as f32) * 60.0;
+    format!("{mins:02}:{rem:04.1}")
+}
+
 /// Discover the real X-Plane 10/11 aircraft thumbnail icon (`*_icon11.png` / `*_icon.png`) for an `.acf` file.
 pub fn discover_aircraft_icon(acf_path: &Path) -> Option<PathBuf> {
     let dir = acf_path.parent()?;
@@ -719,5 +727,12 @@ mod tests {
             let icon = discover_aircraft_icon(&b747);
             assert!(icon.is_some(), "Expected 747-400 United_icon.png for B747-400");
         }
+    }
+
+    #[test]
+    fn replay_scrubber_timecode_formatting() {
+        assert_eq!(format_replay_timecode(0.0), "00:00.0");
+        assert_eq!(format_replay_timecode(42.4), "00:42.4");
+        assert_eq!(format_replay_timecode(125.5), "02:05.5");
     }
 }
