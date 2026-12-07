@@ -472,6 +472,27 @@ impl ParticleSystem {
         });
     }
 
+    /// Spawn incandescent XLR99 rocket exhaust Mach shock diamonds (North American X-15).
+    pub fn spawn_rocket_mach_diamonds(&mut self, nozzle_pos: Vec3, fwd: Vec3) {
+        for k in 0..6 {
+            let d = (k as f32 + 0.5) * 2.4;
+            let col = if k % 2 == 0 {
+                [1.0, 0.96, 0.84, 0.95] // incandescent shock diamond core
+            } else {
+                [1.0, 0.52, 0.16, 0.82] // amber-orange rocket plume
+            };
+            self.push(Particle {
+                pos: nozzle_pos - fwd * d,
+                vel: -fwd * 55.0,
+                size_m: (1.5 - k as f32 * 0.16).max(0.55),
+                growth_mps: 0.6,
+                age: 0.0,
+                max_age: 0.25,
+                color: col,
+            });
+        }
+    }
+
     fn push(&mut self, p: Particle) {
         if self.items.len() >= Self::MAX_PARTICLES {
             self.items.remove(0);
@@ -5812,5 +5833,12 @@ mod particle_tests {
         let low = (-((-100.0f32 + 115.0).max(0.0) * 0.0085)).exp();
         let high = (-((800.0f32 + 115.0).max(0.0) * 0.0085)).exp();
         assert!(low > 0.8 && high < 0.01, "Valley mist must hug lowlands and clear on peaks");
+    }
+
+    #[test]
+    fn x15_rocket_mach_diamonds_particles() {
+        let mut ps = ParticleSystem::default();
+        ps.spawn_rocket_mach_diamonds(Vec3::new(0.0, 42_000.0, 0.0), Vec3::NEG_Z);
+        assert_eq!(ps.items.len(), 6);
     }
 }

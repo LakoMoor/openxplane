@@ -119,6 +119,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v72: Option<PathBuf>,
 
+    /// Render the v7.4.0 1:1 Joystick Curve Graph, Plugin/Logbook/VATSIM UI, X-15 & Baron B58 showcase
+    #[arg(long)]
+    capture_showcase_v74: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -2795,7 +2799,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_aircraft_systems;
             egui::Window::new("Aircraft Systems (Electrical / APU / Fuel)")
                 .open(&mut open)
-                .default_pos([340.0, 220.0])
+                .default_pos([520.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.checkbox(&mut self.fdm.systems.battery_on, "Master Battery");
@@ -2997,7 +3001,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_plugins_dialog;
             egui::Window::new("Plugin Admin (XPLM 2.10)")
                 .open(&mut open)
-                .default_pos([340.0, 320.0])
+                .default_pos([460.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.label(format!(
@@ -3030,7 +3034,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_joystick_dialog;
             egui::Window::new("Joystick & Equipment (USB HID)")
                 .open(&mut open)
-                .default_pos([380.0, 260.0])
+                .default_pos([24.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.horizontal(|ui| {
@@ -3046,6 +3050,40 @@ impl OpenXPlaneApp {
                             ui.monospace(format!("• {} (VID:{:04X} PID:{:04X})", d.name, d.vendor_id, d.product_id));
                         }
                     }
+                    ui.separator();
+                    // 1:1 X-Plane 11 Live 2D Joystick Response Curve Visualizer
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(280.0, 132.0), egui::Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(10, 16, 26));
+                    painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(44, 76, 112)));
+                    let to_pt = |x: f32, y: f32| {
+                        egui::pos2(
+                            rect.left() + (x * 0.5 + 0.5) * rect.width(),
+                            rect.bottom() - (y * 0.5 + 0.5) * rect.height(),
+                        )
+                    };
+                    // Center deadzone shaded band
+                    let dz = self.profile.joystick.deadzone.clamp(0.0, 0.45);
+                    let dz_rect = egui::Rect::from_min_max(
+                        egui::pos2(to_pt(-dz, 1.0).x, rect.top()),
+                        egui::pos2(to_pt(dz, -1.0).x, rect.bottom()),
+                    );
+                    painter.rect_filled(dz_rect, 0.0, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 36));
+                    // Center crosshair axes
+                    let grid_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(36, 56, 82));
+                    painter.line_segment([to_pt(-1.0, 0.0), to_pt(1.0, 0.0)], grid_stroke);
+                    painter.line_segment([to_pt(0.0, -1.0), to_pt(0.0, 1.0)], grid_stroke);
+                    // Cubic S-curve plot
+                    let samples = xpl_config::sample_joystick_curve(&self.profile.joystick, 44);
+                    let curve_pts: Vec<egui::Pos2> = samples.iter().map(|&(x, y)| to_pt(x, y)).collect();
+                    painter.add(egui::Shape::line(
+                        curve_pts,
+                        egui::Stroke::new(2.2, egui::Color32::from_rgb(56, 189, 248)),
+                    ));
+                    // Live roll deflection indicator dot
+                    let live_x = self.controls.roll.clamp(-1.0, 1.0);
+                    let live_y = self.profile.joystick.apply_axis(live_x);
+                    painter.circle_filled(to_pt(live_x, live_y), 4.5, egui::Color32::from_rgb(250, 204, 21));
                     ui.separator();
                     let ax = &self.joystick.last_axes;
                     ui.monospace(format!(
@@ -3114,7 +3152,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_vatsim_dialog;
             egui::Window::new("VATSIM / FSD Online Network")
                 .open(&mut open)
-                .default_pos([340.0, 90.0])
+                .default_pos([24.0, 156.0])
                 .default_width(430.0)
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
@@ -3260,7 +3298,7 @@ impl OpenXPlaneApp {
             let mut open = self.show_logbook;
             egui::Window::new("Pilot Logbook")
                 .open(&mut open)
-                .default_pos([440.0, 120.0])
+                .default_pos([930.0, 156.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.strong(format!("Pilot: {} ({})", self.profile.profile_name, self.profile.callsign));
@@ -9021,6 +9059,197 @@ fn capture_showcase_v72(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// Capture the v7.4.0 showcase:
+/// 1. `ui_v74_joystick_curve_plugins_logbook.png` — Live 1:1 Joystick Response Curve Graph + Plugin Admin + Pilot Logbook
+/// 2. `ui_v74_vatsim_aircraft_systems.png` — Live VATSIM FSD + Aircraft Systems over Beechcraft Baron B58
+/// 3. `gfx_v74_x15_rocket_mesosphere.png` — North American X-15 blasting into the mesosphere on XLR99 rocket engine
+/// 4. `ui_v74_baron58_flight_gauges_live.gif` — 24-frame Baron B58 banking over Puget Sound with live animated Six-Pack
+fn capture_showcase_v74(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v74 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v7.4 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v74"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_data_output = true;
+
+    let baron_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Baron B58/Baron_58.acf");
+    if baron_path.is_file() {
+        if let Ok(b58_acf) = AcfAircraft::from_file(&baron_path) {
+            let b58_dir = baron_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b58_acf, &b58_dir);
+        }
+    }
+
+    // 1. ui_v74_joystick_curve_plugins_logbook.png
+    app.profile.joystick.deadzone = 0.08;
+    app.profile.joystick.response_curve = 0.65;
+    app.controls.roll = 0.35;
+    app.show_joystick_dialog = true;
+    app.show_plugins_dialog = true;
+    app.show_logbook = true;
+    app.fdm.state.position_m = Vec3::new(-1400.0, 420.0, -760.0);
+    app.fdm.state.velocity_world = Vec3::new(-42.0, 2.5, -58.0);
+    app.fdm.state.pitch_deg = 2.8;
+    app.fdm.state.roll_deg = -12.0;
+    app.fdm.state.heading_deg = 215.0;
+    app.fdm.n1_pct = 82.0;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let base_dr = DataRefStore::new();
+    let ac_b = Vec3::new(-1400.0, 420.0, -760.0);
+    let ac_br = Quat::from_rotation_y(0.62) * Quat::from_rotation_z(-0.20);
+    renderer
+        .render_to_png_with_ui(
+            ac_b + Vec3::new(18.0, 5.5, 18.0),
+            ac_b + Vec3::new(-16.0, -4.0, -10.0),
+            ac_b,
+            ac_br,
+            &base_dr,
+            15.6,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v74_joystick_curve_plugins_logbook.png"),
+        )
+        .expect("save ui_v74_joystick_curve_plugins_logbook.png");
+    log::info!("Saved ui_v74_joystick_curve_plugins_logbook.png");
+    app.show_joystick_dialog = false;
+    app.show_plugins_dialog = false;
+    app.show_logbook = false;
+
+    // 2. ui_v74_vatsim_aircraft_systems.png
+    app.show_vatsim_dialog = true;
+    app.show_aircraft_systems = true;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            ac_b + Vec3::new(20.0, 6.0, 16.0),
+            ac_b + Vec3::new(-12.0, -3.0, -8.0),
+            ac_b,
+            ac_br,
+            &base_dr,
+            16.2,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v74_vatsim_aircraft_systems.png"),
+        )
+        .expect("save ui_v74_vatsim_aircraft_systems.png");
+    log::info!("Saved ui_v74_vatsim_aircraft_systems.png");
+    app.show_vatsim_dialog = false;
+    app.show_aircraft_systems = false;
+
+    // 3. gfx_v74_x15_rocket_mesosphere.png (North American X-15 blasting into the mesosphere on XLR99 rocket!)
+    let x15_path = app.xplane_dir.join("Aircraft/X-Planes/X-15/X-15.ACF");
+    if x15_path.is_file() {
+        if let Ok(x15_acf) = AcfAircraft::from_file(&x15_path) {
+            let x15_dir = x15_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&x15_acf, &x15_dir);
+            let x15_dr = DataRefStore::new();
+            renderer.particles.items.clear();
+            let ac_x = Vec3::new(0.0, 44_000.0, -1800.0);
+            let rot_x = Quat::from_rotation_y(-0.38)
+                * Quat::from_rotation_x(0.32)
+                * Quat::from_rotation_z(-0.14);
+            let fwd = (rot_x * Vec3::NEG_Z).normalize_or_zero();
+            let right = (rot_x * Vec3::X).normalize_or_zero();
+            renderer
+                .particles
+                .spawn_rocket_mach_diamonds(ac_x - fwd * 7.8, fwd);
+            renderer.particles.step(0.02);
+            let mut ab = Vec::new();
+            append_afterburner_plumes(&mut ab, ac_x, rot_x, 1, 8.0);
+            let cam_x = ac_x - fwd * 16.0 + right * 14.0 + Vec3::Y * 4.5;
+            renderer
+                .render_to_png(
+                    cam_x,
+                    ac_x,
+                    ac_x,
+                    rot_x,
+                    &x15_dr,
+                    16.2,
+                    &ab,
+                    &out_dir.join("gfx_v74_x15_rocket_mesosphere.png"),
+                )
+                .expect("save gfx_v74_x15_rocket_mesosphere.png");
+            log::info!("Saved gfx_v74_x15_rocket_mesosphere.png");
+        }
+    }
+
+    // 4. ui_v74_baron58_flight_gauges_live.gif (24 frames — Baron B58 banking over Puget Sound with live animated Six-Pack!)
+    if baron_path.is_file() {
+        if let Ok(b58_acf) = AcfAircraft::from_file(&baron_path) {
+            let b58_dir = baron_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b58_acf, &b58_dir);
+        }
+    }
+    renderer.particles.items.clear();
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let bank_deg = -24.0 * (t * std::f32::consts::TAU).sin();
+        let pitch_deg = 4.0 + 3.5 * (t * std::f32::consts::PI).sin();
+        let hdg_deg = (210.0 + t * 36.0) % 360.0;
+        let ac_p = Vec3::new(-2250.0 - t * 340.0, 340.0 + t * 95.0, -520.0 - t * 320.0);
+        let ac_r = Quat::from_rotation_y(0.68 - t * 0.25)
+            * Quat::from_rotation_x(pitch_deg.to_radians())
+            * Quat::from_rotation_z(bank_deg.to_radians());
+        app.fdm.state.position_m = ac_p;
+        app.fdm.state.velocity_world = Vec3::new(-45.0, 4.5, -62.0);
+        app.fdm.state.pitch_deg = pitch_deg;
+        app.fdm.state.roll_deg = bank_deg;
+        app.fdm.state.heading_deg = hdg_deg;
+        app.fdm.state.mach = 0.24 + t * 0.03;
+        app.fdm.state.g_load = 1.0 + (bank_deg.abs() / 45.0) * 0.35;
+        app.fdm.n1_pct = 80.0 + t * 8.0;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let cam = ac_p + Vec3::new(17.0, 4.5, 16.0);
+        let look = ac_p + Vec3::new(-18.0, -4.0, -12.0);
+        let rgba = renderer
+            .render_to_rgba_with_ui(cam, look, ac_p, ac_r, &base_dr, 16.2, &[], &jobs, &delta)
+            .expect("render ui_v74_baron58_flight_gauges_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("ui_v74_baron58_flight_gauges_live.gif"),
+    )
+    .expect("save ui_v74_baron58_flight_gauges_live.gif");
+    log::info!("Saved ui_v74_baron58_flight_gauges_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -9040,7 +9269,12 @@ fn main() {
     let showcase_v68_dir = cli.capture_showcase_v68.clone();
     let showcase_v70_dir = cli.capture_showcase_v70.clone();
     let showcase_v72_dir = cli.capture_showcase_v72.clone();
+    let showcase_v74_dir = cli.capture_showcase_v74.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v74_dir {
+        capture_showcase_v74(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v72_dir {
         capture_showcase_v72(app, &dir);
         return;

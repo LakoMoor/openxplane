@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [7.4.0] - 2026-12-07 (1:1 XP11 Joystick Curve Graph, Plugin Admin / Logbook / VATSIM / Systems UI Suite, NASA X-15 & Baron B58 Live Gauges — 132/132 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 11 Live 2D Joystick Response Curve Graph (`xpl-config`, `xpl-app`)**:
+  - Added `sample_joystick_curve(&JoystickConfig, steps)` and an `egui::Painter` 2D plot inside `Joystick & Equipment (USB HID)` showing the shaded deadzone band, cubic S-curve, and live roll-deflection dot (+1 test `joystick_response_curve_monotonic_and_symmetric`).
+- **Non-Overlapping Settings & Systems UI Suite (`xpl-app`)**:
+  - Arranged `Joystick & Equipment`, `Plugin Admin (XPLM 2.10)`, `Pilot Logbook`, `VATSIM / FSD Online Network`, and `Aircraft Systems (Electrical / APU / Fuel)` in clean side-by-side non-overlapping positions.
+- **NASA North American X-15 XLR99 Rocket Mach Diamonds (`xpl-render`)**:
+  - Added `ParticleSystem::spawn_rocket_mach_diamonds` (+1 test `x15_rocket_mach_diamonds_particles` — **132/132 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v74`)**:
+  - Captured and published `ui_v74_joystick_curve_plugins_logbook.png`, `ui_v74_vatsim_aircraft_systems.png`, `gfx_v74_x15_rocket_mesosphere.png`, and `ui_v74_baron58_flight_gauges_live.gif`.
+
 ## [7.2.0] - 2026-12-07 (1:1 XP11 Aircraft Thumbnail Card Grid, Replay Scrubber Timeline Bar, Morning Valley Mist & SR-71 Stratosphere — 130/130 Tests)
 
 ### Added & Improved

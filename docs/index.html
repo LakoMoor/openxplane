@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v7.2.0 &middot; RUST &middot; WGPU &middot; 130/130 TESTS PASSING</div>
+          <div class="pill">v7.4.0 &middot; RUST &middot; WGPU &middot; 132/132 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v74_joystick_curve_plugins_logbook.png" alt="1:1 X-Plane 11 Joystick Response Curve Graph, Plugin Admin and Pilot Logbook dialogs over Beechcraft Baron B58" data-lightbox="1:1 Joystick Curve Graph, Plugin Admin & Pilot Logbook (v7.4.0) — Live 2D cubic S-curve with shaded deadzone band & deflection crosshair, XPLM Plugin Admin (4,095 DataRefs) & Pilot Logbook." />
+            <figcaption>
+              <strong>1:1 Joystick Curve, Plugin Admin &amp; Logbook (v7.4.0)</strong>
+              <span>Live 2D cubic S-curve + deadzone graph, XPLM Plugin Admin &amp; Pilot Logbook.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v74_baron58_flight_gauges_live.gif" alt="24-frame animated GIF of Beechcraft Baron B58 banking over Puget Sound with live animated bottom six-pack gauges and green Data Output" data-lightbox="Baron B58 Live Animated Six-Pack Gauges (24-frame Metal GPU capture) — Beechcraft Baron B58 banking over Puget Sound with live tilting attitude horizon, IAS/ALT/HDG/VSI/RPM & green Data Output." />
+            <figcaption>
+              <strong>Baron B58 Live Animated Six-Pack Gauges (GIF)</strong>
+              <span>24-frame banking flight with live tilting attitude indicator &amp; updating <code>Data Output</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v74_vatsim_aircraft_systems.png" alt="1:1 VATSIM FSD Online Network and Aircraft Systems Electrical APU Fuel dialogs over Baron B58" data-lightbox="1:1 VATSIM FSD & Aircraft Systems UI (v7.4.0) — Clean side-by-side VATSIM/FSD flight-plan client & Aircraft Electrical/APU/Fuel/Pressurization systems panel." />
+            <figcaption>
+              <strong>VATSIM FSD &amp; Aircraft Systems UI (v7.4.0)</strong>
+              <span>Side-by-side VATSIM/FSD online network &amp; Electrical/APU/Fuel/Pressurization panel.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v74_x15_rocket_mesosphere.png" alt="NASA North American X-15 rocket plane climbing into the starry mesosphere against the electric-blue Earth limb" data-lightbox="NASA North American X-15 Rocket Mesosphere (v7.4.0) — NASA X-15 (66671) climbing steeply on its XLR99 rocket engine with Mach shock diamonds against the electric-blue Earth limb." />
+            <figcaption>
+              <strong>NASA X-15 XLR99 Rocket Mesosphere (v7.4.0)</strong>
+              <span>NASA X-15 (<code>66671</code>) climbing into the starry mesosphere with Mach shock diamonds.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v72_xp11_aircraft_icon_grid.png" alt="1:1 X-Plane 11 Flight Configuration 2-column visual aircraft thumbnail card grid showing Zibo 737, B747-400, ASK21 and AV-8B Harrier" data-lightbox="1:1 X-Plane 11 Visual Aircraft Thumbnail Card Grid (v7.2.0) — 2-column visual gallery of real X-Plane *_icon11.png / *_icon.png aircraft cards (b738, B747-400, ASK21, AV8B) over Golden-Hour Puget Sound." />
             <figcaption>
@@ -703,8 +731,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.2)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>130/130 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v7.4)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>132/132 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -746,7 +774,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 130 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 132 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

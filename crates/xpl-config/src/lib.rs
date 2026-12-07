@@ -491,6 +491,17 @@ impl FlightSituation {
     }
 }
 
+/// Sample `steps + 1` points `(x, y)` in `[-1.0, 1.0]` for the 1:1 X-Plane 11 Joystick Response Curve graph.
+pub fn sample_joystick_curve(cfg: &JoystickConfig, steps: usize) -> Vec<(f32, f32)> {
+    let n = steps.max(2);
+    (0..=n)
+        .map(|i| {
+            let x = -1.0 + 2.0 * (i as f32 / n as f32);
+            (x, cfg.apply_axis(x))
+        })
+        .collect()
+}
+
 /// Format a Replay Timeline timestamp (`MM:SS.d`) matching X-Plane 10/11 Replay Scrubber HUD.
 pub fn format_replay_timecode(sec: f32) -> String {
     let clamped = sec.max(0.0);
@@ -734,5 +745,22 @@ mod tests {
         assert_eq!(format_replay_timecode(0.0), "00:00.0");
         assert_eq!(format_replay_timecode(42.4), "00:42.4");
         assert_eq!(format_replay_timecode(125.5), "02:05.5");
+    }
+
+    #[test]
+    fn joystick_response_curve_monotonic_and_symmetric() {
+        let cfg = JoystickConfig {
+            deadzone: 0.08,
+            response_curve: 0.5,
+            invert_pitch: false,
+            ..Default::default()
+        };
+        let pts = sample_joystick_curve(&cfg, 40);
+        assert_eq!(pts.len(), 41);
+        assert!((pts[0].1 + 1.0).abs() < 1e-3 && (pts[40].1 - 1.0).abs() < 1e-3);
+        assert!(pts[20].1.abs() < 1e-5, "Center deadzone must output 0");
+        for w in pts.windows(2) {
+            assert!(w[1].1 >= w[0].1 - 1e-5, "Joystick curve must be monotonically non-decreasing");
+        }
     }
 }
