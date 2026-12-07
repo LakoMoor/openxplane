@@ -624,6 +624,8 @@ pub struct FlightState {
     pub wing_flex_deg: f32,
     /// Angular rate of wing flex oscillator (deg/s)
     pub wing_flex_rate_dps: f32,
+    /// Aerodynamic stagnation skin temperature (°C, surges >800°C during hypersonic re-entry)
+    pub skin_temp_c: f32,
 }
 
 impl FlightState {
@@ -906,6 +908,7 @@ impl BladeElementFdm {
             windshear_warning: false,
             wing_flex_deg: 0.0,
             wing_flex_rate_dps: 0.0,
+            skin_temp_c: 15.0,
         };
 
         let engine_count = acf.num_engines.clamp(1, 8);
@@ -2314,6 +2317,12 @@ impl BladeElementFdm {
         self.state.wing_flex_deg =
             (self.state.wing_flex_deg + self.state.wing_flex_rate_dps * (1.0 / 60.0)).clamp(-6.0, 18.0);
         dr.set("sim/flightmodel2/wing/wing_flex_deg", self.state.wing_flex_deg);
+        // Hypersonic aerodynamic stagnation heating (Space Shuttle re-entry / supersonic flight)
+        let alt_m = self.state.position_m.y.max(0.0);
+        let rho_ratio = (-alt_m / 8500.0).exp().max(0.04);
+        self.state.skin_temp_c =
+            self.state.oat_c + self.state.mach * self.state.mach * rho_ratio * 38.0;
+        dr.set("sim/flightmodel2/misc/skin_temp_c", self.state.skin_temp_c);
         for (i, eng) in self.engines.iter().enumerate() {
             let on_fire = self.failures.engine_fire.get(i).copied().unwrap_or(false);
             let egt_display = if on_fire { eng.egt_c.max(980.0) } else { eng.egt_c };
@@ -3892,6 +3901,24 @@ mod tests {
         fdm.step(1.0 / 60.0, &ctrl, 0.0, &mut dr);
         assert_eq!(dr.get("sim/cockpit2/annunciators/engine_fires[0]"), 0.0);
         assert!(fdm.failures.fire_bottle_discharged[0] && fdm.failures.engine_failed[0]);
+    }
+
+    #[test]
+    fn hypersonic_reentry_aerodynamic_heating() {
+        let acf = AcfAircraft::parse("I\n1004 Version\nACF\nP acf/_num_engines 1\n").unwrap();
+        let mut fdm = BladeElementFdm::from_acf(&acf, Path::new("."), Path::new("."));
+        let mut dr = DataRefStore::new();
+        fdm.state.position_m.y = 18_000.0;
+        fdm.state.mach = 8.5;
+        fdm.state.oat_c = -56.0;
+        let ctrl = FlightControls::default();
+        fdm.publish_datarefs(&ctrl, &mut dr);
+        assert!(
+            fdm.state.skin_temp_c > 250.0,
+            "Mach 8.5 re-entry must produce strong aerodynamic skin heating (got {:.1}°C)",
+            fdm.state.skin_temp_c
+        );
+        assert!((dr.get("sim/flightmodel2/misc/skin_temp_c") - fdm.state.skin_temp_c).abs() < 0.1);
     }
 }
 

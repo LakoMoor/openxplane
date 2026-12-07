@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v5.8.0 &middot; RUST &middot; WGPU &middot; 110/110 TESTS PASSING</div>
+          <div class="pill">v6.0.0 &middot; RUST &middot; WGPU &middot; 114/114 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/bell206_oil_rig_landing.gif" alt="Animated GIF of Bell 206 JetRanger descending onto the 3D offshore oil rig helipad in Puget Sound" data-lightbox="Bell 206 Offshore Oil Rig Helipad Landing (24-frame Metal GPU capture) — Bell 206 descending onto the cantilevered green H helipad with deck collision, perimeter lights, glowing flare boom & 3D rotor downwash." />
+            <figcaption>
+              <strong>Bell 206 Oil Rig Helipad Landing (GIF)</strong>
+              <span>3D Puget Sound offshore oil rig, green <code>H</code> helipad deck collision &amp; rotor downwash.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/shuttle_reentry_plasma.gif" alt="Animated GIF of Space Shuttle Orbiter glowing in Mach 8.5 hypersonic re-entry plasma shock sheath" data-lightbox="Space Shuttle Hypersonic Re-Entry Plasma (24-frame Metal GPU capture) — Mach 8.5 aerodynamic skin heating (skin_temp_c) & billowing orange-magenta 3D re-entry plasma shock sheath." />
+            <figcaption>
+              <strong>Space Shuttle Mach 8.5 Re-Entry Plasma (GIF)</strong>
+              <span>Hypersonic skin heating (<code>skin_temp_c</code>) &amp; glowing orange-magenta 3D plasma shock sheath.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/oil_rig_puget_sound_dusk.png" alt="3D offshore oil rig in Puget Sound at dusk with green H helipad, derrick strobe, flare boom and Bell 206" data-lightbox="3D Offshore Oil Rig at Dusk (v6.0.0) — Puget Sound offshore platform with cantilevered green/yellow H helipad, green perimeter lights, red derrick strobe, glowing flare flame & Bell 206 approach." />
+            <figcaption>
+              <strong>3D Offshore Oil Rig at Dusk (v6.0.0)</strong>
+              <span>Cantilevered <code>H</code> helipad, perimeter lights, derrick strobe &amp; glowing flare boom.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/fa22_supersonic_contrails_clouds.png" alt="Supersonic F-22A Raptor banking at dusk on twin afterburners with wingtip contrails" data-lightbox="Supersonic F-22A Raptor (v6.0.0) — F-22A Raptor (FF AF 03 042) banking through dusk skies on twin afterburner plumes with wingtip contrails." />
+            <figcaption>
+              <strong>F-22A Raptor Afterburners &amp; Contrails (v6.0.0)</strong>
+              <span>Supersonic F-22A Raptor banking on twin afterburner plumes &amp; wingtip contrails at dusk.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/aerial_refueling_rendezvous.gif" alt="Animated GIF of F-4 Phantom II closing in on tanker refueling hose and drogue basket" data-lightbox="Air-to-Air Refueling Rendezvous (24-frame Metal GPU capture) — F-4 Phantom II closing in on the tanker's flexible 3D hose and orange/white drogue basket for live fuel transfer." />
             <figcaption>
@@ -507,8 +535,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v5.8)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>110/110 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v6.0)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>114/114 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -550,7 +578,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 110 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 114 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

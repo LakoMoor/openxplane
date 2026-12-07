@@ -19,6 +19,20 @@ const MODEL_ALIGN: usize = 256;
 /// World-space center of the 3D USS Nimitz Aircraft Carrier flight deck in Puget Sound (330m × 76m, 20m ASL).
 pub const CARRIER_DECK_POS: Vec3 = Vec3::new(-4400.0, 20.0, 200.0);
 
+/// World-space center of the 3D Offshore Oil Rig platform in Puget Sound.
+pub const OIL_RIG_POS: Vec3 = Vec3::new(-4650.0, 26.0, -450.0);
+
+/// Returns `Some(deck_y)` when `(x, z)` lies on the 3D Offshore Oil Rig helipad deck.
+pub fn oil_rig_deck_y_at(x: f32, z: f32) -> Option<f32> {
+    let dx = (x - (OIL_RIG_POS.x + 22.0)).abs();
+    let dz = (z - OIL_RIG_POS.z).abs();
+    if dx <= 11.5 && dz <= 11.5 {
+        Some(OIL_RIG_POS.y + 1.2)
+    } else {
+        None
+    }
+}
+
 /// Returns `Some(20.0)` when `(x, z)` lies on the 3D Aircraft Carrier flight deck in Puget Sound.
 pub fn carrier_deck_y_at(x: f32, z: f32) -> Option<f32> {
     let dx = (x - CARRIER_DECK_POS.x).abs();
@@ -364,6 +378,28 @@ impl ParticleSystem {
                 age: 0.0,
                 max_age: 2.2,
                 color: [0.92, 0.97, 1.0, 0.78],
+            });
+        }
+    }
+
+    /// Spawn glowing orange-magenta hypersonic re-entry plasma shock sheath around Space Shuttle.
+    pub fn spawn_reentry_plasma(&mut self, nose_pos: Vec3, fwd: Vec3) {
+        let right = Vec3::new(-fwd.z, 0.0, fwd.x).normalize_or_zero();
+        for k in 0..5 {
+            let side = (k as f32 - 2.0) * 2.2;
+            let col = if k % 2 == 0 {
+                [1.0, 0.46, 0.12, 0.88] // incandescent orange shock plasma
+            } else {
+                [0.98, 0.24, 0.68, 0.76] // ionized nitrogen magenta glow
+            };
+            self.push(Particle {
+                pos: nose_pos + right * side - fwd * (side.abs() * 0.8),
+                vel: -fwd * 42.0 + right * (side * 2.2) + Vec3::Y * 3.5,
+                size_m: 3.4,
+                growth_mps: 5.5,
+                age: 0.0,
+                max_age: 0.85,
+                color: col,
             });
         }
     }
@@ -1155,6 +1191,7 @@ impl SceneRenderer {
         let mut carrier_verts = Vec::new();
         let mut carrier_idxs = Vec::new();
         append_aircraft_carrier_mesh(&mut carrier_verts, &mut carrier_idxs, CARRIER_DECK_POS);
+        append_oil_rig_mesh(&mut carrier_verts, &mut carrier_idxs, OIL_RIG_POS);
         self.world_meshes.push(self.upload_mesh(
             &carrier_verts,
             &carrier_idxs,
@@ -4237,6 +4274,91 @@ pub fn append_alsf2_approach_lights(
     }
 }
 
+/// Build a 3D Offshore Oil Rig (steel jacket legs, deck, derrick tower, flare boom & yellow/green `H` helipad).
+fn append_oil_rig_mesh(verts: &mut Vec<Vertex>, idxs: &mut Vec<u32>, center: Vec3) {
+    let mut add_box = |c: Vec3, half: Vec3, col: [f32; 4]| {
+        let corners = [
+            Vec3::new(-half.x, -half.y, -half.z),
+            Vec3::new(half.x, -half.y, -half.z),
+            Vec3::new(half.x, half.y, -half.z),
+            Vec3::new(-half.x, half.y, -half.z),
+            Vec3::new(-half.x, -half.y, half.z),
+            Vec3::new(half.x, -half.y, half.z),
+            Vec3::new(half.x, half.y, half.z),
+            Vec3::new(-half.x, half.y, half.z),
+        ];
+        let faces: [([usize; 4], Vec3); 6] = [
+            ([0, 1, 2, 3], Vec3::NEG_Z),
+            ([5, 4, 7, 6], Vec3::Z),
+            ([4, 0, 3, 7], Vec3::NEG_X),
+            ([1, 5, 6, 2], Vec3::X),
+            ([3, 2, 6, 7], Vec3::Y),
+            ([4, 5, 1, 0], Vec3::NEG_Y),
+        ];
+        for (idx4, n) in faces {
+            let vbase = verts.len() as u32;
+            for &ci in &idx4 {
+                verts.push(Vertex {
+                    position: (c + corners[ci]).to_array(),
+                    normal: n.to_array(),
+                    uv: [0.5, 0.5],
+                    color: col,
+                });
+            }
+            idxs.extend_from_slice(&[vbase, vbase + 1, vbase + 2, vbase, vbase + 2, vbase + 3]);
+        }
+    };
+
+    let rust_steel = [0.68, 0.28, 0.16, 1.0];
+    let deck_grey = [0.34, 0.37, 0.40, 1.0];
+    let helipad_green = [0.18, 0.46, 0.28, 1.0];
+    let yellow = [0.96, 0.82, 0.14, 1.0];
+
+    // 4 deep jacket legs into Puget Sound
+    for &(lx, lz) in &[(-14.0, -14.0), (14.0, -14.0), (-14.0, 14.0), (14.0, 14.0)] {
+        add_box(center + Vec3::new(lx, -78.0, lz), Vec3::new(2.2, 80.0, 2.2), rust_steel);
+    }
+    // Main platform deck + living quarters
+    add_box(center, Vec3::new(19.0, 2.5, 19.0), deck_grey);
+    add_box(center + Vec3::new(-9.0, 7.0, 6.0), Vec3::new(7.5, 4.5, 8.5), [0.88, 0.89, 0.90, 1.0]);
+    // Tall drilling derrick tower
+    add_box(center + Vec3::new(0.0, 22.0, -4.0), Vec3::new(3.2, 20.0, 3.2), rust_steel);
+    // Cantilevered flare boom extending to port (-X)
+    add_box(center + Vec3::new(-28.0, 14.0, -12.0), Vec3::new(14.0, 0.9, 0.9), [0.42, 0.44, 0.46, 1.0]);
+    // Starboard cantilevered Helipad Deck (+X = +22.0) with bold yellow 'H'
+    let heli_c = center + Vec3::new(22.0, 1.0, 0.0);
+    add_box(heli_c, Vec3::new(11.5, 0.45, 11.5), helipad_green);
+    add_box(heli_c + Vec3::new(-3.2, 0.52, 0.0), Vec3::new(0.85, 0.08, 4.8), yellow);
+    add_box(heli_c + Vec3::new(3.2, 0.52, 0.0), Vec3::new(0.85, 0.08, 4.8), yellow);
+    add_box(heli_c + Vec3::new(0.0, 0.52, 0.0), Vec3::new(3.2, 0.08, 0.85), yellow);
+}
+
+/// Draw glowing green perimeter lights on the Offshore Oil Rig helipad + red derrick beacon.
+pub fn append_oil_rig_lights(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    time_of_day_hours: f32,
+) {
+    let green = [0.14, 1.0, 0.36, 1.0];
+    let red = [1.0, 0.14, 0.12, 1.0];
+    let heli_c = OIL_RIG_POS + Vec3::new(22.0, 1.8, 0.0);
+    let r = if !(7.5..=17.5).contains(&time_of_day_hours) { 1.15 } else { 0.65 };
+    for k in -2..=2 {
+        let off = k as f32 * 5.0;
+        for p in [
+            heli_c + Vec3::new(off, 0.0, -11.0),
+            heli_c + Vec3::new(off, 0.0, 11.0),
+            heli_c + Vec3::new(-11.0, 0.0, off),
+            heli_c + Vec3::new(11.0, 0.0, off),
+        ] {
+            lines.push((p - Vec3::X * r, p + Vec3::X * r, green));
+            lines.push((p - Vec3::Y * r, p + Vec3::Y * r, green));
+        }
+    }
+    let top = OIL_RIG_POS + Vec3::new(0.0, 43.0, -4.0);
+    lines.push((top - Vec3::X * 1.8, top + Vec3::X * 1.8, red));
+    lines.push((top - Vec3::Y * 1.8, top + Vec3::Y * 1.8, red));
+}
+
 /// Draw a flexible 3D aerial-refueling hose + red/white drogue basket trailing behind a tanker.
 pub fn append_aerial_refueling_hose(
     lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
@@ -5247,5 +5369,22 @@ mod particle_tests {
         ];
         let (v, i) = build_ambient_actors_geometry(&actors);
         assert!(v.len() >= 200 && i.len() >= 300, "expected full 3D balloon + ferry geometry");
+    }
+
+    #[test]
+    fn oil_rig_helipad_mesh_and_deck_collision() {
+        let mut v = Vec::new();
+        let mut i = Vec::new();
+        append_oil_rig_mesh(&mut v, &mut i, OIL_RIG_POS);
+        assert!(v.len() >= 200 && i.len() >= 300, "Oil rig must build full 3D mesh");
+        assert!(oil_rig_deck_y_at(OIL_RIG_POS.x + 22.0, OIL_RIG_POS.z).is_some());
+        assert!(oil_rig_deck_y_at(0.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn reentry_plasma_particles_spawn() {
+        let mut ps = ParticleSystem::default();
+        ps.spawn_reentry_plasma(Vec3::new(0.0, 22_000.0, 0.0), Vec3::NEG_Z);
+        assert_eq!(ps.items.len(), 5);
     }
 }

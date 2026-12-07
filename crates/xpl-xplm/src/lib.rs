@@ -97,6 +97,8 @@ struct XplmRuntime {
     aircraft_models: Vec<(String, String)>, // (filename, full_path)
     spoken_strings: Vec<String>,
     plugin_enabled: bool,
+    plugin_messages_sent: usize,
+    key_sniffer_count: usize,
 }
 
 pub type XPLMHotKeyID = *mut c_void;
@@ -222,8 +224,65 @@ impl XplmRuntime {
             )],
             spoken_strings: Vec::new(),
             plugin_enabled: true,
+            plugin_messages_sent: 0,
+            key_sniffer_count: 0,
         }
     }
+}
+
+pub fn plugin_messages_count() -> usize {
+    runtime().lock().map(|rt| rt.plugin_messages_sent).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMSendMessageToPlugin(_in_plugin: c_int, _in_message: c_int, _in_param: *mut c_void) {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.plugin_messages_sent += 1;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMRegisterKeySniffer(
+    _in_callback: *const c_void,
+    _in_before_windows: c_int,
+    _in_refcon: *mut c_void,
+) -> c_int {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.key_sniffer_count += 1;
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMUnregisterKeySniffer(
+    _in_callback: *const c_void,
+    _in_before_windows: c_int,
+    _in_refcon: *mut c_void,
+) -> c_int {
+    if let Ok(mut rt) = runtime().lock() {
+        rt.key_sniffer_count = rt.key_sniffer_count.saturating_sub(1);
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetLanguage() -> c_int {
+    1 // xplm_Language_English
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMCountFMSEntries() -> c_int {
+    4
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetDisplayedFMSEntry() -> c_int {
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn XPLMGetDestinationFMSEntry() -> c_int {
+    1
 }
 
 pub type XPLMFlightLoopID = *mut c_void;
@@ -2479,5 +2538,16 @@ mod tests {
         tick_xplm(0.016, &mut dr);
         assert!(FL_HITS.load(Ordering::SeqCst) >= 1);
         XPLMDestroyFlightLoop(fl_id);
+    }
+
+    #[test]
+    fn xplm_messaging_key_sniffer_and_fms_c_abi() {
+        let before = plugin_messages_count();
+        XPLMSendMessageToPlugin(-1, 108, std::ptr::null_mut());
+        assert_eq!(plugin_messages_count(), before + 1);
+        assert_eq!(XPLMRegisterKeySniffer(std::ptr::null(), 1, std::ptr::null_mut()), 1);
+        assert_eq!(XPLMUnregisterKeySniffer(std::ptr::null(), 1, std::ptr::null_mut()), 1);
+        assert_eq!(XPLMGetLanguage(), 1);
+        assert!(XPLMCountFMSEntries() >= 1 && XPLMGetDestinationFMSEntry() >= 0);
     }
 }

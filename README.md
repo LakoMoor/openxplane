@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-110%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-114%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| Bell 206 Offshore Oil Rig Helipad Landing (GIF, `v6.0.0`) | Space Shuttle Mach 8.5 Re-Entry Plasma (GIF, `v6.0.0`) |
+| :---: | :---: |
+| ![Bell 206 Oil Rig Landing GIF](docs/assets/screenshots/bell206_oil_rig_landing.gif) | ![Space Shuttle Re-Entry Plasma GIF](docs/assets/screenshots/shuttle_reentry_plasma.gif) |
+| *3D Puget Sound oil rig, green `H` helipad collision, perimeter lights & rotor downwash* | *Hypersonic aerodynamic skin heating (`skin_temp_c`) & orange-magenta 3D plasma shock sheath* |
+
+| 3D Offshore Oil Rig at Dusk (`v6.0.0`) | Supersonic F-22A Raptor Afterburners & Contrails (`v6.0.0`) |
+| :---: | :---: |
+| ![Offshore Oil Rig Dusk](docs/assets/screenshots/oil_rig_puget_sound_dusk.png) | ![FA-22A Supersonic Contrails](docs/assets/screenshots/fa22_supersonic_contrails_clouds.png) |
+| *Cantilevered yellow `H` helipad, derrick strobe, glowing flare boom & Bell 206 approach* | *F-22A Raptor (`FF AF 03 042`) banking on twin afterburners with wingtip contrails at dusk* |
 
 | F-4 Phantom II Air-to-Air Refueling (GIF, `v5.8.0`) | CL-415 Wildfire Water-Bomb Drop (GIF, `v5.8.0`) |
 | :---: | :---: |
@@ -182,7 +192,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v5.8.0` — 110/110 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v6.0.0` — 114/114 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -249,7 +259,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 110 workspace unit & integration tests
+# Run all 114 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

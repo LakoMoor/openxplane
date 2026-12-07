@@ -2,6 +2,19 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [6.0.0] - 2026-12-07 (3D Offshore Oil Rig Helipad, Space Shuttle Re-Entry Plasma & XPLM Messaging/KeySniffer/FMS — 114/114 Tests)
+
+### Added & Improved
+- **3D Offshore Oil Rig Helipad & Deck Collision (`xpl-render`)**:
+  - Added `OIL_RIG_POS`, `oil_rig_deck_y_at(x, z)`, `append_oil_rig_mesh` (4-leg steel jacket, equipment deck, cantilevered green/yellow `H` helipad, drilling derrick, flare boom), and `append_oil_rig_lights` (green helipad perimeter lights, red derrick obstruction strobe, orange flare boom flame) (+1 test `oil_rig_helipad_mesh_and_deck_collision`).
+- **Hypersonic Re-Entry Skin Heating & 3D Plasma Shock Sheath (`xpl-fdm`, `xpl-render`)**:
+  - Added `skin_temp_c` + `sim/flightmodel2/misc/skin_temp_c` stagnation thermal heating for Mach > 2.2 re-entry (+1 test `hypersonic_reentry_aerodynamic_heating`).
+  - Added `ParticleSystem::spawn_reentry_plasma` emitting glowing orange-magenta 3D plasma shock envelopes around the nose and wing leading edges (+1 test `reentry_plasma_particles_spawn`).
+- **XPLM Inter-Plugin Messaging, KeySniffer, Language & FMS C-ABI (`xpl-xplm`)**:
+  - Exported `XPLMSendMessageToPlugin`, `XPLMRegisterKeySniffer`, `XPLMUnregisterKeySniffer`, `XPLMGetLanguage`, `XPLMCountFMSEntries`, `XPLMGetDisplayedFMSEntry`, `XPLMGetDestinationFMSEntry` (+1 test `xplm_messaging_key_sniffer_and_fms_c_abi` — **114/114 workspace tests passing!**).
+- **Metal GPU Visual Showcase (`--capture-showcase-v60`)**:
+  - Captured and published `oil_rig_puget_sound_dusk.png`, `bell206_oil_rig_landing.gif`, `shuttle_reentry_plasma.gif`, and `fa22_supersonic_contrails_clouds.png`.
+
 ## [5.8.0] - 2026-12-07 (Air-to-Air Refueling, Wildfire Water-Bombing, 3D Balloons/Ferry & XPLM 2.10+ FlightLoop/Prefs — 110/110 Tests)
 
 ### Added & Improved

@@ -32,9 +32,10 @@ use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan, XplaneUdpBridge
 use xpl_render::{
     append_aerial_refueling_hose, append_airport_beacon_and_obstruction_lights,
     append_alsf2_approach_lights, append_carrier_deck_and_iflols_lights, append_glider_tow_rope,
-    append_runway_lighting_lines, append_weather_precip_lines, carrier_deck_y_at,
-    save_animated_gif, AmbientWorldActor, AmbientWorldActorKind, GroundServiceVisuals, NdOverlay,
-    SceneRenderer, TrafficAircraftInstance, CARRIER_DECK_POS,
+    append_oil_rig_lights, append_runway_lighting_lines, append_weather_precip_lines,
+    carrier_deck_y_at, save_animated_gif, AmbientWorldActor, AmbientWorldActorKind,
+    GroundServiceVisuals, NdOverlay, SceneRenderer, TrafficAircraftInstance, CARRIER_DECK_POS,
+    OIL_RIG_POS,
 };
 use xpl_world::RunwayScene;
 use xpl_xplm::{inspect_xpl_plugins, LoadedPluginInfo, PluginStatus, XluaRuntime, XplmCatalog};
@@ -89,6 +90,10 @@ struct Cli {
     /// Render the v5.8.0 showcase PNGs & animated GIFs headlessly to this directory and exit
     #[arg(long)]
     capture_showcase_v58: Option<PathBuf>,
+
+    /// Render the v6.0.0 landmark showcase PNGs & animated GIFs headlessly to this directory and exit
+    #[arg(long)]
+    capture_showcase_v60: Option<PathBuf>,
 
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
@@ -402,7 +407,8 @@ impl OpenXPlaneApp {
             && cli.capture_showcase_v52.is_none()
             && cli.capture_showcase_v54.is_none()
             && cli.capture_showcase_v56.is_none()
-            && cli.capture_showcase_v58.is_none();
+            && cli.capture_showcase_v58.is_none()
+            && cli.capture_showcase_v60.is_none();
 
         let aircraft_catalog = discover_aircraft(&xplane_dir);
         let selected_aircraft_idx = aircraft_catalog
@@ -7376,6 +7382,197 @@ fn capture_showcase_v58(app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+fn capture_showcase_v60(app: OpenXPlaneApp, out_dir: &Path) {
+    let _ = std::fs::create_dir_all(out_dir);
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v6.0 showcase");
+
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v60"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+
+    // 1. oil_rig_puget_sound_dusk.png + bell206_oil_rig_landing.gif (Bell 206 landing on 3D Offshore Oil Rig helipad!)
+    let bell_path = app
+        .xplane_dir
+        .join("Aircraft/Helicopters/Bell 206/Jetranger.acf");
+    if bell_path.is_file() {
+        if let Ok(bell_acf) = AcfAircraft::from_file(&bell_path) {
+            let bell_dir = bell_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&bell_acf, &bell_dir);
+            let mut bell_dr = DataRefStore::new();
+            bell_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+            let helipad = OIL_RIG_POS + Vec3::new(22.0, 2.6, 0.0);
+            let flare_tip = OIL_RIG_POS + Vec3::new(-42.0, 15.0, -12.0);
+            renderer.particles.items.clear();
+            for _ in 0..8 {
+                renderer.particles.spawn_engine_fire_plume(flare_tip, Vec3::new(-8.0, 12.0, 0.0));
+                renderer.particles.step(0.12);
+            }
+            let mut rig_lines = Vec::new();
+            append_oil_rig_lights(&mut rig_lines, 18.6);
+            let dusk_ac = helipad + Vec3::new(6.0, 9.0, 12.0);
+            let cam_dusk = OIL_RIG_POS + Vec3::new(58.0, 28.0, 56.0);
+            renderer
+                .render_to_png(
+                    cam_dusk,
+                    OIL_RIG_POS + Vec3::new(6.0, 10.0, 0.0),
+                    dusk_ac,
+                    Quat::from_rotation_y(0.6),
+                    &bell_dr,
+                    18.6,
+                    &rig_lines,
+                    &out_dir.join("oil_rig_puget_sound_dusk.png"),
+                )
+                .expect("save oil_rig_puget_sound_dusk.png");
+            log::info!("Saved oil_rig_puget_sound_dusk.png");
+
+            let mut rig_frames = Vec::with_capacity(24);
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                bell_dr.set("sim/flightmodel2/engines/prop_rotation_angle_deg[0]", fi as f32 * 58.0);
+                let approach = (1.0 - t).powf(1.3);
+                let ac_p = helipad + Vec3::new(approach * 18.0, approach * 16.0, approach * 24.0);
+                let ac_r = Quat::from_rotation_y(0.55) * Quat::from_rotation_x(approach * -0.08);
+                renderer.particles.spawn_engine_fire_plume(flare_tip, Vec3::new(-8.0, 12.0, 0.0));
+                if t > 0.55 {
+                    renderer.particles.spawn_rotor_downwash(helipad - Vec3::Y * 1.0);
+                }
+                renderer.particles.step(0.08);
+                let cam_r = OIL_RIG_POS + Vec3::new(56.0, 24.0, 52.0);
+                let rgba = renderer
+                    .render_to_rgba(
+                        cam_r,
+                        OIL_RIG_POS + Vec3::new(10.0, 8.0, 0.0),
+                        ac_p,
+                        ac_r,
+                        &bell_dr,
+                        18.6,
+                        &rig_lines,
+                    )
+                    .expect("render bell206_oil_rig_landing frame");
+                rig_frames.push(rgba);
+            }
+            save_animated_gif(
+                &rig_frames,
+                1600,
+                900,
+                720,
+                405,
+                90,
+                &out_dir.join("bell206_oil_rig_landing.gif"),
+            )
+            .expect("save bell206_oil_rig_landing.gif");
+            log::info!("Saved bell206_oil_rig_landing.gif (24 frames)");
+        }
+    }
+
+    // 2. shuttle_reentry_plasma.gif (24 frames: Space Shuttle Endeavour hypersonic re-entry wrapped in glowing 3D plasma!)
+    let shuttle_path = app
+        .xplane_dir
+        .join("Aircraft/Space Ships/Space Shuttle/Orbiter.acf");
+    if shuttle_path.is_file() {
+        if let Ok(sh_acf) = AcfAircraft::from_file(&shuttle_path) {
+            let sh_dir = shuttle_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&sh_acf, &sh_dir);
+            let sh_dr = DataRefStore::new();
+            let mut sh_frames = Vec::with_capacity(24);
+            renderer.particles.items.clear();
+            let base_sh = Vec3::new(0.0, 42_000.0, 0.0);
+            let sh_rot = Quat::from_rotation_y(-0.45)
+                * Quat::from_rotation_x(0.42)
+                * Quat::from_rotation_z(-0.22);
+            let sh_fwd = (sh_rot * Vec3::NEG_Z).normalize_or_zero();
+            let sh_right = (sh_rot * Vec3::X).normalize_or_zero();
+            for fi in 0..24 {
+                let t = fi as f32 / 23.0;
+                let ac_p = base_sh + sh_fwd * (t * 480.0) - Vec3::Y * (t * 220.0);
+                renderer.particles.spawn_reentry_plasma(ac_p + sh_fwd * 14.0 - Vec3::Y * 1.5, sh_fwd);
+                renderer.particles.step(0.08);
+                let cam_sh = ac_p + sh_fwd * 32.0 + sh_right * 34.0 + Vec3::Y * 8.0;
+                let rgba = renderer
+                    .render_to_rgba(cam_sh, ac_p, ac_p, sh_rot, &sh_dr, 15.0, &[])
+                    .expect("render shuttle_reentry_plasma frame");
+                sh_frames.push(rgba);
+            }
+            save_animated_gif(
+                &sh_frames,
+                1600,
+                900,
+                720,
+                405,
+                85,
+                &out_dir.join("shuttle_reentry_plasma.gif"),
+            )
+            .expect("save shuttle_reentry_plasma.gif");
+            log::info!("Saved shuttle_reentry_plasma.gif (24 frames)");
+        }
+    }
+
+    // 3. fa22_supersonic_contrails_clouds.png (Supersonic FA-22A Raptor slicing through clouds on twin afterburners!)
+    let f22_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/FA-22 Raptor/FA-22A.acf");
+    if f22_path.is_file() {
+        if let Ok(f22_acf) = AcfAircraft::from_file(&f22_path) {
+            let f22_dir = f22_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f22_acf, &f22_dir);
+            let f22_dr = DataRefStore::new();
+            renderer.particles.items.clear();
+            let ac_p = Vec3::new(-750.0, 1220.0, -2100.0);
+            let ac_r = Quat::from_rotation_y(-0.55)
+                * Quat::from_rotation_x(0.14)
+                * Quat::from_rotation_z(-0.42);
+            let af = (ac_r * Vec3::NEG_Z).normalize_or_zero();
+            let ar = (ac_r * Vec3::X).normalize_or_zero();
+            for step in 0..16 {
+                let back = ac_p - af * (step as f32 * 4.5);
+                renderer.particles.spawn_wingtip_vortex(back - ar * 6.8);
+                renderer.particles.spawn_wingtip_vortex(back + ar * 6.8);
+            }
+            renderer.particles.step(0.05);
+            let mut ab = Vec::new();
+            append_afterburner_plumes(&mut ab, ac_p, ac_r, 2, 4.0);
+            let cam_f22 = ac_p - af * 17.0 + ar * 14.0 + Vec3::Y * 4.5;
+            renderer
+                .render_to_png(
+                    cam_f22,
+                    ac_p,
+                    ac_p,
+                    ac_r,
+                    &f22_dr,
+                    18.1,
+                    &ab,
+                    &out_dir.join("fa22_supersonic_contrails_clouds.png"),
+                )
+                .expect("save fa22_supersonic_contrails_clouds.png");
+            log::info!("Saved fa22_supersonic_contrails_clouds.png");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -7388,7 +7585,12 @@ fn main() {
     let showcase_v54_dir = cli.capture_showcase_v54.clone();
     let showcase_v56_dir = cli.capture_showcase_v56.clone();
     let showcase_v58_dir = cli.capture_showcase_v58.clone();
+    let showcase_v60_dir = cli.capture_showcase_v60.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v60_dir {
+        capture_showcase_v60(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v58_dir {
         capture_showcase_v58(app, &dir);
         return;
