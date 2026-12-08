@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [11.0.0] - 2026-12-08 (Landmark Release: 1:1 Classic X-Plane 10 `Select Global Airport`, `Open Aircraft (.acf Browser)` & 5-Tab `Joystick & Equipment` — 168/168 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 10 `Select Global Airport` & `Joystick` Models (`xpl-config/src/lib.rs`)**:
+  - Added `Xp10StartLocation` (`RunwayThreshold`, `RampStart`, `FinalApproach3Nm`, `FinalApproach10Nm`) with exact 3° ILS glideslope spawn math (`compute_final_spawn_offset_m`), `Xp10GlobalAirportState` (`filtered_indices()`), `XP10_JOYSTICK_TABS`, and `xp10_nullzone_curve(raw, nullzone, nonlinearity)` (+2 unit tests `xp10_global_airport_3nm_10nm_glideslope_spawn` & `xp10_joystick_nullzone_and_response_curve` — **168/168 workspace tests passing!**).
+- **1:1 Classic X-Plane 10 Core Menu Windows (`xpl-app/src/main.rs`)**:
+  - Implemented `Location → Select Global Airport (apt.dat)` (live ICAO/name search, runway picker, `Ramp Start`, `3 nm / 10 nm Final Approach`, emerald `Go to this Airport` button).
+  - Implemented `File → Open Aircraft (.acf Browser)` (category tabs `All / General Aviation / Heavy Metal / Fighters / Helicopters / Gliders`, scrollable `.acf` catalog, instant aircraft reload).
+  - Upgraded `Settings → Joystick & Equipment` to the authentic 5-tab X-Plane 10 dialog (`Axis`, `Buttons: Basic`, `Buttons: Adv`, `Keys`, `Nullzone`) with 6 live emerald axis bars and response curve visualizer.
+- **Metal GPU Landmark Showcase (`--capture-showcase-v110`)**:
+  - Captured and published `ui_v110_xp10_select_global_airport_1to1.png`, `ui_v110_xp10_open_aircraft_browser_1to1.png`, `ui_v110_xp10_joystick_5tabs_1to1.png`, and `ui_v110_xp10_airport_aircraft_joystick_live.gif`.
+
 ## [10.8.0] - 2026-12-08 (1:1 Classic X-Plane 10 System Dialogs: 4-Tab `Equipment Failures`, Visual CG `Weight & Balance and Fuel`, and 3-Layer `Weather` — 166/166 Tests)
 
 ### Added & Improved

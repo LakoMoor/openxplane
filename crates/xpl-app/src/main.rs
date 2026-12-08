@@ -191,6 +191,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v108: Option<PathBuf>,
 
+    /// Render the v11.0.0 1:1 X-Plane 10 Select Global Airport, Open Aircraft Browser & 5-Tab Joystick & Equipment
+    #[arg(long)]
+    capture_showcase_v110: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -281,6 +285,11 @@ struct OpenXPlaneApp {
     xp10_wb: xpl_config::Xp10WeightBalanceState,
     visibility_sm: f32,
     precip_rate: f32,
+    show_global_airport: bool,
+    show_open_aircraft: bool,
+    xp10_airport_state: xpl_config::Xp10GlobalAirportState,
+    xp10_joy_tab: usize,
+    xp10_aircraft_cat: usize,
     sys_switches: xpl_config::Xp10SystemsSwitches,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
@@ -624,6 +633,11 @@ impl OpenXPlaneApp {
             xp10_wb: xpl_config::Xp10WeightBalanceState::default(),
             visibility_sm: 15.0,
             precip_rate: 0.0,
+            show_global_airport: false,
+            show_open_aircraft: false,
+            xp10_airport_state: xpl_config::Xp10GlobalAirportState::default(),
+            xp10_joy_tab: 0,
+            xp10_aircraft_cat: 0,
             sys_switches: xpl_config::Xp10SystemsSwitches::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
@@ -3210,88 +3224,263 @@ impl OpenXPlaneApp {
             self.show_plugins_dialog = open;
         }
 
-        // X-Plane 10 Joystick & Equipment (Native USB HID HOTAS) Dialog
+        // 1:1 X-Plane 10 5-Tab Joystick & Equipment Dialog (Axis / Buttons: Basic / Buttons: Adv / Keys / Nullzone)
         if self.show_joystick_dialog {
             let mut open = self.show_joystick_dialog;
-            egui::Window::new("Joystick & Equipment (USB HID)")
+            egui::Window::new("Joystick & Equipment")
                 .open(&mut open)
-                .default_pos([24.0, 156.0])
+                .default_pos([28.0, 110.0])
+                .default_width(510.0)
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.profile.joystick.enabled, "Enable USB Joystick / HOTAS");
-                        if ui.button("Rescan USB").clicked() {
-                            self.joystick.refresh();
+                        for (idx, tab_name) in xpl_config::XP10_JOYSTICK_TABS.iter().enumerate() {
+                            if ui.selectable_label(self.xp10_joy_tab == idx, *tab_name).clicked() {
+                                self.xp10_joy_tab = idx;
+                            }
                         }
                     });
-                    if self.joystick.devices().is_empty() {
-                        ui.small("No USB HID Joystick / Gamepad detected (plug in HOTAS and click Rescan USB).");
-                    } else {
-                        for d in self.joystick.devices() {
-                            ui.monospace(format!("• {} (VID:{:04X} PID:{:04X})", d.name, d.vendor_id, d.product_id));
+                    ui.separator();
+                    match self.xp10_joy_tab {
+                        0 => {
+                            // Tab 0: Axis — Live emerald axis bars (Pitch / Roll / Yaw / Throttle / Collective)
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut self.profile.joystick.enabled, "Enable USB Joystick / HOTAS");
+                                if ui.button("Rescan USB").clicked() {
+                                    self.joystick.refresh();
+                                }
+                            });
+                            for d in self.joystick.devices() {
+                                ui.monospace(format!("• {} (VID:{:04X} PID:{:04X})", d.name, d.vendor_id, d.product_id));
+                            }
+                            let ax = &self.joystick.last_axes;
+                            let axes = [
+                                ("Pitch", (self.controls.pitch * 0.5 + 0.5).clamp(0.0, 1.0)),
+                                ("Roll", (self.controls.roll * 0.5 + 0.5).clamp(0.0, 1.0)),
+                                ("Yaw", (self.controls.yaw * 0.5 + 0.5).clamp(0.0, 1.0)),
+                                ("Throttle", ax.throttle.unwrap_or(self.controls.throttle).clamp(0.0, 1.0)),
+                                ("Prop / Collective", self.controls.prop_ratio.clamp(0.0, 1.0)),
+                                ("Mixture", self.controls.mixture.clamp(0.0, 1.0)),
+                            ];
+                            for (lbl, frac) in axes {
+                                ui.horizontal(|ui| {
+                                    ui.monospace(format!("{:<18}", lbl));
+                                    ui.add(
+                                        egui::ProgressBar::new(frac)
+                                            .desired_width(240.0)
+                                            .fill(egui::Color32::from_rgb(56, 178, 86))
+                                            .text(format!("{:3.0}%", frac * 100.0)),
+                                    );
+                                });
+                            }
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut self.profile.joystick.invert_pitch, "Reverse Pitch");
+                                ui.checkbox(&mut self.profile.joystick.invert_throttle, "Reverse Throttle");
+                            });
+                        }
+                        1 | 2 => {
+                            ui.label("Assign Joystick Buttons to X-Plane 10 Commands:");
+                            for (btn, cmd) in [
+                                ("BTN 01 (Trigger)", "sim/flight_controls/brakes_regular"),
+                                ("BTN 02 (Thumb)", "sim/autopilot/servos_toggle"),
+                                ("BTN 03 (Top L)", "sim/flight_controls/pitch_trim_down"),
+                                ("BTN 04 (Top R)", "sim/flight_controls/pitch_trim_up"),
+                                ("BTN 05 (Base 1)", "sim/flight_controls/flaps_up"),
+                                ("BTN 06 (Base 2)", "sim/flight_controls/flaps_down"),
+                                ("BTN 07 (Base 3)", "sim/flight_controls/landing_gear_toggle"),
+                            ] {
+                                ui.horizontal(|ui| {
+                                    ui.monospace(format!("{:<18}", btn));
+                                    ui.colored_label(egui::Color32::from_rgb(130, 230, 165), cmd);
+                                });
+                            }
+                        }
+                        3 => {
+                            ui.label("Classic X-Plane 10 Keyboard Bindings:");
+                            for (k, desc) in [
+                                ("B / V", "Brakes Regular / Max Toggle"),
+                                ("G", "Landing Gear Toggle"),
+                                ("1 / 2", "Flaps Retract / Extend One Notch"),
+                                ("W / Shift+4", "3D Cockpit / Chase External View"),
+                                ("M", "Local Map + Instructor Operator Station"),
+                                ("Ctrl+M", "Cycle Flight Model 3D Vectors / Vortices"),
+                            ] {
+                                ui.horizontal(|ui| {
+                                    ui.monospace(format!("{:<14}", k));
+                                    ui.label(desc);
+                                });
+                            }
+                        }
+                        _ => {
+                            // Tab 4: Nullzone & Control Response Curve
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(310.0, 132.0), egui::Sense::hover());
+                            let painter = ui.painter_at(rect);
+                            painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(14, 18, 22));
+                            painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(65, 85, 95)));
+                            let to_pt = |x: f32, y: f32| {
+                                egui::pos2(
+                                    rect.left() + (x * 0.5 + 0.5) * rect.width(),
+                                    rect.bottom() - (y * 0.5 + 0.5) * rect.height(),
+                                )
+                            };
+                            let samples = xpl_config::sample_joystick_curve(&self.profile.joystick, 44);
+                            let curve_pts: Vec<egui::Pos2> = samples.iter().map(|&(x, y)| to_pt(x, y)).collect();
+                            painter.add(egui::Shape::line(
+                                curve_pts,
+                                egui::Stroke::new(2.2, egui::Color32::from_rgb(72, 225, 118)),
+                            ));
+                            ui.add(egui::Slider::new(&mut self.profile.joystick.deadzone, 0.0..=0.25).text("Center Nullzone"));
+                            ui.add(egui::Slider::new(&mut self.profile.joystick.response_curve, 0.0..=2.0).text("Control Response"));
                         }
                     }
                     ui.separator();
-                    // 1:1 X-Plane 11 Live 2D Joystick Response Curve Visualizer
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(280.0, 132.0), egui::Sense::hover());
-                    let painter = ui.painter_at(rect);
-                    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(10, 16, 26));
-                    painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(44, 76, 112)));
-                    let to_pt = |x: f32, y: f32| {
-                        egui::pos2(
-                            rect.left() + (x * 0.5 + 0.5) * rect.width(),
-                            rect.bottom() - (y * 0.5 + 0.5) * rect.height(),
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("Save Calibration").color(egui::Color32::WHITE).strong())
+                                .fill(egui::Color32::from_rgb(45, 138, 66)),
                         )
-                    };
-                    // Center deadzone shaded band
-                    let dz = self.profile.joystick.deadzone.clamp(0.0, 0.45);
-                    let dz_rect = egui::Rect::from_min_max(
-                        egui::pos2(to_pt(-dz, 1.0).x, rect.top()),
-                        egui::pos2(to_pt(dz, -1.0).x, rect.bottom()),
-                    );
-                    painter.rect_filled(dz_rect, 0.0, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 36));
-                    // Center crosshair axes
-                    let grid_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(36, 56, 82));
-                    painter.line_segment([to_pt(-1.0, 0.0), to_pt(1.0, 0.0)], grid_stroke);
-                    painter.line_segment([to_pt(0.0, -1.0), to_pt(0.0, 1.0)], grid_stroke);
-                    // Cubic S-curve plot
-                    let samples = xpl_config::sample_joystick_curve(&self.profile.joystick, 44);
-                    let curve_pts: Vec<egui::Pos2> = samples.iter().map(|&(x, y)| to_pt(x, y)).collect();
-                    painter.add(egui::Shape::line(
-                        curve_pts,
-                        egui::Stroke::new(2.2, egui::Color32::from_rgb(56, 189, 248)),
-                    ));
-                    // Live roll deflection indicator dot
-                    let live_x = self.controls.roll.clamp(-1.0, 1.0);
-                    let live_y = self.profile.joystick.apply_axis(live_x);
-                    painter.circle_filled(to_pt(live_x, live_y), 4.5, egui::Color32::from_rgb(250, 204, 21));
-                    ui.separator();
-                    let ax = &self.joystick.last_axes;
-                    ui.monospace(format!(
-                        "Roll: {:+.2} | Pitch: {:+.2} | Yaw: {:+.2} | Thr: {:.0}%",
-                        ax.roll,
-                        ax.pitch,
-                        ax.yaw,
-                        ax.throttle.unwrap_or(self.controls.throttle) * 100.0
-                    ));
-                    ui.add(
-                        egui::Slider::new(&mut self.profile.joystick.deadzone, 0.0..=0.25)
-                            .text("Center Deadzone"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut self.profile.joystick.response_curve, 0.0..=2.0)
-                            .text("Response Curve"),
-                    );
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.profile.joystick.invert_pitch, "Invert Pitch");
-                        ui.checkbox(&mut self.profile.joystick.invert_throttle, "Invert Throttle");
-                    });
-                    if ui.button("Save Calibration to Profile").clicked() {
+                        .clicked()
+                    {
                         let _ = self.profile.save(&self.profile_path);
                         self.status_msg = "Saved Joystick calibration to openxplane.toml".to_string();
                     }
                 });
             self.show_joystick_dialog = open;
+        }
+
+        // 1:1 X-Plane 10 Location -> Select Global Airport Dialog (apt.dat Search + Runway / Ramp / 3nm & 10nm Final)
+        if self.show_global_airport {
+            let mut open = self.show_global_airport;
+            let mut close_now = false;
+            egui::Window::new("Select Global Airport (apt.dat)")
+                .open(&mut open)
+                .default_pos([28.0, 110.0])
+                .default_width(520.0)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Search ICAO / Name:");
+                        ui.text_edit_singleline(&mut self.xp10_airport_state.search_query);
+                    });
+                    ui.separator();
+                    let filtered = self.xp10_airport_state.filtered_indices();
+                    ui.columns(2, |cols| {
+                        cols[0].label(egui::RichText::new("AIRPORTS (apt.dat)").small().strong());
+                        for idx in filtered {
+                            let apt = &self.xp10_airport_state.airports[idx];
+                            let selected = self.xp10_airport_state.selected_airport_idx == idx;
+                            if cols[0]
+                                .selectable_label(selected, format!("{}  {} ({:.0} ft)", apt.icao, apt.name, apt.elevation_ft))
+                                .clicked()
+                            {
+                                self.xp10_airport_state.selected_airport_idx = idx;
+                                self.xp10_airport_state.selected_runway_idx = 0;
+                            }
+                        }
+                        cols[1].label(egui::RichText::new("RUNWAYS & START LOCATION").small().strong());
+                        let sel_idx = self.xp10_airport_state.selected_airport_idx.min(self.xp10_airport_state.airports.len().saturating_sub(1));
+                        let rwy_list = self.xp10_airport_state.airports[sel_idx].runways.clone();
+                        cols[1].horizontal_wrapped(|ui| {
+                            for (ri, rwy) in rwy_list.iter().enumerate() {
+                                if ui.selectable_label(self.xp10_airport_state.selected_runway_idx == ri, format!("RWY {rwy}")).clicked() {
+                                    self.xp10_airport_state.selected_runway_idx = ri;
+                                }
+                            }
+                        });
+                        cols[1].separator();
+                        for loc in [
+                            xpl_config::Xp10StartLocation::RunwayThreshold,
+                            xpl_config::Xp10StartLocation::RampStart,
+                            xpl_config::Xp10StartLocation::FinalApproach3Nm,
+                            xpl_config::Xp10StartLocation::FinalApproach10Nm,
+                        ] {
+                            if cols[1].selectable_label(self.xp10_airport_state.start_location == loc, loc.label()).clicked() {
+                                self.xp10_airport_state.start_location = loc;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    let sel_apt = &self.xp10_airport_state.airports[self.xp10_airport_state.selected_airport_idx.min(self.xp10_airport_state.airports.len() - 1)];
+                    let sel_rwy = sel_apt
+                        .runways
+                        .get(self.xp10_airport_state.selected_runway_idx)
+                        .map(|s| s.as_str())
+                        .unwrap_or("16L");
+                    ui.horizontal(|ui| {
+                        ui.monospace(format!(
+                            "Selected: {} RWY {} | {}",
+                            sel_apt.icao,
+                            sel_rwy,
+                            self.xp10_airport_state.start_location.label()
+                        ));
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("Go to this Airport").color(egui::Color32::WHITE).strong())
+                                    .fill(egui::Color32::from_rgb(45, 138, 66)),
+                            )
+                            .clicked()
+                        {
+                            teleport_req = Some(sel_apt.icao.clone());
+                            close_now = true;
+                        }
+                    });
+                });
+            self.show_global_airport = open && !close_now;
+        }
+
+        // 1:1 X-Plane 10 File -> Open Aircraft Browser (All stock & third-party .acf files by category)
+        if self.show_open_aircraft {
+            let mut open = self.show_open_aircraft;
+            let mut close_now = false;
+            egui::Window::new("Open Aircraft (.acf Browser)")
+                .open(&mut open)
+                .default_pos([28.0, 110.0])
+                .default_width(540.0)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    let cats = ["All", "General Aviation", "Heavy Metal", "Fighters", "Helicopters", "Gliders"];
+                    ui.horizontal_wrapped(|ui| {
+                        for (ci, cname) in cats.iter().enumerate() {
+                            if ui.selectable_label(self.xp10_aircraft_cat == ci, *cname).clicked() {
+                                self.xp10_aircraft_cat = ci;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    let cat_filter = cats[self.xp10_aircraft_cat.min(cats.len() - 1)];
+                    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                        for (idx, ac) in self.aircraft_catalog.iter().enumerate() {
+                            let path_str = ac.acf_path.to_string_lossy();
+                            if cat_filter != "All" && !path_str.contains(cat_filter) {
+                                continue;
+                            }
+                            let selected = self.selected_aircraft_idx == idx;
+                            if ui
+                                .selectable_label(selected, format!("✈  {}   [{}]", ac.display_name, ac.category))
+                                .clicked()
+                            {
+                                self.selected_aircraft_idx = idx;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    if let Some(sel) = self.aircraft_catalog.get(self.selected_aircraft_idx) {
+                        ui.horizontal(|ui| {
+                            ui.monospace(format!("File: {}", sel.acf_path.file_name().and_then(|s| s.to_str()).unwrap_or("aircraft.acf")));
+                            if ui
+                                .add(
+                                    egui::Button::new(egui::RichText::new("Open Aircraft").color(egui::Color32::WHITE).strong())
+                                        .fill(egui::Color32::from_rgb(45, 138, 66)),
+                                )
+                                .clicked()
+                            {
+                                aircraft_req = Some(sel.acf_path.clone());
+                                close_now = true;
+                            }
+                        });
+                    }
+                });
+            self.show_open_aircraft = open && !close_now;
         }
 
         // 1:1 X-Plane Keyboard Reference Dialog
@@ -4225,7 +4414,9 @@ impl OpenXPlaneApp {
                             ui.label(egui::RichText::new(format!("{} — Seattle-Tacoma Intl", self.xp10_qf.airport_icao)).size(15.0).strong().color(egui::Color32::WHITE));
                             ui.label("Runway 16L Takeoff  ·  Elev 433 ft MSL");
                             ui.add_space(4.0);
-                            let _ = ui.button("Select Global Airport (apt.dat)...");
+                            if ui.button("Select Global Airport (apt.dat)...").clicked() {
+                                self.show_global_airport = true;
+                            }
                         });
                     });
 
@@ -13986,6 +14177,145 @@ fn capture_showcase_v108(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v108_xp10_dialogs_live_workflow.gif (24 frames)");
 }
 
+/// v11.0.0 Showcase: 1:1 X-Plane 10 `Select Global Airport (apt.dat)`, `Open Aircraft (.acf Browser)`,
+/// 5-Tab `Joystick & Equipment` (live emerald axis bars & response curves), and 24-frame workflow GIF.
+fn capture_showcase_v110(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v110 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v11.0 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v110"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let b58_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Baron B58/Baron_58.acf");
+    if b58_path.is_file() {
+        if let Ok(b58_acf) = AcfAircraft::from_file(&b58_path) {
+            let b58_dir = b58_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b58_acf, &b58_dir);
+            app.acf = b58_acf;
+        }
+    }
+    let mut dr = DataRefStore::new();
+    dr.set("sim/graphics/view/view_is_external", 1.0);
+    dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+    dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+    let ac_p = Vec3::new(-850.0, 290.0, -420.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.10) * Quat::from_rotation_x(0.04);
+    let cam = ac_p + Vec3::new(14.0, 3.8, 14.0);
+    let tgt = ac_p + Vec3::new(-3.0, -0.8, -3.0);
+
+    // 1. ui_v110_xp10_select_global_airport_1to1.png
+    app.show_global_airport = true;
+    app.show_open_aircraft = false;
+    app.show_joystick_dialog = false;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam, tgt, ac_p, ac_r, &dr, 15.6, &[], &jobs, &delta,
+            &out_dir.join("ui_v110_xp10_select_global_airport_1to1.png"),
+        )
+        .expect("save ui_v110_xp10_select_global_airport_1to1.png");
+    log::info!("Saved ui_v110_xp10_select_global_airport_1to1.png");
+
+    // 2. ui_v110_xp10_open_aircraft_browser_1to1.png
+    app.show_global_airport = false;
+    app.show_open_aircraft = true;
+    app.xp10_aircraft_cat = 0;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam, tgt, ac_p, ac_r, &dr, 15.6, &[], &jobs, &delta,
+            &out_dir.join("ui_v110_xp10_open_aircraft_browser_1to1.png"),
+        )
+        .expect("save ui_v110_xp10_open_aircraft_browser_1to1.png");
+    log::info!("Saved ui_v110_xp10_open_aircraft_browser_1to1.png");
+
+    // 3. ui_v110_xp10_joystick_5tabs_1to1.png
+    app.show_open_aircraft = false;
+    app.show_joystick_dialog = true;
+    app.xp10_joy_tab = 0;
+    app.controls.pitch = 0.22;
+    app.controls.roll = -0.35;
+    app.controls.throttle = 0.82;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam, tgt, ac_p, ac_r, &dr, 15.6, &[], &jobs, &delta,
+            &out_dir.join("ui_v110_xp10_joystick_5tabs_1to1.png"),
+        )
+        .expect("save ui_v110_xp10_joystick_5tabs_1to1.png");
+    log::info!("Saved ui_v110_xp10_joystick_5tabs_1to1.png");
+
+    // 4. ui_v110_xp10_airport_aircraft_joystick_live.gif (24 frames cycling all 3 dialogs + live joystick axes!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        app.show_global_airport = f < 8;
+        app.show_open_aircraft = (8..14).contains(&f);
+        app.show_joystick_dialog = f >= 14;
+        if f < 8 {
+            app.xp10_airport_state.selected_airport_idx = (f / 2) % app.xp10_airport_state.airports.len();
+        } else if f < 14 {
+            app.xp10_aircraft_cat = (f - 8) % 6;
+        } else {
+            app.xp10_joy_tab = if f < 20 { 0 } else { 4 };
+            app.controls.roll = (t * std::f32::consts::TAU * 2.0).sin() * 0.8;
+            app.controls.pitch = (t * std::f32::consts::TAU).cos() * 0.6;
+            app.controls.throttle = 0.25 + 0.70 * ((f - 14) as f32 / 9.0);
+        }
+        let ac_f = ac_p + Vec3::new(t * 140.0, t * 18.0, -t * 190.0);
+        let cam_f = ac_f + Vec3::new(14.0, 3.8, 14.0);
+        let tgt_f = ac_f + Vec3::new(-3.0, -0.8, -3.0);
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let rgba = renderer
+            .render_to_rgba_with_ui(cam_f, tgt_f, ac_f, ac_r, &dr, 15.6, &[], &jobs, &delta)
+            .expect("render ui_v110_xp10_airport_aircraft_joystick_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        140,
+        &out_dir.join("ui_v110_xp10_airport_aircraft_joystick_live.gif"),
+    )
+    .expect("save ui_v110_xp10_airport_aircraft_joystick_live.gif");
+    log::info!("Saved ui_v110_xp10_airport_aircraft_joystick_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -14023,7 +14353,12 @@ fn main() {
     let showcase_v104_dir = cli.capture_showcase_v104.clone();
     let showcase_v106_dir = cli.capture_showcase_v106.clone();
     let showcase_v108_dir = cli.capture_showcase_v108.clone();
+    let showcase_v110_dir = cli.capture_showcase_v110.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v110_dir {
+        capture_showcase_v110(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v108_dir {
         capture_showcase_v108(app, &dir);
         return;

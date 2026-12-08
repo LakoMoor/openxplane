@@ -1250,6 +1250,146 @@ impl Xp10WeightBalanceState {
     }
 }
 
+/// 1:1 X-Plane 10 start location mode in `Location -> Select Global Airport`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Xp10StartLocation {
+    RunwayThreshold,
+    RampStart,
+    FinalApproach3Nm,
+    FinalApproach10Nm,
+}
+
+impl Xp10StartLocation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RunwayThreshold => "Takeoff (Runway Threshold)",
+            Self::RampStart => "Ramp Start / Gate (Cold & Dark)",
+            Self::FinalApproach3Nm => "3 nm Final Approach (ILS)",
+            Self::FinalApproach10Nm => "10 nm Final Approach (ILS)",
+        }
+    }
+
+    /// Compute `(dx_m, alt_agl_m, dz_m)` relative to runway threshold on a 3° ILS glideslope.
+    pub fn compute_final_spawn_offset_m(self, runway_hdg_deg: f32) -> (f32, f32, f32) {
+        let dist_nm = match self {
+            Self::FinalApproach3Nm => 3.0_f32,
+            Self::FinalApproach10Nm => 10.0_f32,
+            _ => return (0.0, 0.0, 0.0),
+        };
+        let dist_m = dist_nm * 1852.0;
+        let alt_agl_m = dist_m * 3.0_f32.to_radians().tan();
+        let back_rad = (runway_hdg_deg + 180.0).to_radians();
+        let dx = back_rad.sin() * dist_m;
+        let dz = -back_rad.cos() * dist_m;
+        (dx, alt_agl_m, dz)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Xp10AirportEntry {
+    pub icao: String,
+    pub name: String,
+    pub runways: Vec<String>,
+    pub elevation_ft: f32,
+}
+
+/// 1:1 X-Plane 10 `Select Global Airport` search & runway/final picker state.
+#[derive(Debug, Clone)]
+pub struct Xp10GlobalAirportState {
+    pub search_query: String,
+    pub selected_airport_idx: usize,
+    pub selected_runway_idx: usize,
+    pub start_location: Xp10StartLocation,
+    pub airports: Vec<Xp10AirportEntry>,
+}
+
+impl Default for Xp10GlobalAirportState {
+    fn default() -> Self {
+        Self {
+            search_query: String::new(),
+            selected_airport_idx: 0,
+            selected_runway_idx: 0,
+            start_location: Xp10StartLocation::FinalApproach3Nm,
+            airports: vec![
+                Xp10AirportEntry {
+                    icao: "KSEA".into(),
+                    name: "Seattle Tacoma Intl".into(),
+                    runways: vec!["16L".into(), "16C".into(), "16R".into(), "34L".into(), "34C".into(), "34R".into()],
+                    elevation_ft: 433.0,
+                },
+                Xp10AirportEntry {
+                    icao: "KBFI".into(),
+                    name: "Boeing Field / King County Intl".into(),
+                    runways: vec!["14R".into(), "32L".into(), "14L".into(), "32R".into()],
+                    elevation_ft: 21.0,
+                },
+                Xp10AirportEntry {
+                    icao: "KPAE".into(),
+                    name: "Snohomish County / Paine Field".into(),
+                    runways: vec!["16R".into(), "34L".into(), "16L".into(), "34R".into()],
+                    elevation_ft: 606.0,
+                },
+                Xp10AirportEntry {
+                    icao: "KRNT".into(),
+                    name: "Renton Municipal".into(),
+                    runways: vec!["16".into(), "34".into()],
+                    elevation_ft: 32.0,
+                },
+                Xp10AirportEntry {
+                    icao: "KPDX".into(),
+                    name: "Portland Intl".into(),
+                    runways: vec!["10R".into(), "28L".into(), "10L".into(), "28R".into()],
+                    elevation_ft: 31.0,
+                },
+                Xp10AirportEntry {
+                    icao: "CYVR".into(),
+                    name: "Vancouver Intl".into(),
+                    runways: vec!["08L".into(), "26R".into(), "08R".into(), "26L".into()],
+                    elevation_ft: 14.0,
+                },
+            ],
+        }
+    }
+}
+
+impl Xp10GlobalAirportState {
+    pub fn filtered_indices(&self) -> Vec<usize> {
+        let q = self.search_query.trim().to_ascii_lowercase();
+        self.airports
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                q.is_empty()
+                    || a.icao.to_ascii_lowercase().contains(&q)
+                    || a.name.to_ascii_lowercase().contains(&q)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+}
+
+/// Classic X-Plane 10 5-tab `Joystick & Equipment` tab labels.
+pub const XP10_JOYSTICK_TABS: [&str; 5] = [
+    "Axis",
+    "Buttons: Basic",
+    "Buttons: Adv",
+    "Keys",
+    "Nullzone",
+];
+
+/// Evaluate authentic X-Plane 10 Joystick Nullzone + Non-Linear Control Response curve.
+pub fn xp10_nullzone_curve(raw: f32, nullzone: f32, nonlinearity: f32) -> f32 {
+    let nz = nullzone.clamp(0.0, 0.35);
+    let nl = nonlinearity.clamp(0.0, 1.0);
+    let a = raw.abs().clamp(0.0, 1.0);
+    if a <= nz {
+        return 0.0;
+    }
+    let norm = (a - nz) / (1.0 - nz).max(1e-4);
+    let shaped = (1.0 - nl) * norm + nl * (norm * norm * norm);
+    shaped.copysign(raw)
+}
+
 /// Execute an authentic X-Plane 10 3D cockpit Garmin GNS 430/530 or Radio Stack manipulator command
 /// (e.g. `sim/GPS/g430n1_com_ff`, `sim/GPS/g430n1_nav_ff`, `sim/GPS/g430n1_cdi`, `sim/GPS/g430n1_zoom_in`,
 /// `sim/GPS/g430n1_page_up`, `sim/GPS/g430n1_fpl`, `sim/radios/stby_com1_coarse_up`, etc.).
@@ -2012,5 +2152,31 @@ mod tests {
         assert!((wb.lateral_imbalance_kg() - (-50.0)).abs() < 1e-3);
         wb.payload_kg = 350.0;
         assert!(wb.is_overweight());
+    }
+
+    #[test]
+    fn xp10_global_airport_3nm_10nm_glideslope_spawn() {
+        let mut st = Xp10GlobalAirportState::default();
+        assert_eq!(st.filtered_indices().len(), 6);
+        st.search_query = "paine".into();
+        assert_eq!(st.filtered_indices(), vec![2]);
+        let (_, alt3_m, _) = Xp10StartLocation::FinalApproach3Nm.compute_final_spawn_offset_m(160.0);
+        let (_, alt10_m, _) = Xp10StartLocation::FinalApproach10Nm.compute_final_spawn_offset_m(160.0);
+        let alt3_ft = alt3_m / 0.3048;
+        let alt10_ft = alt10_m / 0.3048;
+        assert!((alt3_ft - 955.0).abs() < 25.0, "3 nm 3-deg GS must be ~955 ft AGL (got {alt3_ft})");
+        assert!((alt10_ft - 3185.0).abs() < 40.0, "10 nm 3-deg GS must be ~3185 ft AGL (got {alt10_ft})");
+    }
+
+    #[test]
+    fn xp10_joystick_nullzone_and_response_curve() {
+        assert_eq!(xp10_nullzone_curve(0.04, 0.05, 0.5), 0.0);
+        assert_eq!(xp10_nullzone_curve(-0.04, 0.05, 0.5), 0.0);
+        assert!((xp10_nullzone_curve(1.0, 0.05, 0.5) - 1.0).abs() < 1e-4);
+        assert!((xp10_nullzone_curve(-1.0, 0.05, 0.5) + 1.0).abs() < 1e-4);
+        let mid_lin = xp10_nullzone_curve(0.5, 0.0, 0.0);
+        let mid_curve = xp10_nullzone_curve(0.5, 0.0, 0.8);
+        assert!(mid_curve < mid_lin, "Non-linear curve must soften center sensitivity");
+        assert_eq!(XP10_JOYSTICK_TABS.len(), 5);
     }
 }

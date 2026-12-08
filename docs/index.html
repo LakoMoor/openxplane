@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v10.8.0 &middot; RUST &middot; WGPU &middot; 166/166 TESTS PASSING</div>
+          <div class="pill">v11.0.0 &middot; RUST &middot; WGPU &middot; 168/168 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v110_xp10_select_global_airport_1to1.png" alt="1:1 Classic X-Plane 10 Select Global Airport dialog showing apt.dat ICAO search, runway selector, 3 nm and 10 nm Final Approach ILS spawner and green Go to this Airport button" data-lightbox="1:1 X-Plane 10 Select Global Airport (v11.0.0) — apt.dat ICAO/name search, Runway selector (16L..34R), Ramp Start, 3 nm / 10 nm Final ILS glideslope spawner & Go to this Airport." />
+            <figcaption>
+              <strong>1:1 XP10 Select Global Airport (v11.0.0)</strong>
+              <span><code>apt.dat</code> search, <code>RWY 16L..34R</code> &amp; <code>3/10 nm Final</code> ILS spawner.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v110_xp10_airport_aircraft_joystick_live.gif" alt="24-frame animated GIF cycling 1:1 X-Plane 10 Select Global Airport, Open Aircraft browser and 5-Tab Joystick and Equipment with live moving emerald axis bars" data-lightbox="1:1 X-Plane 10 Menu Dialogs Live Flow (24-frame Metal GPU capture) — Select Global Airport → Open Aircraft (.acf categories) → 5-Tab Joystick & Equipment with live axis bars." />
+            <figcaption>
+              <strong>1:1 XP10 Menu Flow (GIF, v11.0.0)</strong>
+              <span>24-frame flow: <code>Airport</code> &rarr; <code>Open Aircraft</code> &rarr; 5-tab <code>Joystick</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v110_xp10_open_aircraft_browser_1to1.png" alt="1:1 Classic X-Plane 10 Open Aircraft .acf browser showing category filter tabs and scrollable fleet of stock and third-party aircraft" data-lightbox="1:1 X-Plane 10 Open Aircraft Browser (v11.0.0) — Category filter tabs (All / General Aviation / Heavy Metal / Fighters / Helicopters / Gliders) browsing every .acf file." />
+            <figcaption>
+              <strong>1:1 XP10 Open Aircraft Browser (v11.0.0)</strong>
+              <span>Category tabs browsing every stock &amp; third-party <code>.acf</code> airframe.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v110_xp10_joystick_5tabs_1to1.png" alt="1:1 Classic X-Plane 10 5-Tab Joystick and Equipment dialog with Axis, Buttons Basic, Buttons Adv, Keys, Nullzone tabs and 6 live emerald axis bars" data-lightbox="1:1 X-Plane 10 5-Tab Joystick & Equipment (v11.0.0) — Classic 5 tabs (Axis / Buttons: Basic / Buttons: Adv / Keys / Nullzone) with 6 live emerald axis bars & response curve." />
+            <figcaption>
+              <strong>1:1 XP10 5-Tab Joystick (v11.0.0)</strong>
+              <span><code>Axis..Nullzone</code> tabs, 6 live emerald axis bars &amp; response curves.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v108_xp10_equipment_failures_1to1.png" alt="1:1 Classic X-Plane 10 4-Tab Equipment Failures dialog showing Engines, Instruments, Systems, World tabs, color-coded failure states, MTBF slider and emerald Fix All Systems button" data-lightbox="1:1 X-Plane 10 Equipment Failures Matrix (v10.8.0) — 4 tabs (Engines / Instruments / Systems / World), Always Working / INOP / Fail-at-Speed / Fail-at-Time modes, MTBF & Fix All Systems." />
             <figcaption>

@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-166%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-168%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 X-Plane 10 `Select Global Airport` (`v11.0.0`) | 1:1 X-Plane 10 Menu Dialogs Live Flow (GIF, `v11.0.0`) |
+| :---: | :---: |
+| ![1:1 XP10 Select Global Airport](docs/assets/screenshots/ui_v110_xp10_select_global_airport_1to1.png) | ![1:1 XP10 Airport Aircraft Joystick GIF](docs/assets/screenshots/ui_v110_xp10_airport_aircraft_joystick_live.gif) |
+| *`apt.dat` ICAO search, `RWY 16L..34R`, `Ramp Start`, `3 nm / 10 nm Final` & `Go to this Airport`* | *24-frame flow: `Select Global Airport` → `Open Aircraft` → 5-Tab `Joystick & Equipment`* |
+
+| 1:1 X-Plane 10 `Open Aircraft (.acf Browser)` (`v11.0.0`) | 1:1 X-Plane 10 5-Tab `Joystick & Equipment` (`v11.0.0`) |
+| :---: | :---: |
+| ![1:1 XP10 Open Aircraft Browser](docs/assets/screenshots/ui_v110_xp10_open_aircraft_browser_1to1.png) | ![1:1 XP10 Joystick 5-Tabs](docs/assets/screenshots/ui_v110_xp10_joystick_5tabs_1to1.png) |
+| *Category tabs (`GA / Heavy / Fighters / Helis / Gliders`) browsing every stock & third-party `.acf`* | *`Axis / Buttons: Basic / Adv / Keys / Nullzone` with 6 live emerald axis bars & curves* |
 
 | 1:1 X-Plane 10 `Equipment Failures` 4-Tab Matrix (`v10.8.0`) | 1:1 X-Plane 10 Dialogs Live Workflow (GIF, `v10.8.0`) |
 | :---: | :---: |
