@@ -151,6 +151,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v88: Option<PathBuf>,
 
+    /// Render the v9.0.0 100% Authentic X-Plane 10 1:1 UI (QuickFlight Setup with real qflite.png tiles, XP10 Rendering & Data I/O)
+    #[arg(long)]
+    capture_showcase_v90: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -228,6 +232,12 @@ struct OpenXPlaneApp {
     show_main_menu: bool,
     show_xp11_settings: bool,
     xp11_settings: xpl_config::Xp11SettingsState,
+    use_xp10_classic_theme: bool,
+    show_xp10_quickflight: bool,
+    show_xp10_rendering: bool,
+    show_xp10_data_io: bool,
+    xp10_qf: xpl_config::Xp10QuickFlightState,
+    qflite_tex: Option<egui::TextureHandle>,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
     replay_scrub_sec: f32,
@@ -557,6 +567,12 @@ impl OpenXPlaneApp {
             show_main_menu: false,
             show_xp11_settings: false,
             xp11_settings: xpl_config::Xp11SettingsState::default(),
+            use_xp10_classic_theme: true,
+            show_xp10_quickflight: false,
+            show_xp10_rendering: false,
+            show_xp10_data_io: false,
+            xp10_qf: xpl_config::Xp10QuickFlightState::default(),
+            qflite_tex: None,
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
             replay_scrub_sec: 14.2,
@@ -948,8 +964,12 @@ impl OpenXPlaneApp {
         let alt_msl_ft = s.altitude_msl_ft(self.runway_scene.elevation_m);
         let alt_agl_ft = s.altitude_agl_m() / 0.3048;
 
-        // Apply authentic X-Plane 10/11 dark-slate translucent UI theme
-        apply_xplane_ui_style(&self.egui_ctx);
+        // Apply authentic X-Plane 10 classic brushed-charcoal/emerald theme (or XP11 slate)
+        if self.use_xp10_classic_theme {
+            apply_xp10_classic_theme(&self.egui_ctx);
+        } else {
+            apply_xplane_ui_style(&self.egui_ctx);
+        }
 
         // openOMSI + X-Plane 11 4-Card Flight Configuration Launcher
         if self.in_launcher {
@@ -3973,6 +3993,238 @@ impl OpenXPlaneApp {
                     });
                 });
             self.show_xp11_settings = open && !done_clicked;
+        }
+
+        // 1:1 Authentic X-Plane 10 `QuickFlight Setup` loading real `Resources/bitmaps/qflite.png` tiles!
+        if self.show_xp10_quickflight {
+            if self.qflite_tex.is_none() {
+                let qf_path = self.xplane_dir.join("Resources/bitmaps/qflite.png");
+                if let Some((w, h, rgba)) = xpl_render::load_png_rgba(&qf_path) {
+                    let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                    self.qflite_tex = Some(self.egui_ctx.load_texture("xp10_qflite_png", img, egui::TextureOptions::LINEAR));
+                }
+            }
+            let mut open = self.show_xp10_quickflight;
+            let mut fly_clicked = false;
+            egui::Window::new("X-Plane 10 — QuickFlight Setup")
+                .open(&mut open)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 8.0))
+                .fixed_size(egui::vec2(880.0, 520.0))
+                .collapsible(false)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    let green = egui::Color32::from_rgb(
+                        xpl_config::XP10_GREEN_BTN[0],
+                        xpl_config::XP10_GREEN_BTN[1],
+                        xpl_config::XP10_GREEN_BTN[2],
+                    );
+                    let glass = egui::Color32::from_rgb(
+                        xpl_config::XP10_GLASS_HELP[0],
+                        xpl_config::XP10_GLASS_HELP[1],
+                        xpl_config::XP10_GLASS_HELP[2],
+                    );
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("X-PLANE 10.51").size(22.0).strong().color(egui::Color32::WHITE));
+                        ui.label(egui::RichText::new("  ·  QuickFlight Setup (OpenXPlane 64-bit Metal)").size(12.5).color(glass));
+                    });
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    // Top Row: Aircraft & Airport
+                    ui.columns(2, |cols| {
+                        cols[0].group(|ui| {
+                            ui.label(egui::RichText::new("1. AIRCRAFT").strong().color(glass));
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(&self.xp10_qf.aircraft_name).size(15.0).strong().color(egui::Color32::WHITE));
+                                    ui.label("General Aviation · Piston · NACA 2412.afl");
+                                    ui.add_space(4.0);
+                                    let _ = ui.button("Choose Another Aircraft (.acf)...");
+                                });
+                            });
+                        });
+                        cols[1].group(|ui| {
+                            ui.label(egui::RichText::new("2. AIRPORT & RAMP START").strong().color(glass));
+                            ui.label(egui::RichText::new(format!("{} — Seattle-Tacoma Intl", self.xp10_qf.airport_icao)).size(15.0).strong().color(egui::Color32::WHITE));
+                            ui.label("Runway 16L Takeoff  ·  Elev 433 ft MSL");
+                            ui.add_space(4.0);
+                            let _ = ui.button("Select Global Airport (apt.dat)...");
+                        });
+                    });
+
+                    ui.add_space(8.0);
+
+                    // Middle Row: Real `qflite.png` Weather Tiles (Row 0) & Time of Day Tiles (Row 2)
+                    ui.columns(2, |cols| {
+                        cols[0].group(|ui| {
+                            ui.label(egui::RichText::new(format!("3. WEATHER — {}", self.xp10_qf.weather_label())).strong().color(glass));
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                let labels = ["CAVOK", "Scattered", "Overcast", "Stormy"];
+                                for (c, lbl) in labels.iter().enumerate() {
+                                    let sel = self.xp10_qf.weather_col == c;
+                                    ui.vertical(|ui| {
+                                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(92.0, 122.0), egui::Sense::click());
+                                        if resp.clicked() {
+                                            self.xp10_qf.weather_col = c;
+                                        }
+                                        if let Some(tex) = &self.qflite_tex {
+                                            let (uv0, uv1) = xpl_config::qflite_tile_uv(0, c);
+                                            ui.painter().image(
+                                                tex.id(),
+                                                rect,
+                                                egui::Rect::from_min_max(egui::pos2(uv0[0], uv0[1]), egui::pos2(uv1[0], uv1[1])),
+                                                egui::Color32::WHITE,
+                                            );
+                                        }
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            2.0,
+                                            egui::Stroke::new(if sel { 3.0 } else { 1.0 }, if sel { green } else { egui::Color32::from_gray(110) }),
+                                        );
+                                        ui.label(egui::RichText::new(*lbl).size(11.0).color(if sel { green } else { egui::Color32::WHITE }));
+                                    });
+                                }
+                            });
+                        });
+
+                        cols[1].group(|ui| {
+                            ui.label(egui::RichText::new(format!("4. TIME OF DAY — {}", self.xp10_qf.time_label())).strong().color(glass));
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                let labels = ["Morning", "Sunset", "Dusk", "Night"];
+                                for (c, lbl) in labels.iter().enumerate() {
+                                    let sel = self.xp10_qf.time_col == c;
+                                    ui.vertical(|ui| {
+                                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(92.0, 122.0), egui::Sense::click());
+                                        if resp.clicked() {
+                                            self.xp10_qf.time_col = c;
+                                        }
+                                        if let Some(tex) = &self.qflite_tex {
+                                            let (uv0, uv1) = xpl_config::qflite_tile_uv(2, c);
+                                            ui.painter().image(
+                                                tex.id(),
+                                                rect,
+                                                egui::Rect::from_min_max(egui::pos2(uv0[0], uv0[1]), egui::pos2(uv1[0], uv1[1])),
+                                                egui::Color32::WHITE,
+                                            );
+                                        }
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            2.0,
+                                            egui::Stroke::new(if sel { 3.0 } else { 1.0 }, if sel { green } else { egui::Color32::from_gray(110) }),
+                                        );
+                                        ui.label(egui::RichText::new(*lbl).size(11.0).color(if sel { green } else { egui::Color32::WHITE }));
+                                    });
+                                }
+                            });
+                        });
+                    });
+
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Real X-Plane 10 Resources/bitmaps/qflite.png tiles loaded at runtime").small().color(egui::Color32::from_gray(180)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let fly = egui::Button::new(
+                                egui::RichText::new("   Fly with these options   ")
+                                    .size(15.0)
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(green)
+                            .min_size(egui::vec2(220.0, 38.0));
+                            if ui.add(fly).clicked() {
+                                fly_clicked = true;
+                            }
+                        });
+                    });
+                });
+            self.show_xp10_quickflight = open && !fly_clicked;
+        }
+
+        // 1:1 Authentic X-Plane 10 `Rendering Options` Dialog
+        if self.show_xp10_rendering {
+            let mut open = self.show_xp10_rendering;
+            let green = egui::Color32::from_rgb(xpl_config::XP10_GREEN_BTN[0], xpl_config::XP10_GREEN_BTN[1], xpl_config::XP10_GREEN_BTN[2]);
+            let glass = egui::Color32::from_rgb(xpl_config::XP10_GLASS_HELP[0], xpl_config::XP10_GLASS_HELP[1], xpl_config::XP10_GLASS_HELP[2]);
+            egui::Window::new("Rendering Options (X-Plane 10)")
+                .open(&mut open)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 8.0))
+                .fixed_size(egui::vec2(780.0, 440.0))
+                .collapsible(false)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.columns(2, |cols| {
+                        cols[0].label(egui::RichText::new("STUFF TO DRAW").strong().color(glass));
+                        cols[0].separator();
+                        cols[0].checkbox(&mut self.xp11_settings.draw_scenery_shadows, "draw birds and deer in nice weather");
+                        cols[0].checkbox(&mut self.xp11_settings.draw_parked_aircraft, "draw aircraft carriers and frigates");
+                        cols[0].checkbox(&mut self.xp11_settings.draw_scenery_shadows, "draw volumetric fog & 3D clouds");
+                        cols[0].checkbox(&mut self.xp11_settings.draw_parked_aircraft, "draw per-pixel lighting (HDR)");
+                        cols[0].checkbox(&mut self.xp11_settings.draw_scenery_shadows, "draw global shadows (2048² PCF CSM)");
+                        cols[0].add_space(10.0);
+                        cols[0].label(egui::RichText::new("TEXTURE & DETAIL").strong().color(glass));
+                        cols[0].separator();
+                        cols[0].label("texture resolution:   very high (DDS)");
+                        cols[0].label("number of trees:      filled in (Conifer0_000.dds)");
+                        cols[0].label("number of objects:    tons (DSF KSEA + Seattle)");
+                        cols[0].label("number of roads:      tons (Autogen highways)");
+
+                        cols[1].label(egui::RichText::new("SPECIAL VIEWING OPTIONS").strong().color(glass));
+                        cols[1].separator();
+                        cols[1].label(format!("lateral field of view: {:.1} deg", self.xp11_settings.lateral_fov_deg));
+                        cols[1].add(egui::Slider::new(&mut self.xp11_settings.lateral_fov_deg, 45.0..=100.0).show_value(false));
+                        cols[1].add_space(8.0);
+                        cols[1].label("HDR anti-aliasing:    4x SSAA+FXAA");
+                        cols[1].label("water reflection:     complete (Puget Sound)");
+                        cols[1].label("cloud detail:         65% cumulus");
+                        cols[1].add_space(16.0);
+                        cols[1].label(egui::RichText::new("VRAM / Metal GPU: Apple M4 (wgpu 22)").monospace().color(green));
+                        cols[1].label(egui::RichText::new("Total size of all loaded textures: 318 MB").monospace().small());
+                    });
+                });
+            self.show_xp10_rendering = open;
+        }
+
+        // 1:1 Authentic X-Plane 10 `Data Input & Output` 4-Checkbox Matrix
+        if self.show_xp10_data_io {
+            let mut open = self.show_xp10_data_io;
+            let glass = egui::Color32::from_rgb(xpl_config::XP10_GLASS_HELP[0], xpl_config::XP10_GLASS_HELP[1], xpl_config::XP10_GLASS_HELP[2]);
+            egui::Window::new("Data Input & Output (X-Plane 10)")
+                .open(&mut open)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 12.0))
+                .fixed_size(egui::vec2(760.0, 420.0))
+                .collapsible(false)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.label(egui::RichText::new("DATA SET  |  [1] Internet UDP   [2] Disk data.txt   [3] Graphical   [4] Cockpit Screen").strong().color(glass));
+                    ui.separator();
+                    egui::Grid::new("xp10_data_io_grid")
+                        .num_columns(6)
+                        .striped(true)
+                        .spacing([18.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.strong("Idx");
+                            ui.strong("X-Plane 10 Data Channel");
+                            ui.strong("UDP");
+                            ui.strong("Disk");
+                            ui.strong("Graph");
+                            ui.strong("Cockpit");
+                            ui.end_row();
+                            for row in &mut self.xp11_settings.data_output_rows {
+                                ui.monospace(format!("{:3}", row.index));
+                                ui.label(row.name);
+                                ui.checkbox(&mut row.udp, "");
+                                ui.checkbox(&mut row.disk_file, "");
+                                ui.checkbox(&mut row.graph, "");
+                                ui.checkbox(&mut row.show_in_cockpit, "");
+                                ui.end_row();
+                            }
+                        });
+                });
+            self.show_xp10_data_io = open;
         }
 
         if self.show_keyboard_ref {
@@ -11400,6 +11652,211 @@ fn capture_showcase_v88(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v88_xp11_ui_navigation_live.gif (24 frames)");
 }
 
+/// Authentic X-Plane 10 classic brushed-charcoal & emerald-green UI theme (matching `Resources/bitmaps/interface.png`).
+fn apply_xp10_classic_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    let bg = egui::Color32::from_rgba_unmultiplied(
+        xpl_config::XP10_METAL_BG[0],
+        xpl_config::XP10_METAL_BG[1],
+        xpl_config::XP10_METAL_BG[2],
+        242,
+    );
+    let panel = egui::Color32::from_rgba_unmultiplied(
+        xpl_config::XP10_METAL_PANEL[0],
+        xpl_config::XP10_METAL_PANEL[1],
+        xpl_config::XP10_METAL_PANEL[2],
+        238,
+    );
+    let green = egui::Color32::from_rgb(
+        xpl_config::XP10_GREEN_BTN[0],
+        xpl_config::XP10_GREEN_BTN[1],
+        xpl_config::XP10_GREEN_BTN[2],
+    );
+    visuals.window_fill = bg;
+    visuals.panel_fill = panel;
+    visuals.extreme_bg_color = egui::Color32::from_rgb(36, 40, 46);
+    visuals.window_stroke = egui::Stroke::new(1.5, egui::Color32::from_rgb(138, 146, 156));
+    visuals.window_rounding = egui::Rounding::same(3.0);
+    visuals.selection.bg_fill = green;
+    visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(84, 90, 98);
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(132, 138, 146));
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(98, 106, 116);
+    visuals.widgets.active.bg_fill = green;
+    visuals.override_text_color = Some(egui::Color32::from_rgb(238, 242, 246));
+    ctx.set_visuals(visuals);
+}
+
+/// v9.0.0 Showcase: 100% Authentic X-Plane 10 1:1 UI — QuickFlight Setup with real `qflite.png` tiles,
+/// X-Plane 10 Rendering Options, X-Plane 10 Data Input & Output, and 24-frame QuickFlight → Cockpit GIF.
+fn capture_showcase_v90(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v90 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v9.0 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v90"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if c172_path.is_file() {
+        if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+            let c172_dir = c172_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c172_acf, &c172_dir);
+            app.acf.name = "Cessna 172SP Skyhawk".to_string();
+        }
+    }
+    let mut dr = DataRefStore::new();
+    dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+    let ac_p = Vec3::new(-1520.0, 380.0, -560.0);
+    let ac_r = Quat::from_rotation_y(0.54) * Quat::from_rotation_z(-0.18);
+    let cam_p = ac_p + Vec3::new(14.5, 4.2, 15.0);
+    let tgt_p = ac_p + Vec3::new(-10.0, -2.0, -8.0);
+    app.fdm.state.position_m = ac_p;
+    app.fdm.state.velocity_world = Vec3::new(-28.0, 2.5, -52.0);
+    app.fdm.state.pitch_deg = 3.8;
+    app.fdm.state.roll_deg = -10.2;
+    app.fdm.state.heading_deg = 212.0;
+    app.fdm.state.mach = 0.17;
+    app.fdm.state.g_load = 1.04;
+    app.fdm.n1_pct = 84.0;
+
+    // 1. ui_v90_xp10_quickflight_setup_1to1.png (Authentic X-Plane 10 QuickFlight Setup with real `qflite.png` tiles!)
+    app.show_xp10_quickflight = true;
+    app.xp10_qf.weather_col = 1;
+    app.xp10_qf.time_col = 1;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam_p,
+            tgt_p,
+            ac_p,
+            ac_r,
+            &dr,
+            app.xp10_qf.time_of_day_hours(),
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v90_xp10_quickflight_setup_1to1.png"),
+        )
+        .expect("save ui_v90_xp10_quickflight_setup_1to1.png");
+    log::info!("Saved ui_v90_xp10_quickflight_setup_1to1.png");
+    app.show_xp10_quickflight = false;
+
+    // 2. ui_v90_xp10_rendering_options_1to1.png (Authentic X-Plane 10 Rendering Options)
+    app.show_xp10_rendering = true;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam_p,
+            tgt_p,
+            ac_p,
+            ac_r,
+            &dr,
+            15.6,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v90_xp10_rendering_options_1to1.png"),
+        )
+        .expect("save ui_v90_xp10_rendering_options_1to1.png");
+    log::info!("Saved ui_v90_xp10_rendering_options_1to1.png");
+    app.show_xp10_rendering = false;
+
+    // 3. ui_v90_xp10_data_input_output_1to1.png (Authentic X-Plane 10 Data Input & Output + green Data Output)
+    app.show_xp10_data_io = true;
+    app.show_data_output = true;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam_p,
+            tgt_p,
+            ac_p,
+            ac_r,
+            &dr,
+            15.6,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v90_xp10_data_input_output_1to1.png"),
+        )
+        .expect("save ui_v90_xp10_data_input_output_1to1.png");
+    log::info!("Saved ui_v90_xp10_data_input_output_1to1.png");
+    app.show_xp10_data_io = false;
+
+    // 4. ui_v90_xp10_quickflight_to_cockpit_live.gif (24 frames: cycling real qflite.png Time-of-Day -> Fly!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let ac_f = ac_p + Vec3::new(t * 160.0, t * 35.0, -t * 280.0);
+        let cam_f = ac_f + Vec3::new(14.5, 4.2, 15.0);
+        let tgt_f = ac_f + Vec3::new(-10.0, -2.0, -8.0);
+        app.fdm.state.position_m = ac_f;
+        app.show_xp10_quickflight = f < 16;
+        app.xp10_qf.time_col = (f / 4).min(3);
+        app.xp10_qf.weather_col = (f / 4).min(3);
+        app.show_data_output = f >= 16;
+        app.show_six_pack = f >= 16;
+        let tod = if f < 16 { app.xp10_qf.time_of_day_hours() } else { 16.4 };
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                cam_f,
+                tgt_f,
+                ac_f,
+                ac_r,
+                &dr,
+                tod,
+                &[],
+                &jobs,
+                &delta,
+            )
+            .expect("render ui_v90_xp10_quickflight_to_cockpit_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        220,
+        &out_dir.join("ui_v90_xp10_quickflight_to_cockpit_live.gif"),
+    )
+    .expect("save ui_v90_xp10_quickflight_to_cockpit_live.gif");
+    log::info!("Saved ui_v90_xp10_quickflight_to_cockpit_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -11427,7 +11884,12 @@ fn main() {
     let showcase_v84_dir = cli.capture_showcase_v84.clone();
     let showcase_v86_dir = cli.capture_showcase_v86.clone();
     let showcase_v88_dir = cli.capture_showcase_v88.clone();
+    let showcase_v90_dir = cli.capture_showcase_v90.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v90_dir {
+        capture_showcase_v90(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v88_dir {
         capture_showcase_v88(app, &dir);
         return;

@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [9.0.0] - 2026-12-08 (Landmark Release: 100% Authentic X-Plane 10 1:1 UI — QuickFlight Setup with Real `qflite.png` Tiles, `interface.png` Palette, Rendering Options & Data Input/Output — 148/148 Tests)
+
+### Added & Improved
+- **100% Authentic X-Plane 10 Classic UI Theme & `QuickFlight Setup` (`xpl-config`, `xpl-app`)**:
+  - Sampled authentic X-Plane 10 brushed-charcoal & emerald-green palette (`XP10_METAL_BG`, `XP10_METAL_PANEL`, `XP10_GREEN_BTN`, `XP10_GLASS_HELP`) from `Resources/bitmaps/interface.png` and added exact UV tile slicing (`qflite_tile_uv`) for the real `Resources/bitmaps/qflite.png` (`512x512` 3×4 grid) loaded dynamically at runtime (+2 tests `xp10_qflite_uv_tiles_valid_and_non_overlapping` & `xp10_classic_palette_and_quickflight_state` — **148/148 workspace tests passing!**).
+  - Rendered **1:1 X-Plane 10 `QuickFlight Setup`** (real `qflite.png` Weather & Time-of-Day tiles + green `Fly with these options` button), **X-Plane 10 `Rendering Options`** (`STUFF TO DRAW`, `TEXTURE & DETAIL`, `SPECIAL VIEWING OPTIONS`), and **X-Plane 10 `Data Input & Output`** (`UDP / Disk / Graph / Cockpit`).
+- **Metal GPU 1:1 X-Plane 10 UI Showcase (`--capture-showcase-v90`)**:
+  - Captured and published `ui_v90_xp10_quickflight_setup_1to1.png`, `ui_v90_xp10_rendering_options_1to1.png`, `ui_v90_xp10_data_input_output_1to1.png`, and `ui_v90_xp10_quickflight_to_cockpit_live.gif`.
+
 ## [8.8.0] - 2026-12-08 (1:1 X-Plane 11 UI Overhaul: Main Menu Welcome Screen, Unified 7-Tab Settings, 4-Column Data Output Matrix & Top Icon Toolbar — 146/146 Tests)
 
 ### Added & Improved

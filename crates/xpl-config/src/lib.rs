@@ -826,6 +826,79 @@ pub fn live_ias_knots(indicated_kts: f32, vel_mps: f32) -> f32 {
     }
 }
 
+/// Authentic X-Plane 10 classic UI palette sampled directly from `Resources/bitmaps/interface.png`.
+pub const XP10_METAL_BG: [u8; 3] = [56, 61, 68];
+pub const XP10_METAL_PANEL: [u8; 3] = [70, 76, 84];
+pub const XP10_GREEN_BTN: [u8; 3] = [63, 185, 73];
+pub const XP10_GLASS_HELP: [u8; 3] = [102, 240, 255];
+
+/// State of the authentic 1:1 X-Plane 10 `QuickFlight Setup` startup dialog.
+#[derive(Debug, Clone)]
+pub struct Xp10QuickFlightState {
+    pub weather_col: usize,
+    pub time_col: usize,
+    pub airport_icao: String,
+    pub aircraft_name: String,
+}
+
+impl Default for Xp10QuickFlightState {
+    fn default() -> Self {
+        Self {
+            weather_col: 1, // Scattered clouds
+            time_col: 1,    // Sunset / Golden Afternoon
+            airport_icao: "KSEA".to_string(),
+            aircraft_name: "Cessna 172SP Skyhawk".to_string(),
+        }
+    }
+}
+
+impl Xp10QuickFlightState {
+    pub fn time_of_day_hours(&self) -> f32 {
+        match self.time_col % 4 {
+            0 => 9.5,  // Morning
+            1 => 17.5, // Sunset
+            2 => 19.2, // Dusk
+            _ => 22.0, // Night
+        }
+    }
+
+    pub fn weather_label(&self) -> &'static str {
+        match self.weather_col % 4 {
+            0 => "CAVOK (Clear)",
+            1 => "Scattered",
+            2 => "Overcast",
+            _ => "Stormy",
+        }
+    }
+
+    pub fn time_label(&self) -> &'static str {
+        match self.time_col % 4 {
+            0 => "Morning (09:30)",
+            1 => "Sunset (17:30)",
+            2 => "Dusk (19:12)",
+            _ => "Night (22:00)",
+        }
+    }
+}
+
+/// Compute exact normalized UV coordinates `([u0, v0], [u1, v1])` for tile `(row, col)`
+/// inside X-Plane 10's `Resources/bitmaps/qflite.png` (`512x512`, 3x4 grid at `x=0..405`, `y=58..512`).
+pub fn qflite_tile_uv(row: usize, col: usize) -> ([f32; 2], [f32; 2]) {
+    let r = row.min(2) as f32;
+    let c = col.min(3) as f32;
+    let u_span = 405.0 / 512.0;
+    let v_start = 58.0 / 512.0;
+    let v_span = (512.0 - 58.0) / 512.0;
+    let du = u_span / 4.0;
+    let dv = v_span / 3.0;
+    let pad = 0.004;
+    let u0 = c * du + pad;
+    let u1 = (c + 1.0) * du - pad;
+    let v0 = v_start + r * dv + pad;
+    let v1 = v_start + (r + 1.0) * dv - pad;
+    ([u0, v0], [u1, v1])
+}
+
 /// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn format_xp10_data_output(
@@ -1139,5 +1212,26 @@ mod tests {
         assert!((live_ias_knots(142.0, 10.0) - 142.0).abs() < 1e-3);
         assert!((live_ias_knots(0.0, 100.0) - 194.3844).abs() < 0.05);
         assert!((live_ias_knots(0.0, 0.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn xp10_qflite_uv_tiles_valid_and_non_overlapping() {
+        let (a0, a1) = qflite_tile_uv(0, 0);
+        let (b0, b1) = qflite_tile_uv(0, 1);
+        let (c0, c1) = qflite_tile_uv(2, 3);
+        assert!(a0[0] >= 0.0 && a1[0] < b0[0]);
+        assert!(b1[0] < 0.5 && c1[0] <= 0.80);
+        assert!(a0[1] > 0.10 && c1[1] <= 1.0);
+        assert!(a1[1] < c0[1]);
+    }
+
+    #[test]
+    fn xp10_classic_palette_and_quickflight_state() {
+        let mut qf = Xp10QuickFlightState::default();
+        assert_eq!(qf.weather_label(), "Scattered");
+        assert!((qf.time_of_day_hours() - 17.5).abs() < 1e-3);
+        qf.time_col = 3;
+        assert_eq!(qf.time_label(), "Night (22:00)");
+        assert!(XP10_GREEN_BTN[1] > XP10_GREEN_BTN[0] && XP10_GREEN_BTN[1] > XP10_GREEN_BTN[2]);
     }
 }

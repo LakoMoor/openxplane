@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v8.8.0 &middot; RUST &middot; WGPU &middot; 146/146 TESTS PASSING</div>
+          <div class="pill">v9.0.0 &middot; RUST &middot; WGPU &middot; 148/148 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v90_xp10_quickflight_setup_1to1.png" alt="1:1 Authentic X-Plane 10 QuickFlight Setup window loading real Resources/bitmaps/qflite.png weather and time-of-day preview tiles with green Fly with these options button" data-lightbox="1:1 Authentic X-Plane 10 QuickFlight Setup (v9.0.0) — Loads real Resources/bitmaps/qflite.png weather & time-of-day tiles at runtime, authentic interface.png charcoal/emerald palette & green Fly with these options button." />
+            <figcaption>
+              <strong>1:1 X-Plane 10 QuickFlight Setup (v9.0.0)</strong>
+              <span>Real <code>qflite.png</code> weather/time tiles, <code>interface.png</code> palette &amp; green <code>Fly</code> button.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v90_xp10_quickflight_to_cockpit_live.gif" alt="24-frame animated GIF cycling real X-Plane 10 qflite.png weather and time-of-day tiles from Morning to Night then launching into flight" data-lightbox="X-Plane 10 QuickFlight → Live Flight Flow (24-frame Metal GPU capture) — Cycling real qflite.png time-of-day tiles (Morning → Sunset → Dusk → Night) updating the 3D sky live, then launching into flight!" />
+            <figcaption>
+              <strong>X-Plane 10 QuickFlight &rarr; Flight (GIF, v9.0.0)</strong>
+              <span>24-frame live <code>qflite.png</code> time-of-day cycle (Morning&rarr;Night) &rarr; Cockpit.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v90_xp10_rendering_options_1to1.png" alt="1:1 Authentic X-Plane 10 Rendering Options dialog in brushed-charcoal theme with Stuff To Draw, Texture Detail and Special Viewing Options" data-lightbox="1:1 Authentic X-Plane 10 Rendering Options (v9.0.0) — Brushed-charcoal interface.png theme with STUFF TO DRAW, TEXTURE & DETAIL, SPECIAL VIEWING OPTIONS & Apple M4 Metal VRAM readout." />
+            <figcaption>
+              <strong>1:1 X-Plane 10 Rendering Options (v9.0.0)</strong>
+              <span>Authentic brushed-charcoal <code>STUFF TO DRAW</code>, <code>TEXTURE &amp; DETAIL</code> &amp; VRAM.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v90_xp10_data_input_output_1to1.png" alt="1:1 Authentic X-Plane 10 Data Input and Output 4-column checkbox matrix alongside green top-left Data Output telemetry" data-lightbox="1:1 Authentic X-Plane 10 Data Input & Output (v9.0.0) — Classic [1] UDP [2] Disk [3] Graph [4] Cockpit matrix alongside live green Data Output telemetry." />
+            <figcaption>
+              <strong>1:1 X-Plane 10 Data Input &amp; Output (v9.0.0)</strong>
+              <span>Classic <code>UDP / Disk / Graph / Cockpit</code> matrix + live green <code>Data Output</code>.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v88_xp11_main_menu_1to1.png" alt="1:1 X-Plane 11 Main Menu Welcome Screen with Resume Last Flight cyan button and Top Icon Bar over golden-hour Boeing 747-400" data-lightbox="1:1 X-Plane 11 Main Menu Welcome Screen (v8.8.0) — Full-height left gradient panel with cyan RESUME LAST FLIGHT, NEW FLIGHT, SETTINGS, Top Icon Toolbar & golden-hour B747-400." />
             <figcaption>
@@ -927,8 +955,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.8)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>146/146 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v9.0)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>148/148 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -970,7 +998,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 146 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 148 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

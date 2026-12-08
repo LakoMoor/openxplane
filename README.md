@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-146%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-148%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 X-Plane 10 `QuickFlight Setup` + Real `qflite.png` (`v9.0.0`) | X-Plane 10 QuickFlight → Live Flight Flow (GIF, `v9.0.0`) |
+| :---: | :---: |
+| ![1:1 X-Plane 10 QuickFlight Setup](docs/assets/screenshots/ui_v90_xp10_quickflight_setup_1to1.png) | ![X-Plane 10 QuickFlight to Cockpit GIF](docs/assets/screenshots/ui_v90_xp10_quickflight_to_cockpit_live.gif) |
+| *Real `Resources/bitmaps/qflite.png` weather/time tiles, `interface.png` palette & green `Fly`* | *24-frame live cycle of real `qflite.png` time-of-day presets (Morning→Night) → Flight!* |
+
+| 1:1 X-Plane 10 `Rendering Options` (`v9.0.0`) | 1:1 X-Plane 10 `Data Input & Output` Matrix (`v9.0.0`) |
+| :---: | :---: |
+| ![1:1 X-Plane 10 Rendering Options](docs/assets/screenshots/ui_v90_xp10_rendering_options_1to1.png) | ![1:1 X-Plane 10 Data Input & Output](docs/assets/screenshots/ui_v90_xp10_data_input_output_1to1.png) |
+| *Authentic X-Plane 10 brushed-charcoal `STUFF TO DRAW`, `TEXTURE & DETAIL` & `VRAM`* | *Classic X-Plane 10 `[1] UDP [2] Disk [3] Graph [4] Cockpit` matrix + live green `Data Output`* |
 
 | 1:1 X-Plane 11 Main Menu Welcome Screen (`v8.8.0`) | 1:1 X-Plane 11 Full UI Navigation Flow (GIF, `v8.8.0`) |
 | :---: | :---: |
@@ -332,7 +342,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v8.8.0` — 146/146 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v9.0.0` — 148/148 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -399,7 +409,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 146 workspace unit & integration tests
+# Run all 148 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly
