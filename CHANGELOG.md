@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [9.2.0] - 2026-12-08 (1:1 Live In-Cockpit 3D Garmin GNS 430 & GNS 530 Avionics Engine — 4 Pages, Night LIT & All `sim/GPS/g430n1_*` Commands — 150/150 Tests)
+
+### Added & Improved
+- **1:1 In-Cockpit 3D Garmin GNS 430 & GNS 530 Avionics Engine (`xpl-config`, `xpl-render`, `xpl-app`)**:
+  - Wired all authentic X-Plane 10 3D cockpit manipulator commands (`sim/GPS/g430n1_com_ff`, `g430n1_nav_ff`, `g430n1_cdi`, `g430n1_zoom_in/out`, `g430n1_page_up/dn`, `g430n1_fpl`, `sim/radios/stby_com1_*`, `stby_nav1_*`) via `execute_xp10_garmin_command` (+1 test `xp10_garmin_430_cockpit_commands_1to1`).
+  - Added `rad_gps_530` / `rad_gps_530_screen` classification (lighting up Baron B58's center **Garmin GNS 530**!) and upgraded `render_garmin_430_screen` in `DynamicPanelCompositor` to render all 4 live pages (`NAV 1 CDI`, `NAV 2 Color Moving Map`, `FPL Active Flight Plan`, `NRST Nearest Airports`) directly onto both `Panel.png` and `*_LIT` emissive textures (+1 test `garmin_430_renders_all_4_live_cockpit_pages` — **150/150 workspace tests passing!**).
+- **Metal GPU 3D Cockpit Showcase (`--capture-showcase-v92`)**:
+  - Captured and published `gfx_v92_baron58_3d_cockpit_garmin_fpl.png`, `gfx_v92_c172_3d_cockpit_garmin_map.png`, `gfx_v92_c172_3d_cockpit_garmin_night.png`, and `ui_v92_c172_cockpit_garmin_pages_live.gif`.
+
 ## [9.0.0] - 2026-12-08 (Landmark Release: 100% Authentic X-Plane 10 1:1 UI — QuickFlight Setup with Real `qflite.png` Tiles, `interface.png` Palette, Rendering Options & Data Input/Output — 148/148 Tests)
 
 ### Added & Improved

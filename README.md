@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-148%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-150%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 Live 3D Cockpit Garmin GNS 530 — Baron B58 (`v9.2.0`) | Live 3D Cockpit Garmin GNS 430 Page Cycle (GIF, `v9.2.0`) |
+| :---: | :---: |
+| ![Baron B58 3D Cockpit Garmin GNS 530](docs/assets/screenshots/gfx_v92_baron58_3d_cockpit_garmin_fpl.png) | ![C172SP 3D Cockpit Garmin 430 Live GIF](docs/assets/screenshots/ui_v92_c172_cockpit_garmin_pages_live.gif) |
+| *Real `rad_GPS_530_screen` inside Baron B58 3D cockpit rendering live `ACTIVE FPL` & `COM/VLOC`* | *24-frame C172SP 3D cockpit cycling all 4 Garmin 430 pages (`NAV1/MAP/FPL/NRST`) + COM flip* |
+
+| C172SP 3D Cockpit — Garmin 430 Moving Map (`v9.2.0`) | C172SP Night 3D Cockpit — Glowing `*_LIT` Garmin (`v9.2.0`) |
+| :---: | :---: |
+| ![C172SP 3D Cockpit Garmin 430 Moving Map](docs/assets/screenshots/gfx_v92_c172_3d_cockpit_garmin_map.png) | ![C172SP Night 3D Cockpit Garmin LIT](docs/assets/screenshots/gfx_v92_c172_3d_cockpit_garmin_night.png) |
+| *Live rotating Moving Map inside C172SP 3D Garmin 430 bezel + all 3D analog gauges* | *Nighttime 3D cockpit with self-illuminating `*_LIT` Garmin 430, amber radios & starry sky* |
 
 | 1:1 X-Plane 10 `QuickFlight Setup` + Real `qflite.png` (`v9.0.0`) | X-Plane 10 QuickFlight → Live Flight Flow (GIF, `v9.0.0`) |
 | :---: | :---: |
@@ -342,7 +352,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v9.0.0` — 148/148 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v9.2.0` — 150/150 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -409,7 +419,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 148 workspace unit & integration tests
+# Run all 150 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

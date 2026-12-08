@@ -899,6 +899,98 @@ pub fn qflite_tile_uv(row: usize, col: usize) -> ([f32; 2], [f32; 2]) {
     ([u0, v0], [u1, v1])
 }
 
+/// Execute an authentic X-Plane 10 3D cockpit Garmin GNS 430/530 or Radio Stack manipulator command
+/// (e.g. `sim/GPS/g430n1_com_ff`, `sim/GPS/g430n1_nav_ff`, `sim/GPS/g430n1_cdi`, `sim/GPS/g430n1_zoom_in`,
+/// `sim/GPS/g430n1_page_up`, `sim/GPS/g430n1_fpl`, `sim/radios/stby_com1_coarse_up`, etc.).
+/// Returns `true` if the command was handled.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_xp10_garmin_command(
+    cmd: &str,
+    com_act_10khz: &mut i32,
+    com_stby_10khz: &mut i32,
+    nav_act_10khz: &mut i32,
+    nav_stby_10khz: &mut i32,
+    cdi_gps: &mut bool,
+    page: &mut u8,
+    range_nm: &mut f32,
+) -> bool {
+    match cmd {
+        "sim/GPS/g430n1_com_ff" | "sim/radios/com1_standy_flip" => {
+            std::mem::swap(com_act_10khz, com_stby_10khz);
+            true
+        }
+        "sim/GPS/g430n1_nav_ff" | "sim/radios/nav1_standy_flip" => {
+            std::mem::swap(nav_act_10khz, nav_stby_10khz);
+            true
+        }
+        "sim/GPS/g430n1_cdi" => {
+            *cdi_gps = !*cdi_gps;
+            true
+        }
+        "sim/GPS/g430n1_zoom_in" => {
+            *range_nm = (*range_nm * 0.5).clamp(2.0, 40.0);
+            true
+        }
+        "sim/GPS/g430n1_zoom_out" => {
+            *range_nm = (*range_nm * 2.0).clamp(2.0, 40.0);
+            true
+        }
+        "sim/GPS/g430n1_page_up" | "sim/GPS/g430n1_chapter_up" => {
+            *page = (*page + 1) % 4;
+            true
+        }
+        "sim/GPS/g430n1_page_dn" | "sim/GPS/g430n1_chapter_dn" => {
+            *page = (*page + 3) % 4;
+            true
+        }
+        "sim/GPS/g430n1_fpl" => {
+            *page = 2;
+            true
+        }
+        "sim/GPS/g430n1_direct" | "sim/GPS/g430n1_clr" => {
+            *page = 0;
+            true
+        }
+        "sim/GPS/g430n1_proc" | "sim/GPS/g430n1_msg" => {
+            *page = 3;
+            true
+        }
+        "sim/radios/stby_com1_coarse_up" => {
+            *com_stby_10khz = (*com_stby_10khz + 100).clamp(11800, 13697);
+            true
+        }
+        "sim/radios/stby_com1_coarse_down" => {
+            *com_stby_10khz = (*com_stby_10khz - 100).clamp(11800, 13697);
+            true
+        }
+        "sim/radios/stby_com1_fine_up" => {
+            *com_stby_10khz = (*com_stby_10khz + 5).clamp(11800, 13697);
+            true
+        }
+        "sim/radios/stby_com1_fine_down" => {
+            *com_stby_10khz = (*com_stby_10khz - 5).clamp(11800, 13697);
+            true
+        }
+        "sim/radios/stby_nav1_coarse_up" => {
+            *nav_stby_10khz = (*nav_stby_10khz + 100).clamp(10800, 11795);
+            true
+        }
+        "sim/radios/stby_nav1_coarse_down" => {
+            *nav_stby_10khz = (*nav_stby_10khz - 100).clamp(10800, 11795);
+            true
+        }
+        "sim/radios/stby_nav1_fine_up" => {
+            *nav_stby_10khz = (*nav_stby_10khz + 5).clamp(10800, 11795);
+            true
+        }
+        "sim/radios/stby_nav1_fine_down" => {
+            *nav_stby_10khz = (*nav_stby_10khz - 5).clamp(10800, 11795);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn format_xp10_data_output(
@@ -1233,5 +1325,23 @@ mod tests {
         qf.time_col = 3;
         assert_eq!(qf.time_label(), "Night (22:00)");
         assert!(XP10_GREEN_BTN[1] > XP10_GREEN_BTN[0] && XP10_GREEN_BTN[1] > XP10_GREEN_BTN[2]);
+    }
+
+    #[test]
+    fn xp10_garmin_430_cockpit_commands_1to1() {
+        let (mut ca, mut cs, mut na, mut ns) = (11990, 12170, 11030, 11680);
+        let (mut gps, mut page, mut rng) = (true, 0u8, 10.0f32);
+        assert!(execute_xp10_garmin_command("sim/GPS/g430n1_com_ff", &mut ca, &mut cs, &mut na, &mut ns, &mut gps, &mut page, &mut rng));
+        assert_eq!(ca, 12170);
+        assert!(execute_xp10_garmin_command("sim/GPS/g430n1_nav_ff", &mut ca, &mut cs, &mut na, &mut ns, &mut gps, &mut page, &mut rng));
+        assert_eq!(na, 11680);
+        assert!(execute_xp10_garmin_command("sim/GPS/g430n1_cdi", &mut ca, &mut cs, &mut na, &mut ns, &mut gps, &mut page, &mut rng));
+        assert!(!gps);
+        assert!(execute_xp10_garmin_command("sim/GPS/g430n1_page_up", &mut ca, &mut cs, &mut na, &mut ns, &mut gps, &mut page, &mut rng));
+        assert_eq!(page, 1);
+        assert!(execute_xp10_garmin_command("sim/GPS/g430n1_zoom_in", &mut ca, &mut cs, &mut na, &mut ns, &mut gps, &mut page, &mut rng));
+        assert!((rng - 5.0).abs() < 1e-3);
+        assert!(execute_xp10_garmin_command("sim/GPS/g430n1_fpl", &mut ca, &mut cs, &mut na, &mut ns, &mut gps, &mut page, &mut rng));
+        assert_eq!(page, 2);
     }
 }

@@ -155,6 +155,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v90: Option<PathBuf>,
 
+    /// Render the v9.2.0 1:1 Live In-Cockpit 3D Garmin GNS 430/530 (4 pages, day/night/Baron B58 & live cockpit GIF)
+    #[arg(long)]
+    capture_showcase_v92: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -4942,8 +4946,40 @@ impl ApplicationHandler for OpenXPlaneApp {
                                         if let Some(audio) = self.audio.as_mut() {
                                             audio.play_switch_click();
                                         }
+                                        // 1:1 X-Plane 10 3D Cockpit Garmin GNS 430/530 & Radio Stack commands
+                                        let mut com_a = (self.gns530.com_active_mhz * 100.0).round() as i32;
+                                        let mut com_s = (self.gns530.com_stby_mhz * 100.0).round() as i32;
+                                        let mut nav_a = (self.gns530.vloc_active_mhz * 100.0).round() as i32;
+                                        let mut nav_s = (self.gns530.vloc_stby_mhz * 100.0).round() as i32;
+                                        let mut g430_page = self.datarefs.get("openxplane/g430/page").round() as u8;
+                                        let g430_handled = xpl_config::execute_xp10_garmin_command(
+                                            command,
+                                            &mut com_a,
+                                            &mut com_s,
+                                            &mut nav_a,
+                                            &mut nav_s,
+                                            &mut self.gns530.cdi_gps,
+                                            &mut g430_page,
+                                            &mut self.gns530.range_nm,
+                                        );
+                                        if g430_handled {
+                                            self.gns530.com_active_mhz = com_a as f32 / 100.0;
+                                            self.gns530.com_stby_mhz = com_s as f32 / 100.0;
+                                            self.gns530.vloc_active_mhz = nav_a as f32 / 100.0;
+                                            self.gns530.vloc_stby_mhz = nav_s as f32 / 100.0;
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/com1_frequency_hz", com_a as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", com_s as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", nav_a as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", nav_s as f32);
+                                            self.datarefs.set(
+                                                "sim/cockpit2/radios/actuators/HSI_source_select_pilot",
+                                                if self.gns530.cdi_gps { 2.0 } else { 0.0 },
+                                            );
+                                            self.datarefs.set("openxplane/g430/page", g430_page as f32);
+                                            self.datarefs.set("openxplane/g430/range_nm", self.gns530.range_nm);
+                                        }
                                         // Execute embedded XLua command handler if registered, otherwise toggle fallback
-                                        let handled = self.xlua.invoke_command(command, &mut self.datarefs);
+                                        let handled = g430_handled || self.xlua.invoke_command(command, &mut self.datarefs);
                                         if !handled {
                                             let cur = self.datarefs.get(command);
                                             let next = if cur > 0.5 { 0.0 } else { 1.0 };
@@ -11857,6 +11893,200 @@ fn capture_showcase_v90(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v90_xp10_quickflight_to_cockpit_live.gif (24 frames)");
 }
 
+/// v9.2.0 Showcase: 1:1 Live In-Cockpit 3D Garmin GNS 430/530 Avionics Engine —
+/// Day & Night Cessna 172SP 3D Cockpit close-ups, Beechcraft Baron B58 3D Cockpit (FPL page),
+/// and 24-frame live 3D cockpit GIF cycling all 4 Garmin 430 pages + COM/VLOC frequency flips!
+fn capture_showcase_v92(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v92 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v9.2 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v92"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = true;
+
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    let mut c172_eye = Vec3::new(-0.24, 0.36, 0.10);
+    if c172_path.is_file() {
+        if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+            c172_eye = c172_acf.pilot_eye_m - c172_acf.cg_m;
+            let c172_dir = c172_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c172_acf, &c172_dir);
+            app.acf.name = "Cessna 172SP Skyhawk".to_string();
+        }
+    }
+
+    let make_cockpit_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, page: u8, range_nm: f32, com_a: f32, nav_a: f32, gps: bool| {
+        let mut dr = DataRefStore::new();
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/cockpit2/engine/indicators/engine_speed_rpm[0]", 2450.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_frequency_hz", com_a);
+        dr.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", 12170.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", nav_a);
+        dr.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", 11680.0);
+        dr.set("sim/cockpit2/radios/actuators/HSI_source_select_pilot", if gps { 2.0 } else { 0.0 });
+        dr.set("sim/cockpit2/radios/indicators/nav1_hdef_dots_pilot", 0.45);
+        dr.set("openxplane/g430/page", page as f32);
+        dr.set("openxplane/g430/range_nm", range_nm);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1250.0, 420.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.14) * Quat::from_rotation_x(0.04);
+    let cam_c172 = ac_p + ac_r * (c172_eye + Vec3::new(0.18, -0.07, 0.06));
+    let tgt_c172 = ac_p + ac_r * (c172_eye + Vec3::new(0.24, -0.22, -1.10));
+
+    // 1. gfx_v92_c172_3d_cockpit_garmin_map.png (Daytime 3D Cockpit Cessna 172SP with live Garmin 430 Moving Map!)
+    let dr_map = make_cockpit_dr(212.0, 114.0, 1810.0, 3.2, -8.0, 1, 10.0, 11990.0, 11030.0, true);
+    renderer
+        .render_to_png(
+            cam_c172,
+            tgt_c172,
+            ac_p,
+            ac_r,
+            &dr_map,
+            15.6,
+            &[],
+            &out_dir.join("gfx_v92_c172_3d_cockpit_garmin_map.png"),
+        )
+        .expect("save gfx_v92_c172_3d_cockpit_garmin_map.png");
+    log::info!("Saved gfx_v92_c172_3d_cockpit_garmin_map.png");
+
+    // 2. gfx_v92_c172_3d_cockpit_garmin_night.png (Nighttime 3D Cockpit Cessna 172SP with glowing LIT Garmin 430!)
+    let dr_night = make_cockpit_dr(162.0, 108.0, 1650.0, 2.0, -4.0, 0, 10.0, 11990.0, 11030.0, true);
+    renderer
+        .render_to_png(
+            cam_c172,
+            tgt_c172,
+            ac_p,
+            ac_r,
+            &dr_night,
+            21.6,
+            &[],
+            &out_dir.join("gfx_v92_c172_3d_cockpit_garmin_night.png"),
+        )
+        .expect("save gfx_v92_c172_3d_cockpit_garmin_night.png");
+    log::info!("Saved gfx_v92_c172_3d_cockpit_garmin_night.png");
+
+    // 3. ui_v92_c172_cockpit_garmin_pages_live.gif (24 frames: cycling all 4 Garmin 430 pages + COM flip inside 3D cockpit!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let page = (f / 6) as u8;
+        let hdg = (200.0 + t * 55.0).rem_euclid(360.0);
+        let roll = -14.0 + 24.0 * (t * std::f32::consts::TAU).sin();
+        let com_a = if f % 12 < 6 { 11990.0 } else { 12170.0 };
+        let gps = f % 12 < 8;
+        let ac_f = ac_p + Vec3::new(t * 140.0, t * 25.0, -t * 240.0);
+        let r_f = Quat::from_rotation_y(0.42 - t * 0.28) * Quat::from_rotation_z(roll.to_radians()) * Quat::from_rotation_x(0.04);
+        let cam_f = ac_f + r_f * (c172_eye + Vec3::new(0.18, -0.07, 0.06));
+        let tgt_f = ac_f + r_f * (c172_eye + Vec3::new(0.24, -0.22, -1.10));
+        let dr_f = make_cockpit_dr(hdg, 112.0 + t * 8.0, 1800.0 + t * 180.0, 2.8, roll, page, 10.0, com_a, 11030.0, gps);
+        app.fdm.state.position_m = ac_f;
+        app.fdm.state.velocity_world = Vec3::new(-28.0, 2.5, -52.0);
+        app.fdm.state.pitch_deg = 2.8;
+        app.fdm.state.roll_deg = roll;
+        app.fdm.state.heading_deg = hdg;
+        app.fdm.state.mach = 0.17;
+        app.fdm.state.g_load = 1.05;
+        app.fdm.n1_pct = 84.0;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                cam_f,
+                tgt_f,
+                ac_f,
+                r_f,
+                &dr_f,
+                15.8,
+                &[],
+                &jobs,
+                &delta,
+            )
+            .expect("render ui_v92_c172_cockpit_garmin_pages_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        180,
+        &out_dir.join("ui_v92_c172_cockpit_garmin_pages_live.gif"),
+    )
+    .expect("save ui_v92_c172_cockpit_garmin_pages_live.gif");
+    log::info!("Saved ui_v92_c172_cockpit_garmin_pages_live.gif (24 frames)");
+
+    // 4. gfx_v92_baron58_3d_cockpit_garmin_fpl.png (Beechcraft Baron B58 3D Cockpit with live Garmin 430 FPL page!)
+    let b58_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Baron B58/Baron_58.acf");
+    if b58_path.is_file() {
+        if let Ok(b58_acf) = AcfAircraft::from_file(&b58_path) {
+            let b58_eye = b58_acf.pilot_eye_m - b58_acf.cg_m;
+            let b58_dir = b58_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b58_acf, &b58_dir);
+            let mut dr_b58 = make_cockpit_dr(188.0, 168.0, 2400.0, 2.2, -6.0, 2, 10.0, 11990.0, 11030.0, true);
+            dr_b58.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+            let cam_b58 = ac_p + ac_r * (b58_eye + Vec3::new(0.20, -0.06, 0.08));
+            let tgt_b58 = ac_p + ac_r * (b58_eye + Vec3::new(0.28, -0.22, -1.15));
+            renderer
+                .render_to_png(
+                    cam_b58,
+                    tgt_b58,
+                    ac_p,
+                    ac_r,
+                    &dr_b58,
+                    16.1,
+                    &[],
+                    &out_dir.join("gfx_v92_baron58_3d_cockpit_garmin_fpl.png"),
+                )
+                .expect("save gfx_v92_baron58_3d_cockpit_garmin_fpl.png");
+            log::info!("Saved gfx_v92_baron58_3d_cockpit_garmin_fpl.png");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -11885,7 +12115,12 @@ fn main() {
     let showcase_v86_dir = cli.capture_showcase_v86.clone();
     let showcase_v88_dir = cli.capture_showcase_v88.clone();
     let showcase_v90_dir = cli.capture_showcase_v90.clone();
+    let showcase_v92_dir = cli.capture_showcase_v92.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v92_dir {
+        capture_showcase_v92(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v90_dir {
         capture_showcase_v90(app, &dir);
         return;

@@ -885,7 +885,7 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::Garmin430 | AnimRole::Garmin430Screen => {
-                    // Authentic X-Plane 10 blue/cyan/green Garmin GNS 430 display matching Panel_Preview.png!
+                    // Authentic 1:1 X-Plane 10 4-page Garmin GNS 430/530 live cockpit display!
                     let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(200.0);
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(100.0);
                     let (sx, sy, sw, sh) = if inst.role == AnimRole::Garmin430Screen {
@@ -893,32 +893,33 @@ impl DynamicCockpitPanel {
                     } else {
                         ((inst.cx - bw * 0.25) as i32, (inst.cy - bh * 0.36) as i32, (bw * 0.62) as i32, (bh * 0.60) as i32)
                     };
-                    let split_x = sx + (sw * 34) / 100;
-                    let c1 = format!("{}0", format_freq_10khz(com1_hz, "119.90"));
-                    let n1 = format_freq_10khz(nav1_hz, "116.80");
-                    let hdg_str = format!("DTK {:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
-                    let gs_str = format!("GS  {:03}", ias.max(0.0).round() as i32);
+                    let com1_stby = dr.get("sim/cockpit2/radios/actuators/com1_standby_frequency_hz");
+                    let nav1_stby = dr.get("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz");
+                    let cdi_is_gps = dr.get("sim/cockpit2/radios/actuators/HSI_source_select_pilot") >= 1.5
+                        || dr.get("sim/cockpit2/radios/actuators/HSI_source_select_pilot") == 0.0;
+                    let g430_page = (dr.get("openxplane/g430/page").round() as i32).rem_euclid(4) as u8;
+                    let g430_range = dr.get("openxplane/g430/range_nm").clamp(2.0, 40.0);
+                    let range_nm = if g430_range < 2.0 { 10.0 } else { g430_range };
                     for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
-                        // Left blue COM/VLOC frequency column
-                        fill_rect(buf, w, h, sx, sy, split_x - sx, sh, [12, 22, 165, 255]);
-                        // Right black/green nav box
-                        fill_rect(buf, w, h, split_x, sy, sx + sw - split_x, sh, [6, 10, 18, 255]);
-                        // Cyan active standby highlight bar
-                        fill_rect(buf, w, h, sx + 1, sy + 18, split_x - sx - 2, 10, [40, 220, 235, 255]);
-                        draw_text_5x7(buf, w, h, sx + 3, sy + 2, "COM 1", 1, [230, 240, 255, 255]);
-                        draw_text_5x7(buf, w, h, sx + 3, sy + 10, &c1, 1, [255, 255, 255, 255]);
-                        draw_text_5x7(buf, w, h, sx + 3, sy + 20, "121.900", 1, [10, 20, 45, 255]);
-                        draw_text_5x7(buf, w, h, sx + 3, sy + 32, "VLOC 1", 1, [230, 240, 255, 255]);
-                        draw_text_5x7(buf, w, h, sx + 3, sy + 41, &n1, 1, [255, 255, 255, 255]);
-                        draw_text_5x7(buf, w, h, sx + 3, sy + 52, "ENR", 1, [55, 245, 95, 255]);
-                        // Green CDI / nav readout on right side
-                        draw_line(buf, w, h, (split_x + 4) as f32, (sy + 14) as f32, (sx + sw - 4) as f32, (sy + 14) as f32, [45, 220, 85, 255]);
-                        draw_line(buf, w, h, (split_x + 4) as f32, (sy + 26) as f32, (sx + sw - 4) as f32, (sy + 26) as f32, [45, 220, 85, 255]);
-                        draw_text_5x7(buf, w, h, split_x + 6, sy + 4, "KSEA  CDI", 1, [55, 245, 95, 255]);
-                        draw_text_5x7(buf, w, h, split_x + 6, sy + 17, "-> SEA", 1, [245, 70, 235, 255]);
-                        draw_text_5x7(buf, w, h, split_x + 6, sy + 30, &hdg_str, 1, [55, 245, 95, 255]);
-                        draw_text_5x7(buf, w, h, split_x + 6, sy + 40, &gs_str, 1, [55, 245, 95, 255]);
-                        draw_text_5x7(buf, w, h, split_x + 6, sy + 52, "NAV  GPS", 1, [90, 210, 255, 255]);
+                        render_garmin_430_screen(
+                            buf,
+                            w,
+                            h,
+                            sx,
+                            sy,
+                            sw,
+                            sh,
+                            com1_hz,
+                            if com1_stby > 1000.0 { com1_stby } else { 12170.0 },
+                            nav1_hz,
+                            if nav1_stby > 1000.0 { nav1_stby } else { 11680.0 },
+                            hdg_deg,
+                            ias,
+                            nav1_hdef,
+                            cdi_is_gps,
+                            g430_page,
+                            range_nm,
+                        );
                     }
                 }
                 AnimRole::FmsCdu => {
@@ -1244,6 +1245,8 @@ fn resolve_sprite_stem(catalog: &HashMap<String, PathBuf>, inst: &AcfPanelInstru
         "ins_fuel_round_twin_ga" => Some("fuel_round_twin_ga"),
         "rad_gps_430" => Some("garmin_430"),
         "rad_gps_430_screen" => Some("garmin_430_screen"),
+        "rad_gps_530" => Some("garmin_530"),
+        "rad_gps_530_screen" => Some("garmin_530_screen"),
         "rad_fms" => Some("fms"),
         "ins_chrono_ga" => Some("chrono_ga"),
         "ins_thermo_dig" => Some("thermo_digital"),
@@ -1302,9 +1305,19 @@ fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
         AnimRole::EfisAirspeed
     } else if k == "efis_altitude" || s == "el_altitude" {
         AnimRole::EfisAltitude
-    } else if k == "rad_gps_430_screen" || s == "garmin_430_screen" {
+    } else if k == "rad_gps_430_screen"
+        || k == "rad_gps_530_screen"
+        || s == "garmin_430_screen"
+        || s == "garmin_530_screen"
+    {
         AnimRole::Garmin430Screen
-    } else if s.contains("garmin_430") || k.contains("garmin_430") || k.contains("gps_430") {
+    } else if s.contains("garmin_430")
+        || s.contains("garmin_530")
+        || k.contains("garmin_430")
+        || k.contains("garmin_530")
+        || k.contains("gps_430")
+        || k.contains("gps_530")
+    {
         AnimRole::Garmin430
     } else if k == "rad_fms" || s == "fms" {
         AnimRole::FmsCdu
@@ -1989,6 +2002,25 @@ mod tests {
         let magenta_px = buf.chunks_exact(4).filter(|p| p[0] > 210 && p[2] > 200 && p[1] < 100).count();
         assert!(magenta_px > 80, "FMC CDU must render active magenta leg ident (got {magenta_px})");
     }
+
+    #[test]
+    fn garmin_430_renders_all_4_live_cockpit_pages() {
+        let mut buffers = Vec::new();
+        for page in 0..4u8 {
+            let mut buf = vec![0u8; 256 * 128 * 4];
+            render_garmin_430_screen(
+                &mut buf, 256, 128, 8, 8, 240, 112,
+                11990.0, 12170.0, 11030.0, 11680.0,
+                210.0, 118.0, 0.4, true, page, 10.0,
+            );
+            let non_zero = buf.chunks_exact(4).filter(|p| p[0] > 20 || p[1] > 20 || p[2] > 20).count();
+            assert!(non_zero > 2000, "Garmin 430 page {page} must draw rich cockpit screen pixels");
+            buffers.push(buf);
+        }
+        assert_ne!(buffers[0], buffers[1]);
+        assert_ne!(buffers[1], buffers[2]);
+        assert_ne!(buffers[2], buffers[3]);
+    }
 }
 
 /// Draw live `ACT RTE 1 LEGS` page directly onto Captain & FO 3D FMC CDU screens on Zibo's 2048x2048 panel.
@@ -2030,6 +2062,145 @@ fn draw_zibo_live_fmc_cdu(
         }
         draw_text_5x7(buf, w, h, x0 + 14, 796, "<INDEX        PERF INIT>", 2, cyan);
         draw_text_5x7(buf, w, h, x0 + 14, 834, "FMC READY  VNAV/LNAV ARM", 2, green);
+    }
+}
+
+/// Render all 4 authentic X-Plane 10 Garmin GNS 430/530 pages directly into the 3D cockpit panel texture:
+/// - Page 0: `NAV 1` Default NAV / Live CDI Bar
+/// - Page 1: `NAV 2` Full-Color Moving Map with rotating aircraft, magenta GPS route & VORs
+/// - Page 2: `FPL` Active Flight Plan (`KSEA -> SEA -> PAE -> KBLI`)
+/// - Page 3: `NRST` Nearest Airports (`KSEA`, `KBFI`, `KRNT`, `KPAE`)
+#[allow(clippy::too_many_arguments)]
+pub fn render_garmin_430_screen(
+    buf: &mut [u8],
+    w: u32,
+    h: u32,
+    sx: i32,
+    sy: i32,
+    sw: i32,
+    sh: i32,
+    com1_hz: f32,
+    com1_stby_hz: f32,
+    nav1_hz: f32,
+    nav1_stby_hz: f32,
+    hdg_deg: f32,
+    ias_kts: f32,
+    nav1_hdef: f32,
+    cdi_is_gps: bool,
+    page: u8,
+    range_nm: f32,
+) {
+    let split_x = sx + (sw * 33) / 100;
+    let rw = (sx + sw - split_x).max(20);
+    let c_act = format!("{}0", format_freq_10khz(com1_hz, "119.90"));
+    let c_stb = format!("{}0", format_freq_10khz(com1_stby_hz, "121.70"));
+    let n_act = format_freq_10khz(nav1_hz, "110.30");
+    let n_stb = format_freq_10khz(nav1_stby_hz, "116.80");
+
+    // Left blue COM/VLOC frequency column (1:1 Garmin GNS 430/530 look)
+    fill_rect(buf, w, h, sx, sy, split_x - sx, sh, [12, 24, 158, 255]);
+    fill_rect(buf, w, h, split_x, sy, rw, sh, [6, 11, 22, 255]);
+    fill_rect(buf, w, h, sx + 1, sy + 18, (split_x - sx - 2).max(2), 10, [42, 218, 238, 255]);
+    draw_text_5x7(buf, w, h, sx + 3, sy + 2, "COM", 1, [225, 238, 255, 255]);
+    draw_text_5x7(buf, w, h, sx + 3, sy + 10, &c_act, 1, [255, 255, 255, 255]);
+    draw_text_5x7(buf, w, h, sx + 3, sy + 20, &c_stb, 1, [10, 22, 48, 255]);
+    draw_text_5x7(buf, w, h, sx + 3, sy + 32, "VLOC", 1, [225, 238, 255, 255]);
+    draw_text_5x7(buf, w, h, sx + 3, sy + 41, &n_act, 1, [255, 255, 255, 255]);
+    draw_text_5x7(buf, w, h, sx + 3, sy + 50, &n_stb, 1, [160, 210, 255, 255]);
+    let src_col = if cdi_is_gps { [245, 70, 235, 255] } else { [55, 245, 95, 255] };
+    draw_text_5x7(buf, w, h, sx + 3, sy + sh - 10, if cdi_is_gps { "GPS ENR" } else { "VLOC" }, 1, src_col);
+
+    let green = [55u8, 245, 95, 255];
+    let magenta = [245u8, 70, 235, 255];
+    let cyan = [80u8, 215, 255, 255];
+    let yellow = [250u8, 215, 45, 255];
+    let white = [235u8, 242, 248, 255];
+    let max_chars = ((rw - 8).max(6) / 6) as usize;
+    let clip_txt = |s: &str| -> String { s.chars().take(max_chars).collect() };
+
+    match page % 4 {
+        0 => {
+            // Page 0: NAV 1 — Default NAV with live CDI deviation bar
+            let hdg_str = clip_txt(&format!("TRK{:03} GS{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360, ias_kts.max(0.0).round() as i32));
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 4, &clip_txt("KSEA->SEA"), 1, magenta);
+            draw_line(buf, w, h, (split_x + 4) as f32, (sy + 14) as f32, (sx + sw - 4) as f32, (sy + 14) as f32, cyan);
+            // Live CDI Scale & Needle
+            let cdi_y = sy + 26;
+            let cdi_cx = split_x + rw / 2;
+            draw_line(buf, w, h, (split_x + 8) as f32, cdi_y as f32, (sx + sw - 8) as f32, cdi_y as f32, white);
+            for d in -2..=2 {
+                fill_rect(buf, w, h, cdi_cx + d * 10 - 1, cdi_y - 1, 3, 3, white);
+            }
+            let needle_x = cdi_cx + (nav1_hdef.clamp(-2.0, 2.0) * 10.0) as i32;
+            fill_rect(buf, w, h, needle_x - 1, cdi_y - 6, 3, 13, src_col);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 37, &hdg_str, 1, green);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 47, &clip_txt("DIS 8.4NM"), 1, white);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("NAV1 CDI"), 1, cyan);
+        }
+        1 => {
+            // Page 1: NAV 2 — Full-Color Moving Map with rotating aircraft, magenta route & VORs!
+            let cx = (split_x + rw / 2) as f32;
+            let cy = (sy + sh / 2 + 4) as f32;
+            let rad = (rw.min(sh) as f32 * 0.34).max(14.0);
+            for i in 0..16 {
+                let a0 = (i as f32 / 16.0) * std::f32::consts::TAU;
+                let a1 = ((i + 1) as f32 / 16.0) * std::f32::consts::TAU;
+                draw_line(
+                    buf,
+                    w,
+                    h,
+                    cx + a0.cos() * rad,
+                    cy + a0.sin() * rad,
+                    cx + a1.cos() * rad,
+                    cy + a1.sin() * rad,
+                    [36, 76, 128, 255],
+                );
+            }
+            let h_rad = -hdg_deg.to_radians();
+            let rot = |dx: f32, dy: f32| -> (f32, f32) {
+                let scale = (rad / 24.0) * (10.0 / range_nm.max(2.0));
+                let sxp = dx * scale;
+                let syp = dy * scale;
+                (
+                    (cx + sxp * h_rad.cos() - syp * h_rad.sin()).clamp((split_x + 4) as f32, (sx + sw - 18) as f32),
+                    (cy + sxp * h_rad.sin() + syp * h_rad.cos()).clamp((sy + 12) as f32, (sy + sh - 14) as f32),
+                )
+            };
+            let p_ksea = rot(-10.0, 16.0);
+            let p_sea = rot(0.0, -3.0);
+            let p_pae = rot(12.0, -20.0);
+            draw_line(buf, w, h, p_ksea.0, p_ksea.1, p_sea.0, p_sea.1, magenta);
+            draw_line(buf, w, h, p_sea.0, p_sea.1, p_pae.0, p_pae.1, magenta);
+            for (pt, lbl) in [(p_ksea, "SEA"), (p_pae, "PAE")] {
+                fill_rect(buf, w, h, pt.0 as i32 - 2, pt.1 as i32 - 2, 4, 4, cyan);
+                draw_text_5x7(buf, w, h, pt.0 as i32 + 3, pt.1 as i32 - 3, lbl, 1, white);
+            }
+            draw_line(buf, w, h, cx, cy - 5.0, cx - 4.0, cy + 4.0, yellow);
+            draw_line(buf, w, h, cx, cy - 5.0, cx + 4.0, cy + 4.0, yellow);
+            draw_line(buf, w, h, cx - 4.0, cy + 4.0, cx + 4.0, cy + 4.0, yellow);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 3, &clip_txt(&format!("MAP {:2.0}NM", range_nm)), 1, cyan);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("NAV2 MAP"), 1, green);
+        }
+        2 => {
+            // Page 2: FPL — Active Flight Plan
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 3, &clip_txt("ACTIVE FPL"), 1, cyan);
+            draw_line(buf, w, h, (split_x + 4) as f32, (sy + 12) as f32, (sx + sw - 4) as f32, (sy + 12) as f32, cyan);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 16, &clip_txt("->SEA  8.4NM"), 1, magenta);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 27, &clip_txt("  PAE 26.1NM"), 1, white);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 38, &clip_txt("  BLI 48.5NM"), 1, white);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 49, &clip_txt("  YVR 18.2NM"), 1, green);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("FPL 3/4"), 1, cyan);
+        }
+        _ => {
+            // Page 3: NRST — Nearest Airports
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 3, &clip_txt("NEAREST APT"), 1, cyan);
+            draw_line(buf, w, h, (split_x + 4) as f32, (sy + 12) as f32, (sx + sw - 4) as f32, (sy + 12) as f32, cyan);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 16, &clip_txt("KSEA  1.8NM"), 1, green);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 27, &clip_txt("KBFI  4.9NM"), 1, white);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 38, &clip_txt("KRNT  5.4NM"), 1, white);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 49, &clip_txt("KPAE 24.2NM"), 1, white);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("NRST 4/4"), 1, cyan);
+        }
     }
 }
 

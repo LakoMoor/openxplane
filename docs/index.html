@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v9.0.0 &middot; RUST &middot; WGPU &middot; 148/148 TESTS PASSING</div>
+          <div class="pill">v9.2.0 &middot; RUST &middot; WGPU &middot; 150/150 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v92_baron58_3d_cockpit_garmin_fpl.png" alt="Beechcraft Baron B58 3D cockpit with live illuminated center Garmin GNS 530 rendering Active Flight Plan and COM VLOC frequencies" data-lightbox="1:1 Live 3D Cockpit Garmin GNS 530 — Baron B58 (v9.2.0) — Real rad_GPS_530_screen rendered directly onto Baron B58's 3D cockpit Panel.png showing Active Flight Plan & COM/VLOC." />
+            <figcaption>
+              <strong>3D Cockpit Garmin GNS 530 — Baron B58 (v9.2.0)</strong>
+              <span>Live <code>rad_GPS_530_screen</code> rendered onto Baron B58&rsquo;s 3D cockpit panel.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v92_c172_cockpit_garmin_pages_live.gif" alt="24-frame animated GIF inside Cessna 172SP 3D cockpit cycling all 4 Garmin GNS 430 pages with live COM flip and banking gauges" data-lightbox="Live 3D Cockpit Garmin GNS 430 Page Cycle (24-frame Metal GPU capture) — Inside Cessna 172SP 3D cockpit cycling NAV 1 CDI → NAV 2 Moving Map → FPL → NRST + COM flip." />
+            <figcaption>
+              <strong>3D Cockpit Garmin 430 Pages (GIF, v9.2.0)</strong>
+              <span>24-frame C172SP 3D cockpit cycling <code>NAV1 / MAP / FPL / NRST</code> + COM flip.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v92_c172_3d_cockpit_garmin_map.png" alt="Cessna 172SP 3D cockpit in daylight showing live Garmin GNS 430 Color Moving Map and all analog six-pack gauges" data-lightbox="Cessna 172SP 3D Cockpit — Garmin GNS 430 Moving Map (v9.2.0) — Live rotating Color Moving Map rendered onto C172SP's 3D Garmin 430 bezel + all animated 3D gauges." />
+            <figcaption>
+              <strong>C172SP 3D Cockpit Garmin Map (v9.2.0)</strong>
+              <span>Live rotating Color Moving Map inside C172SP&rsquo;s 3D Garmin 430 bezel.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v92_c172_3d_cockpit_garmin_night.png" alt="Cessna 172SP 3D cockpit at night with glowing self-illuminated LIT Garmin GNS 430, amber radio LEDs and illuminated gauges" data-lightbox="Cessna 172SP Night 3D Cockpit — Glowing LIT Garmin 430 (v9.2.0) — Self-illuminating *_LIT Garmin 430 screen, glowing amber COM/NAV radios & illuminated gauges under stars." />
+            <figcaption>
+              <strong>C172SP Night 3D Cockpit LIT Garmin (v9.2.0)</strong>
+              <span>Self-illuminating <code>*_LIT</code> Garmin 430, amber radio LEDs &amp; night gauges.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v90_xp10_quickflight_setup_1to1.png" alt="1:1 Authentic X-Plane 10 QuickFlight Setup window loading real Resources/bitmaps/qflite.png weather and time-of-day preview tiles with green Fly with these options button" data-lightbox="1:1 Authentic X-Plane 10 QuickFlight Setup (v9.0.0) — Loads real Resources/bitmaps/qflite.png weather & time-of-day tiles at runtime, authentic interface.png charcoal/emerald palette & green Fly with these options button." />
             <figcaption>
@@ -955,8 +983,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v9.0)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>148/148 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v9.2)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>150/150 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -998,7 +1026,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 148 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 150 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher
