@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-154%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-156%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| King Air C90B — Clean EHSI + Dual Garmin (`v9.8.0`) | Baron B58 Garmin GNS 530 Live Flight (GIF, `v9.8.0`) |
+| :---: | :---: |
+| ![King Air C90B Clean EHSI Dual Garmin](docs/assets/screenshots/gfx_v98_kingair_c90b_clean_ehsi_dual_garmin.png) | ![Baron B58 Garmin 530 Live Flight GIF](docs/assets/screenshots/ui_v98_baron58_garmin530_live_flight.gif) |
+| *Zero `0123456789` leak on Glass EHSI (`HSI_glass_BC`), live `KSEA→SEA→PAE` Dual Garmin & `gen_rotary`* | *24-frame Baron B58 banking flight cycling all 4 Garmin GNS 530 pages + live Turn Coordinator* |
+
+| C172SP 1:1 Turn Coord + Live FMS Garmin 430 (`v9.8.0`) | Baron B58 — Live Garmin GNS 530 Moving Map (`v9.8.0`) |
+| :---: | :---: |
+| ![C172SP Turn Coord Live FMS Route](docs/assets/screenshots/gfx_v98_c172_turn_coord_garmin_live_route.png) | ![Baron B58 Garmin 530 Moving Map](docs/assets/screenshots/gfx_v98_baron58_garmin530_moving_map.png) |
+| *Real `turn-2.png` airplane + `turn-3.png` slip ball banking + live FMS route on 3D Garmin 430* | *Center 3D Garmin GNS 530 live color Moving Map with magenta FMS route & twin-engine gauges* |
 
 | 1:1 Data-Driven C172SP Close-Up Gauges (`v9.6.0`) | Live Close-Up C172SP Gauges & Garmin 430 (GIF, `v9.6.0`) |
 | :---: | :---: |

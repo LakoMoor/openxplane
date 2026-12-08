@@ -55,6 +55,7 @@ enum AnimRole {
     EfisAltitude,
     GenLed,
     GenNeedle,
+    GenRotary,
 }
 
 struct PlacedInstrument {
@@ -250,12 +251,22 @@ impl DynamicCockpitPanel {
             }
             resolved_count += 1;
 
-            let is_gen_led = inst.kind.eq_ignore_ascii_case("gen_led") && !inst.dataref.is_empty();
-            let is_gen_needle = inst.kind.eq_ignore_ascii_case("gen_needle") && !inst.keyframes.is_empty();
+            let is_gen_led = inst.kind.eq_ignore_ascii_case("gen_led")
+                || inst.kind.eq_ignore_ascii_case("gen_rolling");
+            let is_gen_needle = inst.kind.eq_ignore_ascii_case("gen_needle");
+            let is_gen_rotary = inst.kind.eq_ignore_ascii_case("gen_rotary")
+                || inst.kind.eq_ignore_ascii_case("gen_annun")
+                || inst.kind.eq_ignore_ascii_case("gen_annunc");
+            let is_other_gen_strip = inst.kind.to_ascii_lowercase().starts_with("gen_")
+                && !is_gen_led
+                && !is_gen_needle
+                && !is_gen_rotary;
             let role = if is_gen_led {
                 AnimRole::GenLed
             } else if is_gen_needle {
                 AnimRole::GenNeedle
+            } else if is_gen_rotary {
+                AnimRole::GenRotary
             } else {
                 classify_instrument(&inst.kind, &stem)
             };
@@ -305,9 +316,11 @@ impl DynamicCockpitPanel {
 
             let base = load_layer(&catalog, &mut sprite_cache, &stem)
                 .filter(|img| !is_font_strip(img, None, false));
-            // For `gen_LED`, `-1.png` IS the digit glyph sheet we slice per character!
-            let l1 = if is_gen_led {
+            // For `gen_LED` / `gen_rolling` / `gen_rotary`, `-1.png` IS the glyph or frame strip we slice!
+            let l1 = if is_gen_led || is_gen_rotary {
                 load_layer(&catalog, &mut sprite_cache, &format!("{stem}-1"))
+            } else if is_other_gen_strip {
+                None
             } else {
                 load_layer(&catalog, &mut sprite_cache, &format!("{stem}-1"))
                     .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role))
@@ -676,22 +689,24 @@ impl DynamicCockpitPanel {
                 AnimRole::Heading | AnimRole::EfisHsi => {
                     let card_rad = -hdg_deg.to_radians();
                     let clip = Some((inst.cx, inst.cy, clip_r));
-                    if let Some(ref l1) = inst.l1 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, card_rad, 0.0, 0.0, clip);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, card_rad, 0.0, 0.0, clip, lit_tint);
-                    }
-                    if let Some(ref l2) = inst.l2 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
-                    }
-                    if let Some(ref l3) = inst.l3 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
-                    }
-                    if let Some(ref l4) = inst.l4 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
-                    }
-                    if inst.role == AnimRole::EfisHsi {
+                    if inst.role == AnimRole::Heading {
+                        if let Some(ref l1) = inst.l1 {
+                            blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, card_rad, 0.0, 0.0, clip);
+                            blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, card_rad, 0.0, 0.0, clip, lit_tint);
+                        }
+                        if let Some(ref l2) = inst.l2 {
+                            blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                            blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
+                        }
+                        if let Some(ref l3) = inst.l3 {
+                            blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                            blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
+                        }
+                        if let Some(ref l4) = inst.l4 {
+                            blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        }
+                    } else {
+                        // Glass EFIS / EHSI: clear CRT interior so raw sprite font strips (e.g. HSI_glass_BC-4.png) never bleed through
                         let hdg_str = format!("{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
                         let tx = (inst.cx - 10.0 * inst.scale) as i32;
                         let ty = (inst.cy - clip_r * 0.92) as i32;
@@ -700,6 +715,16 @@ impl DynamicCockpitPanel {
                         let bug_x = inst.cx + bug_ang.cos() * clip_r * 0.92;
                         let bug_y = (inst.cy + clip_r * 0.35) + bug_ang.sin() * clip_r * 0.92;
                         for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                            fill_rect(
+                                buf,
+                                w,
+                                h,
+                                (inst.cx - clip_r * 1.05) as i32,
+                                (inst.cy - clip_r * 1.05) as i32,
+                                (clip_r * 2.10) as i32,
+                                (clip_r * 2.10) as i32,
+                                [6, 9, 14, 255],
+                            );
                             // Green ND compass rose arc + range rings + live magenta HDG bug + KSEA/SEA waypoints
                             draw_arc(buf, w, h, inst.cx, inst.cy + clip_r * 0.35, clip_r * 0.92, -155.0, -25.0, [220, 235, 225, 255]);
                             draw_arc(buf, w, h, inst.cx, inst.cy + clip_r * 0.35, clip_r * 0.56, -150.0, -30.0, [95, 195, 125, 255]);
@@ -727,20 +752,21 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::TurnCoord => {
-                    // Authentic X-Plane 10 Turn Coordinator: l1 = turn airplane/needle, l2 = real slip ball sprite (no hardcoded square!)
+                    // Authentic X-Plane 10 Turn Coordinator: `turn-2.png` (l2) = miniature airplane, `turn-3.png` (l3) = slip ball!
                     let bank_rad = (roll_deg.clamp(-30.0, 30.0) * 0.55).to_radians();
                     let slip_px = (dr.get("sim/cockpit2/gauges/indicators/slip_deg").clamp(-8.0, 8.0) * 1.4) * inst.scale;
                     let clip = Some((inst.cx, inst.cy, clip_r * 0.90));
-                    if let Some(ref l2) = inst.l2 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, slip_px, 0.0, clip);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, slip_px, 0.0, clip, lit_tint);
-                    }
                     if let Some(ref l1) = inst.l1 {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip);
                         blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip, lit_tint);
                     }
+                    if let Some(ref l2) = inst.l2 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip, lit_tint);
+                    }
                     if let Some(ref l3) = inst.l3 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, slip_px, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, slip_px, 0.0, clip, lit_tint);
                     }
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
@@ -937,6 +963,7 @@ impl DynamicCockpitPanel {
                             cdi_is_gps,
                             g430_page,
                             range_nm,
+                            &self.nd_overlay,
                         );
                     }
                 }
@@ -998,6 +1025,31 @@ impl DynamicCockpitPanel {
                         let ang_rad = interp_keyframes(&inst.keyframes, val).to_radians();
                         blit_sprite(&mut self.frame_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang_rad, 0.0, 0.0, None);
                         blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang_rad, 0.0, 0.0, None, lit_tint);
+                    }
+                }
+                AnimRole::GenRotary => {
+                    if let Some(ref sheet) = inst.l1 {
+                        let raw_val = dr.get(&inst.dataref);
+                        let val = if raw_val.abs() < 1e-4 && !inst.dataref.is_empty() {
+                            default_panel_dataref(&inst.dataref)
+                        } else {
+                            raw_val
+                        };
+                        let num_frames = if inst.keyframes.len() >= 2 {
+                            inst.keyframes.len()
+                        } else if sheet.h > 0 && sheet.w >= sheet.h * 2 {
+                            ((sheet.w as f32 / sheet.h as f32).round() as usize).clamp(2, 16)
+                        } else {
+                            2
+                        };
+                        let idx_f = if !inst.keyframes.is_empty() {
+                            interp_keyframes(&inst.keyframes, val)
+                        } else {
+                            val
+                        };
+                        let frame_idx = (idx_f.round() as isize).clamp(0, (num_frames - 1) as isize) as usize;
+                        blit_rotary_frame(&mut self.frame_rgba, w, h, sheet, inst.cx, inst.cy, inst.scale, frame_idx, num_frames);
+                        blit_rotary_frame(&mut self.frame_lit_rgba, w, h, sheet, inst.cx, inst.cy, inst.scale, frame_idx, num_frames);
                     }
                 }
                 AnimRole::Static => {}
@@ -1315,9 +1367,19 @@ fn load_layer(
 fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
     let k = kind.to_ascii_lowercase();
     let s = stem.to_ascii_lowercase();
-    if k.contains("efis_horizon") || s == "el_horizon" {
+    if k == "gen_led" || k == "gen_rolling" {
+        AnimRole::GenLed
+    } else if k == "gen_rotary" || k == "gen_annun" || k == "gen_annunc" {
+        AnimRole::GenRotary
+    } else if k == "gen_needle" {
+        AnimRole::GenNeedle
+    } else if k.contains("efis_horizon") || s == "el_horizon" {
         AnimRole::EfisHorizon
-    } else if k.contains("efis_hsi") || s.contains("el_hsi") {
+    } else if k.contains("efis_hsi")
+        || s.contains("el_hsi")
+        || k.contains("hsi_gls")
+        || s.contains("hsi_glass")
+    {
         AnimRole::EfisHsi
     } else if k == "efis_airspeed" || s == "el_airspeed" {
         AnimRole::EfisAirspeed
@@ -2026,13 +2088,14 @@ mod tests {
 
     #[test]
     fn garmin_430_renders_all_4_live_cockpit_pages() {
+        let overlay = NdOverlay::default();
         let mut buffers = Vec::new();
         for page in 0..4u8 {
             let mut buf = vec![0u8; 256 * 128 * 4];
             render_garmin_430_screen(
                 &mut buf, 256, 128, 8, 8, 240, 112,
                 11990.0, 12170.0, 11030.0, 11680.0,
-                210.0, 118.0, 0.4, true, page, 10.0,
+                210.0, 118.0, 0.4, true, page, 10.0, &overlay,
             );
             let non_zero = buf.chunks_exact(4).filter(|p| p[0] > 20 || p[1] > 20 || p[2] > 20).count();
             assert!(non_zero > 2000, "Garmin 430 page {page} must draw rich cockpit screen pixels");
@@ -2041,6 +2104,57 @@ mod tests {
         assert_ne!(buffers[0], buffers[1]);
         assert_ne!(buffers[1], buffers[2]);
         assert_ne!(buffers[2], buffers[3]);
+    }
+
+    #[test]
+    fn gen_rotary_frame_slicer_selects_exact_frame() {
+        // 3-frame horizontal sprite strip (each frame 4x4):
+        // Frame 0 = pure Red, Frame 1 = pure Green, Frame 2 = pure Blue
+        let mut rgba = vec![0u8; 12 * 4 * 4];
+        for y in 0..4usize {
+            for x in 0..12usize {
+                let i = (y * 12 + x) * 4;
+                if x < 4 {
+                    rgba[i..i + 4].copy_from_slice(&[255, 0, 0, 255]);
+                } else if x < 8 {
+                    rgba[i..i + 4].copy_from_slice(&[0, 255, 0, 255]);
+                } else {
+                    rgba[i..i + 4].copy_from_slice(&[0, 0, 255, 255]);
+                }
+            }
+        }
+        let sheet = SpriteImage { w: 12, h: 4, rgba };
+        let mut dst = vec![0u8; 16 * 16 * 4];
+        blit_rotary_frame(&mut dst, 16, 16, &sheet, 8.0, 8.0, 1.0, 1, 3);
+        let center_idx = (8 * 16 + 8) * 4;
+        assert_eq!(dst[center_idx], 0);
+        assert_eq!(dst[center_idx + 1], 255);
+        assert_eq!(dst[center_idx + 2], 0);
+        assert_eq!(classify_instrument("gen_rotary", "gen_rotary"), AnimRole::GenRotary);
+        assert_eq!(classify_instrument("gen_rolling", "gen_rolling"), AnimRole::GenLed);
+    }
+
+    #[test]
+    fn garmin_430_renders_live_fms_route_waypoints() {
+        let mut overlay = NdOverlay::default();
+        overlay.route_pts_nm = vec![
+            (0.0, 0.0, "KSEA".to_string()),
+            (1.5, 4.2, "PAE".to_string()),
+            (-2.0, 9.8, "KPAE".to_string()),
+        ];
+        let mut buf_live = vec![0u8; 256 * 128 * 4];
+        let mut buf_empty = vec![0u8; 256 * 128 * 4];
+        render_garmin_430_screen(
+            &mut buf_live, 256, 128, 8, 8, 240, 112,
+            11990.0, 12170.0, 11030.0, 11680.0,
+            210.0, 118.0, 0.0, true, 2, 10.0, &overlay,
+        );
+        render_garmin_430_screen(
+            &mut buf_empty, 256, 128, 8, 8, 240, 112,
+            11990.0, 12170.0, 11030.0, 11680.0,
+            210.0, 118.0, 0.0, true, 2, 10.0, &NdOverlay::default(),
+        );
+        assert_ne!(buf_live, buf_empty, "Garmin FPL page must reflect live NdOverlay waypoints");
     }
 
     #[test]
@@ -2152,10 +2266,59 @@ pub fn render_transponder_3d(
     }
 }
 
+/// Blit a single discrete frame `frame_idx` out of a horizontal `num_frames` X-Plane 10 `gen_rotary` / `gen_annunc` sprite strip.
+#[allow(clippy::too_many_arguments)]
+fn blit_rotary_frame(
+    dst: &mut [u8],
+    dst_w: u32,
+    dst_h: u32,
+    sheet: &SpriteImage,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    frame_idx: usize,
+    num_frames: usize,
+) {
+    let nf = num_frames.max(1);
+    let fw = (sheet.w as usize / nf).max(1);
+    let fh = sheet.h as usize;
+    let fidx = frame_idx.min(nf - 1);
+    let sx0 = fidx * fw;
+    let out_w = (fw as f32 * scale).round().max(1.0) as i32;
+    let out_h = (fh as f32 * scale).round().max(1.0) as i32;
+    let dx0 = (cx - out_w as f32 * 0.5).round() as i32;
+    let dy0 = (cy - out_h as f32 * 0.5).round() as i32;
+    for oy in 0..out_h {
+        let dy = dy0 + oy;
+        if dy < 0 || dy >= dst_h as i32 {
+            continue;
+        }
+        let sy = ((oy as f32 / scale) as usize).min(fh - 1);
+        for ox in 0..out_w {
+            let dx = dx0 + ox;
+            if dx < 0 || dx >= dst_w as i32 {
+                continue;
+            }
+            let sx = sx0 + ((ox as f32 / scale) as usize).min(fw - 1);
+            let si = (sy * sheet.w as usize + sx) * 4;
+            let sa = sheet.rgba[si + 3] as f32 / 255.0;
+            if sa < 0.02 {
+                continue;
+            }
+            let di = (dy as usize * dst_w as usize + dx as usize) * 4;
+            for c in 0..3 {
+                dst[di + c] = (sheet.rgba[si + c] as f32 * sa + dst[di + c] as f32 * (1.0 - sa))
+                    .clamp(0.0, 255.0) as u8;
+            }
+            dst[di + 3] = 255;
+        }
+    }
+}
+
 /// Render all 4 authentic X-Plane 10 Garmin GNS 430/530 pages directly into the 3D cockpit panel texture:
 /// - Page 0: `NAV 1` Default NAV / Live CDI Bar
 /// - Page 1: `NAV 2` Full-Color Moving Map with rotating aircraft, magenta GPS route & VORs
-/// - Page 2: `FPL` Active Flight Plan (`KSEA -> SEA -> PAE -> KBLI`)
+/// - Page 2: `FPL` Active Flight Plan (`NdOverlay` real FMS waypoints or KSEA default)
 /// - Page 3: `NRST` Nearest Airports (`KSEA`, `KBFI`, `KRNT`, `KPAE`)
 #[allow(clippy::too_many_arguments)]
 pub fn render_garmin_430_screen(
@@ -2176,6 +2339,7 @@ pub fn render_garmin_430_screen(
     cdi_is_gps: bool,
     page: u8,
     range_nm: f32,
+    overlay: &NdOverlay,
 ) {
     let split_x = sx + (sw * 33) / 100;
     let rw = (sx + sw - split_x).max(20);
@@ -2269,13 +2433,27 @@ pub fn render_garmin_430_screen(
             draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("NAV2 MAP"), 1, green);
         }
         2 => {
-            // Page 2: FPL — Active Flight Plan
+            // Page 2: FPL — Live Active Flight Plan from `NdOverlay` (works at any airport / any aircraft!)
             draw_text_5x7(buf, w, h, split_x + 4, sy + 3, &clip_txt("ACTIVE FPL"), 1, cyan);
             draw_line(buf, w, h, (split_x + 4) as f32, (sy + 12) as f32, (sx + sw - 4) as f32, (sy + 12) as f32, cyan);
-            draw_text_5x7(buf, w, h, split_x + 4, sy + 16, &clip_txt("->SEA  8.4NM"), 1, magenta);
-            draw_text_5x7(buf, w, h, split_x + 4, sy + 27, &clip_txt("  PAE 26.1NM"), 1, white);
-            draw_text_5x7(buf, w, h, split_x + 4, sy + 38, &clip_txt("  BLI 48.5NM"), 1, white);
-            draw_text_5x7(buf, w, h, split_x + 4, sy + 49, &clip_txt("  YVR 18.2NM"), 1, green);
+            if !overlay.route_pts_nm.is_empty() {
+                for (i, (rx, fy, ident)) in overlay.route_pts_nm.iter().take(4).enumerate() {
+                    let dist = (rx * rx + fy * fy).sqrt();
+                    let prefix = if i == 0 { ">" } else { " " };
+                    let col = if i == 0 { magenta } else { white };
+                    let row = if rw < 78 {
+                        format!("{prefix}{:<4}{:2.0}N", ident, dist.min(99.0))
+                    } else {
+                        format!("{prefix}{:<4} {:4.1}NM", ident, dist.min(99.9))
+                    };
+                    draw_text_5x7(buf, w, h, split_x + 4, sy + 16 + i as i32 * 11, &clip_txt(&row), 1, col);
+                }
+            } else {
+                draw_text_5x7(buf, w, h, split_x + 4, sy + 16, &clip_txt("->SEA  8.4NM"), 1, magenta);
+                draw_text_5x7(buf, w, h, split_x + 4, sy + 27, &clip_txt("  PAE 26.1NM"), 1, white);
+                draw_text_5x7(buf, w, h, split_x + 4, sy + 38, &clip_txt("  BLI 48.5NM"), 1, white);
+                draw_text_5x7(buf, w, h, split_x + 4, sy + 49, &clip_txt("  YVR 18.2NM"), 1, green);
+            }
             draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("FPL 3/4"), 1, cyan);
         }
         _ => {

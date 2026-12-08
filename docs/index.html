@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v9.6.0 &middot; RUST &middot; WGPU &middot; 154/154 TESTS PASSING</div>
+          <div class="pill">v9.8.0 &middot; RUST &middot; WGPU &middot; 156/156 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v98_kingair_c90b_clean_ehsi_dual_garmin.png" alt="Beechcraft King Air C90B 3D cockpit with clean Glass EHSI showing cyan SEA and KSEA waypoints, magenta heading bug, dual live Garmin 530 and 430 and clean annunciators" data-lightbox="King Air C90B — Clean Glass EHSI + Dual Garmin (v9.8.0) — Zero 0123456789 glyph strip leak on HSI_glass_BC, universal gen_rotary/gen_annun/gen_rolling slicer & live FMS route on Dual Garmin 530 + 430." />
+            <figcaption>
+              <strong>King Air C90B Clean EHSI + Dual Garmin (v9.8.0)</strong>
+              <span>Clean Glass EHSI (<code>HSI_glass_BC</code>), <code>gen_rotary</code> &amp; Dual live FMS Garmin.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v98_baron58_garmin530_live_flight.gif" alt="24-frame animated GIF inside Beechcraft Baron B58 3D cockpit cycling all 4 Garmin GNS 530 pages while banking with live Turn Coordinator and twin engine gauges" data-lightbox="Baron B58 Garmin GNS 530 Live Flight (24-frame Metal GPU capture) — Banking twin-engine cockpit cycling all 4 Garmin GNS 530 pages (NAV1 / Moving Map / Live FMS FPL / NRST) with real turn-2.png + turn-3.png Turn Coordinator." />
+            <figcaption>
+              <strong>Baron B58 Garmin 530 Live Flight (GIF, v9.8.0)</strong>
+              <span>24-frame flight cycling 4 GNS 530 pages + live <code>turn-2/3.png</code> Turn Coord.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v98_c172_turn_coord_garmin_live_route.png" alt="Cessna 172SP 3D cockpit banking with real turn-2.png airplane and turn-3.png slip ball Turn Coordinator and live FMS route waypoints on Garmin GNS 430" data-lightbox="C172SP 1:1 Turn Coordinator + Live FMS Garmin 430 (v9.8.0) — Real turn-2.png airplane rotating with bank angle + turn-3.png slip ball + live FMS route waypoints on 3D Garmin 430." />
+            <figcaption>
+              <strong>C172SP Turn Coord + Live FMS Garmin (v9.8.0)</strong>
+              <span>Real <code>turn-2.png</code> + <code>turn-3.png</code> bank/slip &amp; live FMS route on 3D GNS 430.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v98_baron58_garmin530_moving_map.png" alt="Beechcraft Baron B58 3D cockpit showing center Garmin GNS 530 color Moving Map with magenta FMS route, cyan compass ring and twin-engine gauges" data-lightbox="Baron B58 — Live Garmin GNS 530 Moving Map (v9.8.0) — Center 3D Garmin GNS 530 color Moving Map with live magenta FMS route, cyan compass ring, live Turn Coordinator & twin-engine gauges." />
+            <figcaption>
+              <strong>Baron B58 Garmin GNS 530 Map (v9.8.0)</strong>
+              <span>Live color Moving Map with magenta FMS route inside Baron B58&rsquo;s 3D GNS 530.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/gfx_v96_c172_closeup_gauges_fixed.png" alt="Close-up of Cessna 172SP 3D cockpit left gauges showing clean 15C and 15:11 Clock OAT, Fuel EGT Oil dials, live 114 kt Airspeed needle and Turn Coordinator" data-lightbox="1:1 Data-Driven C172SP Close-Up Gauges (v9.6.0) — Real -2.png Airspeed needle at 114 kt, clean separated Clock/OAT (15C / 15:11), real sprite Fuel/EGT/Oil needles & clean Turn Coordinator." />
             <figcaption>

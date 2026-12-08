@@ -167,6 +167,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v96: Option<PathBuf>,
 
+    /// Render the v9.8.0 Universal gen_rotary/gen_rolling, 1:1 Turn Coordinator & Live FMS Route on 3D Garmin 430/530
+    #[arg(long)]
+    capture_showcase_v98: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -12512,6 +12516,202 @@ fn capture_showcase_v96(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// v9.8.0 Showcase: Clean King Air C90B EHSI + Dual Garmin (zero raw 0123456789 glyph strip leak),
+/// C172SP 1:1 Turn Coordinator (`turn-2.png` + `turn-3.png`) & live FMS route on 3D Garmin 430,
+/// and Baron B58 live Garmin GNS 530 Moving Map + 24-frame 4-page flight GIF.
+fn capture_showcase_v98(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v98 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v9.8 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v98"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    renderer.set_nd_overlay(NdOverlay {
+        route_pts_nm: vec![
+            (0.0, 0.0, "KSEA".to_string()),
+            (1.4, 3.8, "SEA".to_string()),
+            (-1.2, 8.6, "PAE".to_string()),
+            (2.2, 14.5, "KPAE".to_string()),
+        ],
+        traffic_nm: vec![(-3.2, 5.4, 12), (4.1, 7.8, -5)],
+        range_nm: 10.0,
+    });
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, rpm: f32, page: u8| {
+        let mut dr = DataRefStore::new();
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/cockpit2/engine/indicators/engine_speed_rpm[0]", rpm);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+        dr.set("sim/weather/temperature_ambient_c", 15.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_frequency_hz", 11990.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", 12170.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", 11030.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", 11680.0);
+        dr.set("sim/cockpit2/radios/actuators/HSI_source_select_pilot", 2.0);
+        dr.set("sim/cockpit/radios/transponder_code", 1200.0);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr.set("sim/cockpit/radios/transponder_id", 1.0);
+        dr.set("openxplane/g430/page", page as f32);
+        dr.set("openxplane/g430/range_nm", 10.0);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1250.0, 420.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.10) * Quat::from_rotation_x(0.04);
+
+    // 1. gfx_v98_kingair_c90b_clean_ehsi_dual_garmin.png (King Air C90B clean EHSI + Dual Garmin 530/430, zero 0123456789 leak!)
+    let c90_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/KingAir C90B/KingAirC90B.acf");
+    if c90_path.is_file() {
+        if let Ok(c90_acf) = AcfAircraft::from_file(&c90_path) {
+            let c90_eye = c90_acf.pilot_eye_m - c90_acf.cg_m;
+            let c90_dir = c90_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c90_acf, &c90_dir);
+            let dr_c90 = make_dr(208.0, 186.0, 3200.0, 3.0, -8.0, 1900.0, 2);
+            let cam_c90 = ac_p + ac_r * (c90_eye + Vec3::new(0.24, -0.05, 0.14));
+            let tgt_c90 = ac_p + ac_r * (c90_eye + Vec3::new(0.30, -0.24, -1.15));
+            renderer
+                .render_to_png(
+                    cam_c90,
+                    tgt_c90,
+                    ac_p,
+                    ac_r,
+                    &dr_c90,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v98_kingair_c90b_clean_ehsi_dual_garmin.png"),
+                )
+                .expect("save gfx_v98_kingair_c90b_clean_ehsi_dual_garmin.png");
+            log::info!("Saved gfx_v98_kingair_c90b_clean_ehsi_dual_garmin.png");
+        }
+    }
+
+    // 2. gfx_v98_c172_turn_coord_garmin_live_route.png (C172SP banking Turn Coordinator + Garmin 430 Live FMS Route FPL!)
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if c172_path.is_file() {
+        if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+            let c172_eye = c172_acf.pilot_eye_m - c172_acf.cg_m;
+            let c172_dir = c172_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c172_acf, &c172_dir);
+            let dr_c172 = make_dr(212.0, 114.0, 1810.0, 3.2, -16.0, 2450.0, 2);
+            let cam_c172 = ac_p + ac_r * (c172_eye + Vec3::new(0.16, -0.07, 0.05));
+            let tgt_c172 = ac_p + ac_r * (c172_eye + Vec3::new(0.22, -0.22, -1.10));
+            renderer
+                .render_to_png(
+                    cam_c172,
+                    tgt_c172,
+                    ac_p,
+                    ac_r,
+                    &dr_c172,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v98_c172_turn_coord_garmin_live_route.png"),
+                )
+                .expect("save gfx_v98_c172_turn_coord_garmin_live_route.png");
+            log::info!("Saved gfx_v98_c172_turn_coord_garmin_live_route.png");
+        }
+    }
+
+    // 3. gfx_v98_baron58_garmin530_moving_map.png + 4. ui_v98_baron58_garmin530_live_flight.gif (Baron B58!)
+    let b58_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Baron B58/Baron_58.acf");
+    if b58_path.is_file() {
+        if let Ok(b58_acf) = AcfAircraft::from_file(&b58_path) {
+            let b58_eye = b58_acf.pilot_eye_m - b58_acf.cg_m;
+            let b58_dir = b58_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b58_acf, &b58_dir);
+            let dr_b58 = make_dr(188.0, 168.0, 2400.0, 2.2, -12.0, 2400.0, 1);
+            let cam_b58 = ac_p + ac_r * (b58_eye + Vec3::new(0.20, -0.06, 0.08));
+            let tgt_b58 = ac_p + ac_r * (b58_eye + Vec3::new(0.28, -0.22, -1.15));
+            renderer
+                .render_to_png(
+                    cam_b58,
+                    tgt_b58,
+                    ac_p,
+                    ac_r,
+                    &dr_b58,
+                    16.1,
+                    &[],
+                    &out_dir.join("gfx_v98_baron58_garmin530_moving_map.png"),
+                )
+                .expect("save gfx_v98_baron58_garmin530_moving_map.png");
+            log::info!("Saved gfx_v98_baron58_garmin530_moving_map.png");
+
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                let ias = 128.0 + t * 48.0;
+                let roll = -16.0 + 32.0 * (t * std::f32::consts::TAU).sin();
+                let hdg = (182.0 + t * 38.0).rem_euclid(360.0);
+                let ac_f = ac_p + Vec3::new(t * 140.0, t * 30.0, -t * 260.0);
+                let r_f = Quat::from_rotation_y(0.42 - t * 0.18)
+                    * Quat::from_rotation_z(roll.to_radians())
+                    * Quat::from_rotation_x(0.04);
+                let cam_f = ac_f + r_f * (b58_eye + Vec3::new(0.20, -0.06, 0.08));
+                let tgt_f = ac_f + r_f * (b58_eye + Vec3::new(0.28, -0.22, -1.15));
+                let dr_f = make_dr(hdg, ias, 2200.0 + t * 400.0, 2.5, roll, 2350.0 + t * 180.0, (f / 6) as u8);
+                let rgba = renderer
+                    .render_to_rgba(cam_f, tgt_f, ac_f, r_f, &dr_f, 16.1, &[])
+                    .expect("render ui_v98_baron58_garmin530_live_flight frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                110,
+                &out_dir.join("ui_v98_baron58_garmin530_live_flight.gif"),
+            )
+            .expect("save ui_v98_baron58_garmin530_live_flight.gif");
+            log::info!("Saved ui_v98_baron58_garmin530_live_flight.gif (24 frames)");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -12543,7 +12743,12 @@ fn main() {
     let showcase_v92_dir = cli.capture_showcase_v92.clone();
     let showcase_v94_dir = cli.capture_showcase_v94.clone();
     let showcase_v96_dir = cli.capture_showcase_v96.clone();
+    let showcase_v98_dir = cli.capture_showcase_v98.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v98_dir {
+        capture_showcase_v98(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v96_dir {
         capture_showcase_v96(app, &dir);
         return;

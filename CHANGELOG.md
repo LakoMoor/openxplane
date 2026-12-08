@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [9.8.0] - 2026-12-08 (Universal `gen_rotary`/`gen_annun`/`gen_rolling`, Clean Glass EHSI, 1:1 `turn-2/3.png` Turn Coordinator & Live FMS Route on 3D Garmin 430/530 — 156/156 Tests)
+
+### Fixed & Added
+- **Universal Generic Instrument & Glass EHSI Engine (`xpl-render/src/panel.rs`)**:
+  - Added `AnimRole::GenRotary` + `blit_rotary_frame(...)` discrete sprite-strip slicer supporting `gen_rotary`, `gen_annun`, and `gen_annunc`, plus routed `gen_rolling` to `AnimRole::GenLed` and suppressed raw `-1.png` font/strip bakes for generic instruments.
+  - Classified X-Plane 10's glass HSI (`ins_HSI_gls_BC` / `HSI_glass_BC`) as `AnimRole::EfisHsi` with clean CRT interior clearing — completely eliminating the `0123456789` font-sheet (`HSI_glass_BC-4.png`) bleed on King Air C90B and any third-party glass-HSI aircraft.
+  - Upgraded `AnimRole::TurnCoord` to rotate the real `turn-2.png` (`l2`) miniature airplane by `bank_rad` and shift the real `turn-3.png` (`l3`) slip ball horizontally by `slip_px`.
+  - Connected `render_garmin_430_screen` directly to `&self.nd_overlay` (`NdOverlay::route_pts_nm`) so both 3D **Garmin GNS 430** and **Garmin GNS 530** display live FMS waypoints (`KSEA → SEA → PAE → KPAE`) on Page 2 (`FPL`) with compact formatting for narrow bezels (+2 unit tests `gen_rotary_frame_slicer_selects_exact_frame` & `garmin_430_renders_live_fms_route_waypoints` — **156/156 workspace tests passing!**).
+- **Metal GPU Multi-Aircraft Showcase (`--capture-showcase-v98`)**:
+  - Captured and published `gfx_v98_kingair_c90b_clean_ehsi_dual_garmin.png`, `gfx_v98_c172_turn_coord_garmin_live_route.png`, `gfx_v98_baron58_garmin530_moving_map.png`, and `ui_v98_baron58_garmin530_live_flight.gif`.
+
 ## [9.6.0] - 2026-12-08 (Universal 1:1 Data-Driven X-Plane 10 Cockpit, `.txt` Pivots, Transponder/Autopilot/Systems Command Registry & Dual-Garmin King Air C90B — 154/154 Tests)
 
 ### Fixed & Added
