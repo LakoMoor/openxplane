@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-140%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-142%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 Pop-Out Boeing 737/747 FMC / CDU (`v8.4.0`) | KC-130 Hercules Storm & 3D Lightning (GIF, `v8.4.0`) |
+| :---: | :---: |
+| ![Pop-Out Boeing FMC CDU](docs/assets/screenshots/ui_v84_boeing_fmc_cdu_popout.png) | ![KC-130 Hercules Storm Lightning GIF](docs/assets/screenshots/ui_v84_c130_storm_lightning_live.gif) |
+| *`ACT RTE 1 LEGS`, LSK `1L–6L/1R–6R`, mode keys & lit green `EXEC` over Zibo 737-800X* | *24-frame KC-130 Hercules with refueling drogue banking through flashing 3D lightning + HUD* |
+
+| KC-130 Hercules & 3D Forked Lightning (`v8.4.0`) | Zibo Boeing 737-800X Twilight Climb (`v8.4.0`) |
+| :---: | :---: |
+| ![KC-130 Hercules Puget Sound Storm](docs/assets/screenshots/gfx_v84_c130_hercules_puget_storm.png) | ![Zibo B737-800X Twilight Climb](docs/assets/screenshots/gfx_v84_b738_zibo_night_ksea_climb.png) |
+| *Lockheed KC-130 (`C-130.acf`) + refueling drogue amid forked 3D cloud-to-ground lightning* | *Zibo Boeing 737-800X climbing into starry Puget Sound dusk with port/starboard nav spill* |
 
 | 1:1 Pop-Out Garmin GNS 530 Avionics Bezel (`v8.2.0`) | Saab JA-37 Viggen Live 3D Wingtip Vortices (GIF, `v8.2.0`) |
 | :---: | :---: |
@@ -302,7 +312,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v8.2.0` — 140/140 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v8.4.0` — 142/142 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -369,7 +379,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 140 workspace unit & integration tests
+# Run all 142 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

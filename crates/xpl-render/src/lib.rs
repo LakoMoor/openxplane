@@ -4962,6 +4962,55 @@ pub fn append_wingtip_vortex_spirals(
     }
 }
 
+/// Append a forked 3D cloud-to-ground lightning bolt (electric-white core + violet-blue plasma branches)
+/// for X-Plane 10/11 thunderstorm scenes.
+pub fn append_lightning_bolt_3d(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    top: Vec3,
+    ground_y: f32,
+    seed: u32,
+) {
+    let segs = 14usize;
+    let core_col = [0.96, 0.98, 1.0, 1.0];
+    let halo_col = [0.58, 0.72, 1.0, 0.92];
+    let mut cur = top;
+    let mut state = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    let mut next_rand = || -> f32 {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((state >> 16) as f32 / 32768.0) - 1.0
+    };
+
+    for i in 1..=segs {
+        let t = i as f32 / segs as f32;
+        let y = top.y + (ground_y - top.y) * t;
+        let jitter = if i == segs { 0.0 } else { 42.0 * (1.0 - 0.35 * t) };
+        let next = Vec3::new(
+            cur.x + next_rand() * jitter,
+            y,
+            cur.z + next_rand() * jitter,
+        );
+        lines.push((cur, next, core_col));
+        // Secondary offset halo filament for crisp visibility at distance
+        let off = Vec3::new(3.2, 0.0, 2.2);
+        lines.push((cur + off, next + off, halo_col));
+        // Forked side branches on 3 mid-altitude nodes
+        if i == 4 || i == 7 || i == 10 {
+            let mut b0 = next;
+            let b_dir_x = if i % 2 == 0 { 1.0 } else { -1.0 };
+            for step in 1..=3 {
+                let b1 = Vec3::new(
+                    b0.x + b_dir_x * (38.0 + step as f32 * 14.0),
+                    b0.y - 48.0,
+                    b0.z + next_rand() * 28.0,
+                );
+                lines.push((b0, b1, halo_col));
+                b0 = b1;
+            }
+        }
+        cur = next;
+    }
+}
+
 /// Append an animated flapping 3D V-wing bird flock (gulls/geese hazard near KSEA / Puget Sound).
 pub fn append_bird_flock_mesh(
     verts: &mut Vec<Vertex>,
@@ -6034,5 +6083,15 @@ mod particle_tests {
         // Trail extends aft (+Z) and sinks under downwash (-Y)
         assert!(lines[35].1.z > 40.0);
         assert!(lines[35].1.y < -1.5);
+    }
+
+    #[test]
+    fn lightning_bolt_3d_reaches_ground_with_branches() {
+        let mut lines = Vec::new();
+        append_lightning_bolt_3d(&mut lines, Vec3::new(0.0, 1200.0, -800.0), 0.0, 42);
+        // 14 core + 14 halo + 3 branches * 3 = 37 segments
+        assert_eq!(lines.len(), 37);
+        let min_y = lines.iter().map(|l| l.1.y).fold(f32::INFINITY, f32::min);
+        assert!(min_y <= 0.1, "Lightning bolt must reach ground_y (got {min_y})");
     }
 }

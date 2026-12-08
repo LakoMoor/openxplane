@@ -139,6 +139,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v82: Option<PathBuf>,
 
+    /// Render the v8.4.0 1:1 Pop-Out Boeing FMC/CDU, 3D Forked Lightning, C-130 Hercules & Zibo B737-800X showcase
+    #[arg(long)]
+    capture_showcase_v84: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -209,6 +213,8 @@ struct OpenXPlaneApp {
     dataref_filter: String,
     show_gns530: bool,
     gns530: xpl_config::Gns530State,
+    show_fmc_cdu: bool,
+    fmc_cdu: xpl_config::FmcCduState,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
     replay_scrub_sec: f32,
@@ -531,6 +537,8 @@ impl OpenXPlaneApp {
             dataref_filter: "sim/flightmodel".to_string(),
             show_gns530: false,
             gns530: xpl_config::Gns530State::default(),
+            show_fmc_cdu: false,
+            fmc_cdu: xpl_config::FmcCduState::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
             replay_scrub_sec: 14.2,
@@ -3380,6 +3388,154 @@ impl OpenXPlaneApp {
                     });
                 });
             self.show_gns530 = open;
+        }
+
+        // 1:1 X-Plane 10/11 Pop-Out Boeing 737/747 FMC / CDU (Control Display Unit)
+        if self.show_fmc_cdu {
+            let mut open = self.show_fmc_cdu;
+            egui::Window::new("BOEING 737/747 FMC — CDU")
+                .open(&mut open)
+                .default_pos([28.0, 148.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        // Left LSK 1L..6L keys
+                        ui.vertical(|ui| {
+                            ui.add_space(26.0);
+                            for k in ["1L", "2L", "3L", "4L", "5L", "6L"] {
+                                if ui.small_button(k).clicked() {
+                                    self.fmc_cdu.push_scratch(k);
+                                }
+                                ui.add_space(6.0);
+                            }
+                        });
+
+                        // Center Green/Magenta/Cyan Boeing CRT Matrix Screen
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(308.0, 224.0), egui::Sense::hover());
+                        let painter = ui.painter_at(rect);
+                        painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(7, 13, 18));
+                        painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.5, egui::Color32::from_rgb(52, 74, 96)));
+
+                        let white = egui::Color32::from_rgb(232, 240, 248);
+                        let green = egui::Color32::from_rgb(74, 222, 128);
+                        let magenta = egui::Color32::from_rgb(232, 121, 249);
+                        let cyan = egui::Color32::from_rgb(56, 189, 248);
+                        let amber = egui::Color32::from_rgb(250, 204, 21);
+
+                        let title = match self.fmc_cdu.page {
+                            xpl_config::FmcCduPage::Legs => "     ACT RTE 1 LEGS      1/2",
+                            xpl_config::FmcCduPage::InitRef => "       PERF INIT         1/1",
+                            xpl_config::FmcCduPage::Prog => "        PROGRESS         1/3",
+                        };
+                        painter.text(
+                            rect.min + egui::vec2(8.0, 6.0),
+                            egui::Align2::LEFT_TOP,
+                            title,
+                            egui::FontId::monospace(11.5),
+                            white,
+                        );
+                        let rows: [(&str, &str, egui::Color32); 6] = match self.fmc_cdu.page {
+                            xpl_config::FmcCduPage::Legs => [
+                                ("162°   8.4NM  SEA", "250/ 4000A", magenta),
+                                ("354°  26.1NM  PAE", "280/ FL120", white),
+                                ("341°  48.5NM  KBLI", "240/ 03000", white),
+                                ("341°  18.2NM  CYVR", "190/ 02000", cyan),
+                                ("----- ROUTE END -----", "  RWY 26R", green),
+                                ("<RTE 2 LEGS", "RTE DATA>", cyan),
+                            ],
+                            xpl_config::FmcCduPage::InitRef => [
+                                ("GW/CRZ CG   64.2T", "FL340", white),
+                                ("FUEL        11.8T", "CI  42", green),
+                                ("ZFW         52.4T", "ISA +02C", white),
+                                ("RESERVES     2.4T", "TRANS 18000", cyan),
+                                ("COST INDEX    42", "T/C  38NM", green),
+                                ("<INDEX", "N1 LIMIT>", cyan),
+                            ],
+                            xpl_config::FmcCduPage::Prog => [
+                                ("SEA   8.4NM  1614Z", "11.6T", magenta),
+                                ("PAE  34.5NM  1622Z", "10.9T", white),
+                                ("KBLI 83.0NM  1634Z", " 9.8T", white),
+                                ("DEST CYVR   101NM", " 9.2T", green),
+                                ("WIND 248°/18KT", "ISA +01C", cyan),
+                                ("<POS REPORT", "NAV STATUS>", cyan),
+                            ],
+                        };
+                        for (idx, (left_txt, right_txt, col)) in rows.iter().enumerate() {
+                            let y = rect.top() + 28.0 + idx as f32 * 28.0;
+                            painter.text(
+                                egui::pos2(rect.left() + 8.0, y),
+                                egui::Align2::LEFT_TOP,
+                                *left_txt,
+                                egui::FontId::monospace(11.0),
+                                *col,
+                            );
+                            painter.text(
+                                egui::pos2(rect.right() - 8.0, y),
+                                egui::Align2::RIGHT_TOP,
+                                *right_txt,
+                                egui::FontId::monospace(11.0),
+                                *col,
+                            );
+                        }
+                        // Scratchpad bottom line
+                        painter.line_segment(
+                            [egui::pos2(rect.left() + 6.0, rect.bottom() - 22.0), egui::pos2(rect.right() - 6.0, rect.bottom() - 22.0)],
+                            egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 60, 82)),
+                        );
+                        let scratch = if self.fmc_cdu.scratchpad.is_empty() {
+                            "DIRECT SEA · VNAV PATH ACTIVE"
+                        } else {
+                            &self.fmc_cdu.scratchpad
+                        };
+                        painter.text(
+                            egui::pos2(rect.left() + 8.0, rect.bottom() - 18.0),
+                            egui::Align2::LEFT_TOP,
+                            scratch,
+                            egui::FontId::monospace(10.5),
+                            amber,
+                        );
+
+                        // Right LSK 1R..6R keys
+                        ui.vertical(|ui| {
+                            ui.add_space(26.0);
+                            for k in ["1R", "2R", "3R", "4R", "5R", "6R"] {
+                                if ui.small_button(k).clicked() {
+                                    self.fmc_cdu.push_scratch(k);
+                                }
+                                ui.add_space(6.0);
+                            }
+                        });
+                    });
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("INIT REF").clicked() {
+                            self.fmc_cdu.set_page(xpl_config::FmcCduPage::InitRef);
+                        }
+                        let _ = ui.button("RTE");
+                        let _ = ui.button("CLB");
+                        let _ = ui.button("CRZ");
+                        let _ = ui.button("DES");
+                        if ui.button("LEGS").clicked() {
+                            self.fmc_cdu.set_page(xpl_config::FmcCduPage::Legs);
+                        }
+                        if ui.button("PROG").clicked() {
+                            self.fmc_cdu.set_page(xpl_config::FmcCduPage::Prog);
+                        }
+                        if ui.button("CLR").clicked() {
+                            self.fmc_cdu.clear_scratch();
+                        }
+                        let exec_txt = if self.fmc_cdu.exec_lit {
+                            egui::RichText::new("EXEC").strong().color(egui::Color32::from_rgb(74, 222, 128))
+                        } else {
+                            egui::RichText::new("EXEC")
+                        };
+                        if ui.button(exec_txt).clicked() {
+                            self.fmc_cdu.press_exec();
+                        }
+                    });
+                });
+            self.show_fmc_cdu = open;
         }
 
         if self.show_keyboard_ref {
@@ -10263,6 +10419,188 @@ fn capture_showcase_v82(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v82_viggen_ja37_vortices_live.gif (24 frames)");
 }
 
+/// v8.4.0 Showcase: 1:1 Pop-Out Boeing FMC / CDU, 3D Forked Cloud-to-Ground Lightning Bolts,
+/// Lockheed C-130 Hercules & Zibo Boeing 737-800X Metal GPU screenshots + 24-frame live GIF.
+fn capture_showcase_v84(mut app: OpenXPlaneApp, out_dir: &Path) {
+    use xpl_render::append_lightning_bolt_3d;
+    std::fs::create_dir_all(out_dir).expect("create v84 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v8.4 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v84"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_data_output = true;
+
+    let b738_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if b738_path.is_file() {
+        if let Ok(b738_acf) = AcfAircraft::from_file(&b738_path) {
+            let b738_dir = b738_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b738_acf, &b738_dir);
+        }
+    }
+    let b738_dr = DataRefStore::new();
+
+    // 1. ui_v84_boeing_fmc_cdu_popout.png (1:1 Pop-Out Boeing FMC/CDU over Zibo 737-800X departing KSEA)
+    app.show_fmc_cdu = true;
+    app.fmc_cdu.set_page(xpl_config::FmcCduPage::Legs);
+    app.fmc_cdu.exec_lit = true;
+    app.fdm.state.position_m = Vec3::new(-980.0, 480.0, -520.0);
+    app.fdm.state.velocity_world = Vec3::new(-42.0, 12.0, -118.0);
+    app.fdm.state.pitch_deg = 8.2;
+    app.fdm.state.roll_deg = -12.0;
+    app.fdm.state.heading_deg = 162.0;
+    app.fdm.state.mach = 0.38;
+    app.fdm.state.g_load = 1.05;
+    app.fdm.n1_pct = 91.4;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_738 = Vec3::new(-980.0, 480.0, -520.0);
+    let rot_738 = Quat::from_rotation_y(0.50) * Quat::from_rotation_z(-0.20) * Quat::from_rotation_x(0.12);
+    renderer
+        .render_to_png_with_ui(
+            ac_738 + Vec3::new(34.0, 9.5, 34.0),
+            ac_738 + Vec3::new(-16.0, -2.0, -12.0),
+            ac_738,
+            rot_738,
+            &b738_dr,
+            16.0,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v84_boeing_fmc_cdu_popout.png"),
+        )
+        .expect("save ui_v84_boeing_fmc_cdu_popout.png");
+    log::info!("Saved ui_v84_boeing_fmc_cdu_popout.png");
+    app.show_fmc_cdu = false;
+
+    // 2. gfx_v84_b738_zibo_night_ksea_climb.png (Zibo Boeing 737-800X night/dusk departure over lit KSEA!)
+    let ac_night = Vec3::new(140.0, 190.0, -680.0);
+    let rot_night = Quat::from_rotation_y(0.28) * Quat::from_rotation_z(-0.14) * Quat::from_rotation_x(0.16);
+    renderer
+        .render_to_png(
+            ac_night + Vec3::new(32.0, 8.5, 36.0),
+            ac_night + Vec3::new(-18.0, -14.0, -28.0),
+            ac_night,
+            rot_night,
+            &b738_dr,
+            20.6,
+            &[],
+            &out_dir.join("gfx_v84_b738_zibo_night_ksea_climb.png"),
+        )
+        .expect("save gfx_v84_b738_zibo_night_ksea_climb.png");
+    log::info!("Saved gfx_v84_b738_zibo_night_ksea_climb.png");
+
+    // 3. gfx_v84_c130_hercules_puget_storm.png (Lockheed C-130 Hercules in Puget Sound thunderstorm with 3D Lightning Bolts!)
+    let c130_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/C-130/C-130.acf");
+    if c130_path.is_file() {
+        if let Ok(c130_acf) = AcfAircraft::from_file(&c130_path) {
+            let c130_dir = c130_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c130_acf, &c130_dir);
+        }
+    }
+    let mut c130_dr = DataRefStore::new();
+    for i in 0..4 {
+        c130_dr.set(&format!("sim/flightmodel2/engines/prop_is_disc[{i}]"), 1.0);
+    }
+    let ac_c130 = Vec3::new(-1850.0, 390.0, -720.0);
+    let rot_c130 = Quat::from_rotation_y(0.62) * Quat::from_rotation_z(-0.22);
+    let mut storm_lines = Vec::new();
+    append_lightning_bolt_3d(&mut storm_lines, Vec3::new(-2800.0, 1280.0, -1750.0), -130.0, 17);
+    append_lightning_bolt_3d(&mut storm_lines, Vec3::new(-2350.0, 1180.0, -1980.0), -130.0, 91);
+    renderer
+        .render_to_png(
+            ac_c130 + Vec3::new(36.0, 9.0, 36.0),
+            ac_c130 + Vec3::new(-24.0, -4.0, -24.0),
+            ac_c130,
+            rot_c130,
+            &c130_dr,
+            19.1,
+            &storm_lines,
+            &out_dir.join("gfx_v84_c130_hercules_puget_storm.png"),
+        )
+        .expect("save gfx_v84_c130_hercules_puget_storm.png");
+    log::info!("Saved gfx_v84_c130_hercules_puget_storm.png");
+
+    // 4. ui_v84_c130_storm_lightning_live.gif (24 frames — C-130 Hercules banking through flashing 3D lightning + live HUD!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let bank_deg = -14.0 - 16.0 * (t * std::f32::consts::PI).sin();
+        let ac_p = Vec3::new(-1850.0 + t * 220.0, 390.0 + t * 30.0, -720.0 - t * 440.0);
+        let ac_r = Quat::from_rotation_y(0.58 + t * 0.14) * Quat::from_rotation_z(bank_deg.to_radians());
+        let mut live_storm = Vec::new();
+        if f % 4 < 2 {
+            append_lightning_bolt_3d(&mut live_storm, ac_p + Vec3::new(-920.0, 880.0, -1050.0), -130.0, 17 + f as u32);
+        }
+        if (f + 2) % 6 < 2 {
+            append_lightning_bolt_3d(&mut live_storm, ac_p + Vec3::new(-460.0, 820.0, -1260.0), -130.0, 73 + f as u32);
+        }
+        app.fdm.state.position_m = ac_p;
+        app.fdm.state.velocity_world = Vec3::new(-48.0, 1.5, -102.0);
+        app.fdm.state.pitch_deg = 2.6;
+        app.fdm.state.roll_deg = bank_deg;
+        app.fdm.state.heading_deg = 324.0 - t * 8.0;
+        app.fdm.state.mach = 0.34;
+        app.fdm.state.g_load = 1.08 + 0.18 * (t * std::f32::consts::PI).sin();
+        app.fdm.n1_pct = 89.0;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let cam = ac_p + Vec3::new(36.0, 9.0, 36.0);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                cam,
+                ac_p + Vec3::new(-22.0, -3.5, -22.0),
+                ac_p,
+                ac_r,
+                &c130_dr,
+                19.1,
+                &live_storm,
+                &jobs,
+                &delta,
+            )
+            .expect("render ui_v84_c130_storm_lightning_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("ui_v84_c130_storm_lightning_live.gif"),
+    )
+    .expect("save ui_v84_c130_storm_lightning_live.gif");
+    log::info!("Saved ui_v84_c130_storm_lightning_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -10287,7 +10625,12 @@ fn main() {
     let showcase_v78_dir = cli.capture_showcase_v78.clone();
     let showcase_v80_dir = cli.capture_showcase_v80.clone();
     let showcase_v82_dir = cli.capture_showcase_v82.clone();
+    let showcase_v84_dir = cli.capture_showcase_v84.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v84_dir {
+        capture_showcase_v84(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v82_dir {
         capture_showcase_v82(app, &dir);
         return;

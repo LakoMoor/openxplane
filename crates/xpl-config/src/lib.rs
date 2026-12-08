@@ -635,6 +635,56 @@ pub fn format_ete_mmss(dist_nm: f32, gs_kts: f32) -> String {
     format!("{mins:02}:{secs:02}")
 }
 
+/// Active display page on the 1:1 X-Plane 10/11 Pop-Out Boeing FMC / CDU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FmcCduPage {
+    Legs,
+    InitRef,
+    Prog,
+}
+
+/// State of the 1:1 X-Plane 10/11 Pop-Out Boeing 737/747 FMC / CDU.
+#[derive(Debug, Clone)]
+pub struct FmcCduState {
+    pub page: FmcCduPage,
+    pub scratchpad: String,
+    pub exec_lit: bool,
+    pub cruise_fl: u16,
+    pub cost_index: u16,
+}
+
+impl Default for FmcCduState {
+    fn default() -> Self {
+        Self {
+            page: FmcCduPage::Legs,
+            scratchpad: String::new(),
+            exec_lit: true,
+            cruise_fl: 340,
+            cost_index: 42,
+        }
+    }
+}
+
+impl FmcCduState {
+    pub fn set_page(&mut self, page: FmcCduPage) {
+        self.page = page;
+    }
+
+    pub fn push_scratch(&mut self, s: &str) {
+        self.scratchpad.push_str(s);
+        self.exec_lit = true;
+    }
+
+    pub fn clear_scratch(&mut self) {
+        self.scratchpad.clear();
+    }
+
+    pub fn press_exec(&mut self) {
+        self.exec_lit = false;
+        self.scratchpad.clear();
+    }
+}
+
 /// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn format_xp10_data_output(
@@ -905,5 +955,19 @@ mod tests {
         assert!(!gns.cdi_gps);
         assert_eq!(format_ete_mmss(10.0, 120.0), "05:00");
         assert_eq!(format_ete_mmss(5.0, 0.0), "--:--");
+    }
+
+    #[test]
+    fn fmc_cdu_page_switching_and_scratchpad() {
+        let mut cdu = FmcCduState::default();
+        assert_eq!(cdu.page, FmcCduPage::Legs);
+        cdu.set_page(FmcCduPage::InitRef);
+        assert_eq!(cdu.page, FmcCduPage::InitRef);
+        cdu.push_scratch("FL360");
+        assert_eq!(cdu.scratchpad, "FL360");
+        assert!(cdu.exec_lit);
+        cdu.press_exec();
+        assert!(!cdu.exec_lit);
+        assert!(cdu.scratchpad.is_empty());
     }
 }

@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v8.2.0 &middot; RUST &middot; WGPU &middot; 140/140 TESTS PASSING</div>
+          <div class="pill">v8.4.0 &middot; RUST &middot; WGPU &middot; 142/142 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v84_boeing_fmc_cdu_popout.png" alt="1:1 X-Plane 10/11 Pop-Out Boeing 737/747 FMC CDU with ACT RTE 1 LEGS, LSK keys and lit green EXEC over Zibo Boeing 737-800X" data-lightbox="1:1 Pop-Out Boeing 737/747 FMC / CDU (v8.4.0) — Interactive ACT RTE 1 LEGS, LSK 1L-6L/1R-6R keys, INIT REF/PROG pages, scratchpad & glowing green EXEC over Zibo 737-800X." />
+            <figcaption>
+              <strong>1:1 Pop-Out Boeing FMC / CDU (v8.4.0)</strong>
+              <span><code>ACT RTE 1 LEGS</code>, LSK keys, scratchpad &amp; lit green <code>EXEC</code> over Zibo 737.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v84_c130_storm_lightning_live.gif" alt="24-frame animated GIF of Lockheed KC-130 Hercules banking through flashing forked 3D lightning bolts over Puget Sound with live HUD" data-lightbox="KC-130 Hercules Storm & 3D Lightning (24-frame Metal GPU capture) — Lockheed KC-130 with trailing refueling drogue banking through flashing forked 3D lightning bolts + live HUD." />
+            <figcaption>
+              <strong>KC-130 Storm &amp; 3D Lightning (GIF, v8.4.0)</strong>
+              <span>24-frame KC-130 banking through flashing forked 3D lightning bolts + HUD.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v84_c130_hercules_puget_storm.png" alt="Lockheed KC-130 Hercules with trailing aerial refueling drogue flying through twilight Puget Sound thunderstorm with forked 3D lightning" data-lightbox="Lockheed KC-130 Hercules in Puget Sound Storm (v8.4.0) — Deployed wingtip refueling hose & drogue basket amid glowing forked 3D cloud-to-ground lightning bolts." />
+            <figcaption>
+              <strong>KC-130 &amp; 3D Forked Lightning (v8.4.0)</strong>
+              <span>KC-130 Hercules + refueling drogue amid forked 3D cloud-to-ground lightning.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v84_b738_zibo_night_ksea_climb.png" alt="Zibo Boeing 737-800X climbing into starry Puget Sound dusk with port red and starboard green navigation light spill" data-lightbox="Zibo Boeing 737-800X Twilight Departure (v8.4.0) — Climbing out over Puget Sound into starry dusk with dynamic port/starboard wingtip nav-light spill." />
+            <figcaption>
+              <strong>Zibo B737-800X Twilight Climb (v8.4.0)</strong>
+              <span>Climbing into starry Puget Sound dusk with port/starboard nav-light spill.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v82_gns530_popout_avionics.png" alt="1:1 X-Plane 10/11 Pop-Out Garmin GNS 530 GPS NAV COM avionics bezel over Stinson L-5 Sentinel and Puget Sound" data-lightbox="1:1 Pop-Out Garmin GNS 530 Avionics Bezel (v8.2.0) — Live COM/VLOC swap, magenta KSEA→SEA→PAE moving map, DTK/DIS/GS/ETE telemetry, CDI bar & tactile bezel buttons over Stinson L-5." />
             <figcaption>
@@ -843,8 +871,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.2)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>140/140 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.4)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>142/142 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -886,7 +914,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 140 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 142 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

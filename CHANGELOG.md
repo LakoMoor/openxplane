@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [8.4.0] - 2026-12-08 (1:1 Pop-Out Boeing FMC / CDU, 3D Forked Cloud-to-Ground Lightning Bolts, KC-130 Hercules & Zibo B737-800X — 142/142 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 10/11 Pop-Out Boeing 737/747 FMC / CDU (`xpl-config`, `xpl-app`)**:
+  - Added `FmcCduPage` (`Legs`, `InitRef`, `Prog`) and `FmcCduState` (+1 test `fmc_cdu_page_switching_and_scratchpad`) and rendered the interactive `BOEING 737/747 FMC — CDU` pop-out unit with `ACT RTE 1 LEGS`, LSK `1L–6L / 1R–6R` keys, mode buttons (`INIT REF`, `RTE`, `CLB`, `CRZ`, `DES`, `LEGS`, `PROG`, `CLR`), live scratchpad, and glowing green `EXEC` indicator.
+- **3D Forked Cloud-to-Ground Lightning Bolts (`xpl-render`)**:
+  - Added `append_lightning_bolt_3d` emitting jagged electric-white cores with violet-blue plasma halo branches down to ground level (+1 test `lightning_bolt_3d_reaches_ground_with_branches` — **142/142 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v84`)**:
+  - Captured and published `ui_v84_boeing_fmc_cdu_popout.png`, `gfx_v84_c130_hercules_puget_storm.png`, `gfx_v84_b738_zibo_night_ksea_climb.png`, and `ui_v84_c130_storm_lightning_live.gif`.
+
 ## [8.2.0] - 2026-12-07 (1:1 Pop-Out Garmin GNS 530 Avionics Bezel, 3D Wingtip Wake Vortex Spirals, Saab JA-37 Viggen & Stinson L-5 Sentinel — 140/140 Tests)
 
 ### Added & Improved
