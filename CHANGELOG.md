@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [8.6.0] - 2026-12-08 (1:1 Pop-Out Garmin G1000 PFD, 3D Thermal Updraft Columns, ASK-21 Glider & F-22A Raptor — 144/144 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 11 Pop-Out Garmin G1000 Primary Flight Display (`xpl-config`, `xpl-app`)**:
+  - Added `G1000PfdState` (`step_heading`, `step_altitude`, `altitude_capture_armed`, +1 test `g1000_pfd_heading_wrap_and_alt_capture`) and rendered the live `GARMIN G1000 — PRIMARY FLIGHT DISPLAY (PFD)` pop-out window with tilting artificial horizon, pitch ladder, magenta Flight Director V-bars, rolling IAS/ALT tapes, 360° HSI compass rose, top `NAV1 / AP YD FD / COM1` banner, and bottom softkeys.
+- **3D Rising Thermal Updraft Columns for Glider Soaring (`xpl-render`)**:
+  - Added `append_thermal_updraft_column_3d` emitting 6 rising golden-amber thermal rings and 2 helical updraft streamlines (+1 test `thermal_updraft_column_3d_rises_to_cloud_base` — **144/144 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v86`)**:
+  - Captured and published `ui_v86_g1000_pfd_glass_cockpit.png`, `ui_v86_g1000_pfd_banking_live.gif`, `gfx_v86_ask21_glider_thermal_column.png`, and `gfx_v86_fa22_raptor_puget_sunset.png`.
+
 ## [8.4.0] - 2026-12-08 (1:1 Pop-Out Boeing FMC / CDU, 3D Forked Cloud-to-Ground Lightning Bolts, KC-130 Hercules & Zibo B737-800X — 142/142 Tests)
 
 ### Added & Improved

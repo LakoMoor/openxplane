@@ -143,6 +143,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v84: Option<PathBuf>,
 
+    /// Render the v8.6.0 1:1 Pop-Out Garmin G1000 PFD, 3D Thermal Updrafts, ASK-21 Glider & F-22A Raptor showcase
+    #[arg(long)]
+    capture_showcase_v86: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -215,6 +219,8 @@ struct OpenXPlaneApp {
     gns530: xpl_config::Gns530State,
     show_fmc_cdu: bool,
     fmc_cdu: xpl_config::FmcCduState,
+    show_g1000_pfd: bool,
+    g1000_pfd: xpl_config::G1000PfdState,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
     replay_scrub_sec: f32,
@@ -539,6 +545,8 @@ impl OpenXPlaneApp {
             gns530: xpl_config::Gns530State::default(),
             show_fmc_cdu: false,
             fmc_cdu: xpl_config::FmcCduState::default(),
+            show_g1000_pfd: false,
+            g1000_pfd: xpl_config::G1000PfdState::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
             replay_scrub_sec: 14.2,
@@ -3536,6 +3544,195 @@ impl OpenXPlaneApp {
                     });
                 });
             self.show_fmc_cdu = open;
+        }
+
+        // 1:1 X-Plane 11 Pop-Out Garmin G1000 Primary Flight Display (PFD)
+        if self.show_g1000_pfd {
+            let mut open = self.show_g1000_pfd;
+            egui::Window::new("GARMIN G1000 — PRIMARY FLIGHT DISPLAY (PFD)")
+                .open(&mut open)
+                .default_pos([28.0, 148.0])
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(520.0, 320.0), egui::Sense::hover());
+                    let painter = ui.painter_at(rect);
+
+                    // Top Avionics Banner (NAV1 / AP-FD / COM1)
+                    let top_h = 26.0;
+                    let sky_rect = egui::Rect::from_min_max(
+                        egui::pos2(rect.left(), rect.top() + top_h),
+                        rect.max,
+                    );
+
+                    // Tilting Synthetic Vision Blue-Sky / Brown-Earth Horizon
+                    let center = egui::pos2(rect.center().x, rect.top() + top_h + 108.0);
+                    let bank = (-s.roll_deg).to_radians();
+                    let pitch_px = s.pitch_deg.clamp(-25.0, 25.0) * 3.0;
+                    let h_dir = egui::vec2(bank.cos(), bank.sin());
+                    let v_dir = egui::vec2(-bank.sin(), bank.cos());
+                    let h_origin = center + v_dir * pitch_px;
+                    let span = 620.0;
+
+                    painter.rect_filled(sky_rect, 2.0, egui::Color32::from_rgb(28, 108, 198));
+                    let ground_poly = vec![
+                        h_origin - h_dir * span,
+                        h_origin + h_dir * span,
+                        h_origin + h_dir * span + v_dir * span,
+                        h_origin - h_dir * span + v_dir * span,
+                    ];
+                    painter.add(egui::Shape::convex_polygon(
+                        ground_poly,
+                        egui::Color32::from_rgb(112, 74, 34),
+                        egui::Stroke::NONE,
+                    ));
+                    // Crisp white horizon line & pitch ladder
+                    painter.line_segment(
+                        [h_origin - h_dir * 240.0, h_origin + h_dir * 240.0],
+                        egui::Stroke::new(2.0, egui::Color32::WHITE),
+                    );
+                    for deg in [-10_i32, 10, 20] {
+                        let p_c = h_origin - v_dir * (deg as f32 * 3.0);
+                        painter.line_segment(
+                            [p_c - h_dir * 32.0, p_c + h_dir * 32.0],
+                            egui::Stroke::new(1.4, egui::Color32::WHITE),
+                        );
+                    }
+                    // Magenta Flight Director V-bars + Yellow Aircraft Chevron
+                    if self.g1000_pfd.fd_engaged {
+                        let fd_c = center - egui::vec2(0.0, 5.0);
+                        painter.add(egui::Shape::line(
+                            vec![fd_c + egui::vec2(-38.0, 12.0), fd_c, fd_c + egui::vec2(38.0, 12.0)],
+                            egui::Stroke::new(2.6, egui::Color32::from_rgb(232, 80, 245)),
+                        ));
+                    }
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            center + egui::vec2(0.0, -2.0),
+                            center + egui::vec2(-28.0, 12.0),
+                            center + egui::vec2(-10.0, 10.0),
+                        ],
+                        egui::Color32::from_rgb(250, 204, 21),
+                        egui::Stroke::NONE,
+                    ));
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            center + egui::vec2(0.0, -2.0),
+                            center + egui::vec2(28.0, 12.0),
+                            center + egui::vec2(10.0, 10.0),
+                        ],
+                        egui::Color32::from_rgb(250, 204, 21),
+                        egui::Stroke::NONE,
+                    ));
+
+                    // Left Airspeed Tape (IAS)
+                    let ias_kts = (s.velocity_world.length() * 1.943_844).max(96.0);
+                    let ias_rect = egui::Rect::from_min_size(
+                        egui::pos2(rect.left() + 14.0, rect.top() + top_h + 18.0),
+                        egui::vec2(64.0, 178.0),
+                    );
+                    painter.rect_filled(ias_rect, 2.0, egui::Color32::from_rgba_unmultiplied(10, 16, 26, 210));
+                    painter.rect_stroke(ias_rect, 2.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(160, 178, 198)));
+                    let base_ias = (ias_kts / 10.0).round() as i32 * 10;
+                    for step in -3..=3 {
+                        let v = (base_ias + step * 10).max(0);
+                        let y = ias_rect.center().y - (v as f32 - ias_kts) * 2.4;
+                        if y > ias_rect.top() + 8.0 && y < ias_rect.bottom() - 8.0 {
+                            painter.text(
+                                egui::pos2(ias_rect.right() - 10.0, y),
+                                egui::Align2::RIGHT_CENTER,
+                                format!("{v}"),
+                                egui::FontId::monospace(10.5),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                    }
+                    let ias_box = egui::Rect::from_center_size(ias_rect.center(), egui::vec2(58.0, 24.0));
+                    painter.rect_filled(ias_box, 2.0, egui::Color32::BLACK);
+                    painter.rect_stroke(ias_box, 2.0, egui::Stroke::new(1.2, egui::Color32::WHITE));
+                    painter.text(ias_box.center(), egui::Align2::CENTER_CENTER, format!("{ias_kts:3.0}"), egui::FontId::monospace(13.5), egui::Color32::WHITE);
+                    painter.text(
+                        egui::pos2(ias_rect.left() + 4.0, ias_rect.bottom() + 4.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("TAS {:3.0}KT", ias_kts * 1.04),
+                        egui::FontId::monospace(9.5),
+                        egui::Color32::WHITE,
+                    );
+
+                    // Right Altitude Tape (ALT) + VSI
+                    let alt_rect = egui::Rect::from_min_size(
+                        egui::pos2(rect.right() - 92.0, rect.top() + top_h + 18.0),
+                        egui::vec2(76.0, 178.0),
+                    );
+                    painter.rect_filled(alt_rect, 2.0, egui::Color32::from_rgba_unmultiplied(10, 16, 26, 210));
+                    painter.rect_stroke(alt_rect, 2.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(160, 178, 198)));
+                    let base_alt = (alt_msl_ft / 200.0).round() as i32 * 200;
+                    for step in -3..=3 {
+                        let v = (base_alt + step * 200).max(0);
+                        let y = alt_rect.center().y - (v as f32 - alt_msl_ft) * 0.14;
+                        if y > alt_rect.top() + 8.0 && y < alt_rect.bottom() - 8.0 {
+                            painter.text(
+                                egui::pos2(alt_rect.left() + 10.0, y),
+                                egui::Align2::LEFT_CENTER,
+                                format!("{v}"),
+                                egui::FontId::monospace(10.0),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                    }
+                    let alt_box = egui::Rect::from_center_size(alt_rect.center(), egui::vec2(70.0, 24.0));
+                    painter.rect_filled(alt_box, 2.0, egui::Color32::BLACK);
+                    painter.rect_stroke(alt_box, 2.0, egui::Stroke::new(1.2, egui::Color32::WHITE));
+                    painter.text(alt_box.center(), egui::Align2::CENTER_CENTER, format!("{alt_msl_ft:5.0}"), egui::FontId::monospace(13.0), egui::Color32::WHITE);
+                    painter.text(
+                        egui::pos2(alt_rect.left() + 4.0, alt_rect.bottom() + 4.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("{:.2} IN", self.g1000_pfd.baro_inhg),
+                        egui::FontId::monospace(9.5),
+                        egui::Color32::from_rgb(56, 189, 248),
+                    );
+
+                    // Bottom-Center 360° HSI Compass Rose
+                    let hsi_c = egui::pos2(rect.center().x, rect.bottom() - 62.0);
+                    let hsi_r = 52.0;
+                    painter.circle_filled(hsi_c, hsi_r, egui::Color32::from_rgba_unmultiplied(8, 14, 24, 225));
+                    painter.circle_stroke(hsi_c, hsi_r, egui::Stroke::new(1.4, egui::Color32::from_rgb(160, 180, 200)));
+                    let hdg_rad = s.heading_deg.to_radians();
+                    for (deg, lbl) in [(0.0_f32, "N"), (90.0, "E"), (180.0, "S"), (270.0, "W")] {
+                        let a = deg.to_radians() - hdg_rad - std::f32::consts::FRAC_PI_2;
+                        let pt = hsi_c + egui::vec2(a.cos(), a.sin()) * (hsi_r - 12.0);
+                        painter.text(pt, egui::Align2::CENTER_CENTER, lbl, egui::FontId::monospace(10.5), egui::Color32::WHITE);
+                    }
+                    // Magenta GPS Course Needle
+                    let crs_a = self.g1000_pfd.selected_hdg_deg.to_radians() - hdg_rad - std::f32::consts::FRAC_PI_2;
+                    let crs_v = egui::vec2(crs_a.cos(), crs_a.sin());
+                    painter.line_segment(
+                        [hsi_c - crs_v * (hsi_r - 16.0), hsi_c + crs_v * (hsi_r - 16.0)],
+                        egui::Stroke::new(2.2, egui::Color32::from_rgb(232, 80, 245)),
+                    );
+                    painter.text(
+                        egui::pos2(hsi_c.x, hsi_c.y - hsi_r - 10.0),
+                        egui::Align2::CENTER_CENTER,
+                        format!("{:03.0}°", s.heading_deg.rem_euclid(360.0)),
+                        egui::FontId::monospace(11.5),
+                        egui::Color32::from_rgb(56, 189, 248),
+                    );
+
+                    // Top Banner bar painted last so it cleanly clips horizon top
+                    let top_bar = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), top_h));
+                    painter.rect_filled(top_bar, 2.0, egui::Color32::from_rgb(10, 16, 26));
+                    painter.text(top_bar.min + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, "NAV1 110.30", egui::FontId::monospace(10.5), egui::Color32::from_rgb(74, 222, 128));
+                    painter.text(top_bar.center(), egui::Align2::CENTER_CENTER, "GPS   AP  YD  FD   HDG   ALT 3500", egui::FontId::monospace(10.5), egui::Color32::from_rgb(74, 222, 128));
+                    painter.text(egui::pos2(top_bar.right() - 8.0, top_bar.top() + 6.0), egui::Align2::RIGHT_TOP, "COM1 119.90", egui::FontId::monospace(10.5), egui::Color32::from_rgb(56, 189, 248));
+                    painter.rect_stroke(rect, 3.0, egui::Stroke::new(1.5, egui::Color32::from_rgb(56, 86, 122)));
+
+                    // Bottom G1000 Softkey Strip
+                    ui.horizontal(|ui| {
+                        for k in ["INSET", "PFD", "OBS", "CDI", "DME", "XPDR", "IDENT", "TMR", "NRST", "ALERTS"] {
+                            let _ = ui.small_button(k);
+                        }
+                    });
+                });
+            self.show_g1000_pfd = open;
         }
 
         if self.show_keyboard_ref {
@@ -10601,6 +10798,195 @@ fn capture_showcase_v84(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v84_c130_storm_lightning_live.gif (24 frames)");
 }
 
+/// v8.6.0 Showcase: 1:1 Pop-Out Garmin G1000 PFD, 3D Thermal Updraft Columns for ASK-21 Glider soaring,
+/// F-22A Raptor sunset showcase & 24-frame live banking Garmin G1000 PFD GIF.
+fn capture_showcase_v86(mut app: OpenXPlaneApp, out_dir: &Path) {
+    use xpl_render::{append_thermal_updraft_column_3d, append_wingtip_vortex_spirals};
+    std::fs::create_dir_all(out_dir).expect("create v86 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v8.6 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v86"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_data_output = true;
+
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if c172_path.is_file() {
+        if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+            let c172_dir = c172_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c172_acf, &c172_dir);
+        }
+    }
+    let mut c172_dr = DataRefStore::new();
+    c172_dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+
+    // 1. ui_v86_g1000_pfd_glass_cockpit.png (1:1 Garmin G1000 PFD over Cessna 172SP & Puget Sound)
+    app.show_g1000_pfd = true;
+    app.fdm.state.position_m = Vec3::new(-1550.0, 420.0, -520.0);
+    app.fdm.state.velocity_world = Vec3::new(-28.0, 3.5, -52.0);
+    app.fdm.state.pitch_deg = 4.6;
+    app.fdm.state.roll_deg = -14.5;
+    app.fdm.state.heading_deg = 214.0;
+    app.fdm.state.mach = 0.17;
+    app.fdm.state.g_load = 1.06;
+    app.fdm.n1_pct = 82.0;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    let ac_c172 = Vec3::new(-1550.0, 420.0, -520.0);
+    let rot_c172 = Quat::from_rotation_y(0.56) * Quat::from_rotation_z(-0.25) * Quat::from_rotation_x(0.08);
+    renderer
+        .render_to_png_with_ui(
+            ac_c172 + Vec3::new(14.0, 4.0, 14.5),
+            ac_c172 + Vec3::new(-10.0, -2.0, -8.0),
+            ac_c172,
+            rot_c172,
+            &c172_dr,
+            15.6,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v86_g1000_pfd_glass_cockpit.png"),
+        )
+        .expect("save ui_v86_g1000_pfd_glass_cockpit.png");
+    log::info!("Saved ui_v86_g1000_pfd_glass_cockpit.png");
+
+    // 2. ui_v86_g1000_pfd_banking_live.gif (24 frames — Live banking Garmin G1000 PFD + Cessna 172SP!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let roll = -22.0 + 44.0 * (t * std::f32::consts::TAU).sin();
+        let pitch = 3.5 + 4.5 * (t * std::f32::consts::PI).sin();
+        let hdg = (205.0 + t * 48.0).rem_euclid(360.0);
+        let ac_p = Vec3::new(-1550.0 + t * 140.0, 420.0 + t * 65.0, -520.0 - t * 280.0);
+        let ac_r = Quat::from_rotation_y(0.56 - t * 0.25)
+            * Quat::from_rotation_z(roll.to_radians())
+            * Quat::from_rotation_x(pitch.to_radians());
+        app.fdm.state.position_m = ac_p;
+        app.fdm.state.velocity_world = Vec3::new(-28.0, 3.8, -54.0);
+        app.fdm.state.pitch_deg = pitch;
+        app.fdm.state.roll_deg = roll;
+        app.fdm.state.heading_deg = hdg;
+        app.fdm.state.mach = 0.18;
+        app.fdm.state.g_load = 1.05 + 0.22 * roll.abs() / 44.0;
+        app.fdm.n1_pct = 84.0;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let cam = ac_p + Vec3::new(14.0, 4.0, 14.5);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                cam,
+                ac_p + Vec3::new(-10.0, -2.0, -8.0),
+                ac_p,
+                ac_r,
+                &c172_dr,
+                15.6,
+                &[],
+                &jobs,
+                &delta,
+            )
+            .expect("render ui_v86_g1000_pfd_banking_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        85,
+        &out_dir.join("ui_v86_g1000_pfd_banking_live.gif"),
+    )
+    .expect("save ui_v86_g1000_pfd_banking_live.gif");
+    log::info!("Saved ui_v86_g1000_pfd_banking_live.gif (24 frames)");
+    app.show_g1000_pfd = false;
+
+    // 3. gfx_v86_ask21_glider_thermal_column.png (ASK-21 Glider soaring inside a golden 3D Thermal Updraft Column!)
+    let ask_path = app.xplane_dir.join("Aircraft/Gliders/ASK21/ASK21.acf");
+    if ask_path.is_file() {
+        if let Ok(ask_acf) = AcfAircraft::from_file(&ask_path) {
+            let ask_dir = ask_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&ask_acf, &ask_dir);
+        }
+    }
+    let ask_dr = DataRefStore::new();
+    let ac_ask = Vec3::new(-1900.0, 460.0, -780.0);
+    let rot_ask = Quat::from_rotation_y(0.65) * Quat::from_rotation_z(-0.42);
+    let mut thermal_lines = Vec::new();
+    append_thermal_updraft_column_3d(&mut thermal_lines, Vec3::new(-1935.0, 180.0, -810.0), 480.0, 44.0, 0.35);
+    renderer
+        .render_to_png(
+            ac_ask + Vec3::new(22.0, 6.5, 22.0),
+            ac_ask + Vec3::new(-12.0, -2.0, -12.0),
+            ac_ask,
+            rot_ask,
+            &ask_dr,
+            16.2,
+            &thermal_lines,
+            &out_dir.join("gfx_v86_ask21_glider_thermal_column.png"),
+        )
+        .expect("save gfx_v86_ask21_glider_thermal_column.png");
+    log::info!("Saved gfx_v86_ask21_glider_thermal_column.png");
+
+    // 4. gfx_v86_fa22_raptor_puget_sunset.png (F-22A Raptor pulling a sunset afterburner turn with wingtip vortices!)
+    let f22_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/FA-22 Raptor/FA-22A.acf");
+    if f22_path.is_file() {
+        if let Ok(f22_acf) = AcfAircraft::from_file(&f22_path) {
+            let f22_dir = f22_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f22_acf, &f22_dir);
+        }
+    }
+    let f22_dr = DataRefStore::new();
+    let ac_f22 = Vec3::new(-2050.0, 410.0, -860.0);
+    let rot_f22 = Quat::from_rotation_y(0.55) * Quat::from_rotation_z(-0.46) * Quat::from_rotation_x(0.10);
+    let fwd_f22 = rot_f22 * Vec3::NEG_Z;
+    let right_f22 = rot_f22 * Vec3::X;
+    renderer.particles.items.clear();
+    renderer.particles.spawn_rocket_mach_diamonds(ac_f22 - fwd_f22 * 7.8 - right_f22 * 0.85, fwd_f22);
+    renderer.particles.spawn_rocket_mach_diamonds(ac_f22 - fwd_f22 * 7.8 + right_f22 * 0.85, fwd_f22);
+    let mut f22_vortices = Vec::new();
+    append_wingtip_vortex_spirals(&mut f22_vortices, ac_f22, rot_f22, 13.5, 44.0, 0.3);
+    renderer
+        .render_to_png(
+            ac_f22 + Vec3::new(16.5, 5.2, 17.5),
+            ac_f22 + Vec3::new(-3.0, -0.8, -3.0),
+            ac_f22,
+            rot_f22,
+            &f22_dr,
+            17.6,
+            &f22_vortices,
+            &out_dir.join("gfx_v86_fa22_raptor_puget_sunset.png"),
+        )
+        .expect("save gfx_v86_fa22_raptor_puget_sunset.png");
+    log::info!("Saved gfx_v86_fa22_raptor_puget_sunset.png");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -10626,7 +11012,12 @@ fn main() {
     let showcase_v80_dir = cli.capture_showcase_v80.clone();
     let showcase_v82_dir = cli.capture_showcase_v82.clone();
     let showcase_v84_dir = cli.capture_showcase_v84.clone();
+    let showcase_v86_dir = cli.capture_showcase_v86.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v86_dir {
+        capture_showcase_v86(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v84_dir {
         capture_showcase_v84(app, &dir);
         return;

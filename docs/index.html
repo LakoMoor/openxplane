@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v8.4.0 &middot; RUST &middot; WGPU &middot; 142/142 TESTS PASSING</div>
+          <div class="pill">v8.6.0 &middot; RUST &middot; WGPU &middot; 144/144 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v86_g1000_pfd_glass_cockpit.png" alt="1:1 X-Plane 11 Pop-Out Garmin G1000 Primary Flight Display PFD with tilting attitude horizon, IAS and ALT tapes and 360 degree HSI over Cessna 172SP" data-lightbox="1:1 Pop-Out Garmin G1000 PFD (v8.6.0) — Tilting attitude horizon, magenta Flight Director, rolling IAS/ALT tapes, 360° HSI compass rose, AP/FD banner & softkeys over Cessna 172SP." />
+            <figcaption>
+              <strong>1:1 Pop-Out Garmin G1000 PFD (v8.6.0)</strong>
+              <span>Tilting horizon, Flight Director, rolling IAS/ALT tapes, 360&deg; HSI &amp; softkeys.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v86_g1000_pfd_banking_live.gif" alt="24-frame animated GIF of Garmin G1000 PFD live tilting attitude horizon, scrolling airspeed and altitude tapes and rotating HSI alongside banking Cessna 172SP" data-lightbox="Live Banking Garmin G1000 PFD (24-frame Metal GPU capture) — Real-time tilting artificial horizon, scrolling IAS/ALT tapes & rotating 360° HSI compass rose alongside Cessna 172SP." />
+            <figcaption>
+              <strong>Live Garmin G1000 PFD Banking (GIF, v8.6.0)</strong>
+              <span>24-frame real-time animated G1000 PFD horizon, rolling tapes &amp; rotating HSI.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v86_ask21_glider_thermal_column.png" alt="Schleicher ASK-21 glider banking inside golden 3D rising thermal updraft rings and helical streamlines over Puget Sound" data-lightbox="ASK-21 Glider + 3D Thermal Updraft Column (v8.6.0) — Schleicher ASK-21 soaring inside golden-amber 3D rising thermal updraft rings & helical streamlines over PNW hills." />
+            <figcaption>
+              <strong>ASK-21 &amp; 3D Thermal Updrafts (v8.6.0)</strong>
+              <span>Schleicher ASK-21 soaring inside golden 3D rising thermal updraft rings.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v86_fa22_raptor_puget_sunset.png" alt="Lockheed Martin F-22A Raptor stealth fighter banking at golden sunset over Puget Sound with twin Mach diamonds and 3D wingtip vortices" data-lightbox="F-22A Raptor Sunset Turn & Vortices (v8.6.0) — Lockheed Martin F-22A Raptor pulling a golden-hour stealth bank with twin Mach diamonds & counter-rotating 3D wingtip vortices." />
+            <figcaption>
+              <strong>F-22A Raptor Sunset &amp; Vortices (v8.6.0)</strong>
+              <span>Golden-hour stealth bank with twin Mach diamonds &amp; 3D wingtip vortices.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v84_boeing_fmc_cdu_popout.png" alt="1:1 X-Plane 10/11 Pop-Out Boeing 737/747 FMC CDU with ACT RTE 1 LEGS, LSK keys and lit green EXEC over Zibo Boeing 737-800X" data-lightbox="1:1 Pop-Out Boeing 737/747 FMC / CDU (v8.4.0) — Interactive ACT RTE 1 LEGS, LSK 1L-6L/1R-6R keys, INIT REF/PROG pages, scratchpad & glowing green EXEC over Zibo 737-800X." />
             <figcaption>
@@ -871,8 +899,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.4)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>142/142 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.6)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>144/144 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -914,7 +942,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 142 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 144 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

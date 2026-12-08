@@ -5011,6 +5011,53 @@ pub fn append_lightning_bolt_3d(
     }
 }
 
+/// Append a glowing golden-amber 3D Rising Thermal Updraft Column (6 rising rings + 2 helical updraft streamlines)
+/// for X-Plane 10/11 ASK-21 glider thermal soaring visualization.
+pub fn append_thermal_updraft_column_3d(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    base: Vec3,
+    height_m: f32,
+    radius_m: f32,
+    time_sec: f32,
+) {
+    let ring_count = 6usize;
+    let ring_segs = 18usize;
+    let ring_col = [1.0, 0.78, 0.22, 0.82];
+    let spiral_col = [1.0, 0.56, 0.16, 0.90];
+
+    for r in 0..ring_count {
+        let phase = ((r as f32 / ring_count as f32) + time_sec * 0.14).fract();
+        let y = base.y + phase * height_m;
+        let rad = radius_m * (0.78 + 0.35 * phase);
+        let fade = (1.0 - (phase - 0.5).abs() * 1.4).clamp(0.3, 1.0);
+        let col = [ring_col[0], ring_col[1], ring_col[2], ring_col[3] * fade];
+        for s in 0..ring_segs {
+            let a0 = (s as f32 / ring_segs as f32) * std::f32::consts::TAU;
+            let a1 = ((s + 1) as f32 / ring_segs as f32) * std::f32::consts::TAU;
+            let p0 = Vec3::new(base.x + a0.cos() * rad, y, base.z + a0.sin() * rad);
+            let p1 = Vec3::new(base.x + a1.cos() * rad, y, base.z + a1.sin() * rad);
+            lines.push((p0, p1, col));
+        }
+    }
+
+    // Two rising helical updraft streamlines
+    let spiral_segs = 28usize;
+    for strand in 0..2 {
+        let offset = strand as f32 * std::f32::consts::PI;
+        let mut prev: Option<Vec3> = None;
+        for i in 0..=spiral_segs {
+            let t = i as f32 / spiral_segs as f32;
+            let ang = offset + t * 14.0 + time_sec * 1.6;
+            let rad = radius_m * (0.55 + 0.35 * t);
+            let p = Vec3::new(base.x + ang.cos() * rad, base.y + t * height_m, base.z + ang.sin() * rad);
+            if let Some(p0) = prev {
+                lines.push((p0, p, spiral_col));
+            }
+            prev = Some(p);
+        }
+    }
+}
+
 /// Append an animated flapping 3D V-wing bird flock (gulls/geese hazard near KSEA / Puget Sound).
 pub fn append_bird_flock_mesh(
     verts: &mut Vec<Vertex>,
@@ -6093,5 +6140,15 @@ mod particle_tests {
         assert_eq!(lines.len(), 37);
         let min_y = lines.iter().map(|l| l.1.y).fold(f32::INFINITY, f32::min);
         assert!(min_y <= 0.1, "Lightning bolt must reach ground_y (got {min_y})");
+    }
+
+    #[test]
+    fn thermal_updraft_column_3d_rises_to_cloud_base() {
+        let mut lines = Vec::new();
+        append_thermal_updraft_column_3d(&mut lines, Vec3::new(0.0, 50.0, 0.0), 400.0, 35.0, 0.25);
+        // 6 rings * 18 + 2 spirals * 28 = 164 segments
+        assert_eq!(lines.len(), 164);
+        let max_y = lines.iter().map(|l| l.1.y).fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_y >= 449.0, "Thermal updraft must reach cloud base (got {max_y})");
     }
 }

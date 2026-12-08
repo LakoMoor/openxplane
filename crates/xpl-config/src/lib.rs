@@ -685,6 +685,44 @@ impl FmcCduState {
     }
 }
 
+/// State of the 1:1 X-Plane 11 Pop-Out Garmin G1000 Primary Flight Display (PFD).
+#[derive(Debug, Clone)]
+pub struct G1000PfdState {
+    pub selected_hdg_deg: f32,
+    pub selected_alt_ft: f32,
+    pub selected_ias_kts: f32,
+    pub baro_inhg: f32,
+    pub ap_engaged: bool,
+    pub fd_engaged: bool,
+}
+
+impl Default for G1000PfdState {
+    fn default() -> Self {
+        Self {
+            selected_hdg_deg: 210.0,
+            selected_alt_ft: 3500.0,
+            selected_ias_kts: 105.0,
+            baro_inhg: 29.92,
+            ap_engaged: true,
+            fd_engaged: true,
+        }
+    }
+}
+
+impl G1000PfdState {
+    pub fn step_heading(&mut self, delta_deg: f32) {
+        self.selected_hdg_deg = (self.selected_hdg_deg + delta_deg).rem_euclid(360.0);
+    }
+
+    pub fn step_altitude(&mut self, delta_ft: f32) {
+        self.selected_alt_ft = (self.selected_alt_ft + delta_ft).clamp(0.0, 45_000.0);
+    }
+
+    pub fn altitude_capture_armed(&self, current_alt_ft: f32) -> bool {
+        (self.selected_alt_ft - current_alt_ft).abs() <= 250.0
+    }
+}
+
 /// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn format_xp10_data_output(
@@ -969,5 +1007,18 @@ mod tests {
         cdu.press_exec();
         assert!(!cdu.exec_lit);
         assert!(cdu.scratchpad.is_empty());
+    }
+
+    #[test]
+    fn g1000_pfd_heading_wrap_and_alt_capture() {
+        let mut pfd = G1000PfdState::default();
+        pfd.step_heading(180.0);
+        assert!((pfd.selected_hdg_deg - 30.0).abs() < 1e-3);
+        pfd.step_heading(-45.0);
+        assert!((pfd.selected_hdg_deg - 345.0).abs() < 1e-3);
+        pfd.step_altitude(500.0);
+        assert!((pfd.selected_alt_ft - 4000.0).abs() < 1e-3);
+        assert!(pfd.altitude_capture_armed(3850.0));
+        assert!(!pfd.altitude_capture_armed(3000.0));
     }
 }
