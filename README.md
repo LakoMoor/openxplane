@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-160%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-162%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| F-4 Phantom II — Supersonic Fighter 3D Cockpit (`v10.4.0`) | Bell 206B Helicopter Live 3D Cockpit (GIF, `v10.4.0`) |
+| :---: | :---: |
+| ![F-4 Phantom II 3D Cockpit](docs/assets/screenshots/gfx_v104_f4_phantom_fighter_3d_cockpit.png) | ![Bell 206B Helicopter Live 3D Cockpit GIF](docs/assets/screenshots/ui_v104_bell206_helicopter_cockpit_live.gif) |
+| *Bolted canopy arch, radar scope, twin throttles & 1:1 bi-directional `xpl-fdm` sync* | *24-frame Bell 206B JetRanger helicopter 3D cockpit in banking flight over Puget Sound* |
+
+| Bell 206B JetRanger — Helicopter 3D Cockpit (`v10.4.0`) | ASK-21 Glider — Sailplane 3D Cockpit (`v10.4.0`) |
+| :---: | :---: |
+| ![Bell 206B Helicopter 3D Cockpit](docs/assets/screenshots/gfx_v104_bell206_helicopter_3d_cockpit.png) | ![ASK-21 Glider 3D Cockpit](docs/assets/screenshots/gfx_v104_ask21_glider_3d_cockpit.png) |
+| *Zero hardcoding: Rotor/Turbine RPM, Torque, GPSMap 296 & guarded Fuel Valve* | *Sailplane instrument pod, yellow tow release, blue airbrake & Total Energy vario* |
 
 | Columbia 400 — 100% Data-Driven G1000 3D Cockpit (`v10.2.0`) | Cirrus TheJet Live 3D Glass Cockpit (GIF, `v10.2.0`) |
 | :---: | :---: |

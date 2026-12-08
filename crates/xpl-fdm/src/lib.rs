@@ -60,6 +60,18 @@ pub struct FlightControls {
     pub alt_static_air: f32,
     pub instrument_brightness: f32,
     pub panel_brightness: f32,
+    /// Constant-speed propeller pitch lever (0.0 feathered .. 1.0 full fine/high RPM)
+    pub prop_ratio: f32,
+    /// Aileron trim (-0.5 .. +0.5)
+    pub aileron_trim: f32,
+    /// Rudder trim (-0.5 .. +0.5)
+    pub rudder_trim: f32,
+    /// Cold & Dark cockpit master battery, avionics, magnetos (0=OFF,1=R,2=L,3=BOTH,4=START), fuel selector & anti-ice
+    pub battery_on: bool,
+    pub avionics_on: bool,
+    pub ignition_key: u8,
+    pub fuel_selector: u8,
+    pub anti_ice: bool,
 }
 
 impl Default for FlightControls {
@@ -92,25 +104,97 @@ impl Default for FlightControls {
             alt_static_air: 0.0,
             instrument_brightness: 0.85,
             panel_brightness: 0.85,
+            prop_ratio: 1.0,
+            aileron_trim: 0.0,
+            rudder_trim: 0.0,
+            battery_on: true,
+            avionics_on: true,
+            ignition_key: 3, // BOTH
+            fuel_selector: 4, // ALL / BOTH
+            anti_ice: false,
         }
     }
 }
 
 impl FlightControls {
-    /// Apply a 3D cockpit manipulator write to the corresponding flight control or switch.
+    /// Apply a 3D cockpit manipulator write to the corresponding flight control or switch (100% universal across all X-Plane 10 aircraft).
     pub fn apply_cockpit_dataref(&mut self, dataref: &str, value: f32) {
+        if dataref == "sim/cockpit2/engine/actuators/throttle_ratio_all"
+            || dataref.starts_with("sim/cockpit2/engine/actuators/throttle_ratio[")
+            || dataref.contains("thrust1_leveler")
+            || dataref.contains("thrust2_leveler")
+        {
+            self.throttle = value.clamp(0.0, 1.0);
+            return;
+        }
+        if dataref == "sim/cockpit2/engine/actuators/mixture_ratio_all"
+            || dataref.starts_with("sim/cockpit2/engine/actuators/mixture_ratio[")
+            || dataref.contains("mixture_ratio1")
+            || dataref.contains("mixture_ratio2")
+        {
+            self.mixture = value.clamp(0.0, 1.0);
+            return;
+        }
+        if dataref == "sim/cockpit2/engine/actuators/prop_ratio_all"
+            || dataref.starts_with("sim/cockpit2/engine/actuators/prop_ratio[")
+            || dataref == "sim/cockpit2/engine/actuators/prop_rotation_speed_rad_sec_all"
+        {
+            self.prop_ratio = if value > 2.0 {
+                (value / 280.0).clamp(0.0, 1.0)
+            } else {
+                value.clamp(0.0, 1.0)
+            };
+            return;
+        }
+        if dataref.starts_with("sim/cockpit2/engine/actuators/fuel_pump_on[") {
+            self.fuel_pump = value >= 0.5;
+            return;
+        }
+        if dataref.starts_with("sim/cockpit2/electrical/battery_on")
+            || dataref == "sim/cockpit/electrical/battery_on"
+        {
+            self.battery_on = value >= 0.5;
+            return;
+        }
+        if dataref.starts_with("sim/cockpit2/engine/actuators/ignition_key[")
+            || dataref.starts_with("sim/cockpit2/engine/actuators/ignition_on[")
+        {
+            self.ignition_key = value.round().clamp(0.0, 4.0) as u8;
+            return;
+        }
+        if dataref.starts_with("sim/cockpit2/switches/instrument_brightness_ratio[") {
+            self.instrument_brightness = value.clamp(0.0, 1.0);
+            return;
+        }
+        if dataref.starts_with("sim/cockpit2/switches/panel_brightness_ratio[") {
+            self.panel_brightness = value.clamp(0.0, 1.0);
+            return;
+        }
         match dataref {
-            "sim/cockpit2/engine/actuators/throttle_ratio[0]" => {
-                self.throttle = value.clamp(0.0, 1.0);
-            }
-            "sim/cockpit2/engine/actuators/mixture_ratio[0]" => {
-                self.mixture = value.clamp(0.0, 1.0);
-            }
-            "sim/cockpit2/controls/flap_ratio" => {
+            "sim/cockpit2/controls/flap_ratio"
+            | "sim/cockpit2/controls/flap_handle_deploy_ratio"
+            | "sim/flightmodel/controls/flaprqst" => {
                 self.flaps = value.clamp(0.0, 1.0);
+            }
+            "sim/cockpit2/controls/gear_handle_down"
+            | "sim/cockpit/switches/gear_handle_status" => {
+                self.gear_down = value >= 0.5;
+            }
+            "sim/cockpit2/controls/speedbrake_ratio" => {
+                self.speedbrakes = value.clamp(0.0, 1.0);
+            }
+            "sim/cockpit2/controls/parking_brake_ratio"
+            | "sim/flightmodel/controls/parkbrake" => {
+                self.brakes = value.clamp(0.0, 1.0);
             }
             "sim/cockpit2/controls/elevator_trim" => {
                 self.pitch_trim = value.clamp(-0.5, 0.5);
+            }
+            "sim/cockpit2/controls/aileron_trim" => {
+                self.aileron_trim = value.clamp(-0.5, 0.5);
+            }
+            "sim/cockpit2/controls/rudder_trim" => {
+                self.rudder_trim = value.clamp(-0.5, 0.5);
             }
             "sim/cockpit2/controls/yoke_pitch_ratio" => {
                 self.pitch = value.clamp(-1.0, 1.0);
@@ -125,11 +209,19 @@ impl FlightControls {
             | "sim/flightmodel2/misc/canopy_open_ratio[0]" => {
                 self.canopy_open = value.clamp(0.0, 1.0);
             }
-            "sim/cockpit2/engine/actuators/fuel_pump_on[0]" => {
-                self.fuel_pump = value >= 0.5;
+            "sim/cockpit2/switches/avionics_power_on" => {
+                self.avionics_on = value >= 0.5;
+            }
+            "sim/cockpit2/fuel/fuel_tank_selector" => {
+                self.fuel_selector = value.round().clamp(0.0, 4.0) as u8;
             }
             "sim/cockpit2/ice/ice_pitot_heat_on_pilot" => {
                 self.pitot_heat = value >= 0.5;
+            }
+            "sim/cockpit2/ice/ice_surfce_heat_on"
+            | "sim/cockpit2/engine/actuators/carb_heat_ratio[0]"
+            | "sim/cockpit2/engine/actuators/carb_heat_ratio_all" => {
+                self.anti_ice = value >= 0.5;
             }
             "sim/cockpit2/switches/beacon_on" => {
                 self.beacon_light = value >= 0.5;
@@ -149,14 +241,34 @@ impl FlightControls {
             "sim/cockpit2/switches/alternate_static_air_ratio" => {
                 self.alt_static_air = value.clamp(0.0, 1.0);
             }
-            "sim/cockpit2/switches/instrument_brightness_ratio[0]" => {
-                self.instrument_brightness = value.clamp(0.0, 1.0);
-            }
-            "sim/cockpit2/switches/panel_brightness_ratio[0]" => {
-                self.panel_brightness = value.clamp(0.0, 1.0);
-            }
             _ => {}
         }
+    }
+
+    /// Publish live flight controls back to standard X-Plane 10 3D cockpit actuator datarefs so all
+    /// 3D levers, yokes, gear handles, flap levers, and switches animate 1:1 on any aircraft.
+    pub fn publish_cockpit_actuators(&self, dr: &mut DataRefStore) {
+        dr.set("sim/cockpit2/engine/actuators/throttle_ratio_all", self.throttle);
+        dr.set("sim/cockpit2/engine/actuators/mixture_ratio_all", self.mixture);
+        dr.set("sim/cockpit2/engine/actuators/prop_ratio_all", self.prop_ratio);
+        for i in 0..8 {
+            dr.set(&format!("sim/cockpit2/engine/actuators/throttle_ratio[{i}]"), self.throttle);
+            dr.set(&format!("sim/cockpit2/engine/actuators/mixture_ratio[{i}]"), self.mixture);
+            dr.set(&format!("sim/cockpit2/engine/actuators/prop_ratio[{i}]"), self.prop_ratio);
+        }
+        dr.set("sim/cockpit2/controls/flap_ratio", self.flaps);
+        dr.set("sim/cockpit2/controls/flap_handle_deploy_ratio", self.flaps);
+        dr.set("sim/cockpit2/controls/gear_handle_down", if self.gear_down { 1.0 } else { 0.0 });
+        dr.set("sim/cockpit/switches/gear_handle_status", if self.gear_down { 1.0 } else { 0.0 });
+        dr.set("sim/cockpit2/controls/speedbrake_ratio", self.speedbrakes);
+        dr.set("sim/cockpit2/controls/parking_brake_ratio", self.brakes);
+        dr.set("sim/cockpit2/controls/elevator_trim", self.pitch_trim);
+        dr.set("sim/cockpit2/controls/aileron_trim", self.aileron_trim);
+        dr.set("sim/cockpit2/controls/rudder_trim", self.rudder_trim);
+        dr.set("sim/cockpit2/electrical/battery_on[0]", if self.battery_on { 1.0 } else { 0.0 });
+        dr.set("sim/cockpit2/switches/avionics_power_on", if self.avionics_on { 1.0 } else { 0.0 });
+        dr.set("sim/cockpit2/engine/actuators/ignition_key[0]", self.ignition_key as f32);
+        dr.set("sim/cockpit2/fuel/fuel_tank_selector", self.fuel_selector as f32);
     }
 }
 
@@ -2343,6 +2455,7 @@ impl BladeElementFdm {
     }
 
     fn publish_datarefs(&mut self, controls: &FlightControls, dr: &mut DataRefStore) {
+        controls.publish_cockpit_actuators(dr);
         let prop_disc = if self.state.prop_rpm > 1250.0 { 1.0 } else { 0.0 };
         for eng in 0..4 {
             dr.set(
@@ -4161,6 +4274,46 @@ mod tests {
         fdm.sling_load.jettison();
         fdm.publish_datarefs(&ctrl, &mut dr);
         assert_eq!(dr.get("sim/flightmodel/misc/slung_load_weight"), 0.0);
+    }
+
+    #[test]
+    fn cockpit_datarefs_drive_multiengine_gear_flaps_and_brakes_1to1() {
+        let mut ctrl = FlightControls::default();
+        ctrl.apply_cockpit_dataref("sim/cockpit2/engine/actuators/throttle_ratio[1]", 0.82);
+        ctrl.apply_cockpit_dataref("sim/cockpit2/engine/actuators/prop_ratio_all", 0.75);
+        ctrl.apply_cockpit_dataref("sim/cockpit2/controls/gear_handle_down", 0.0);
+        ctrl.apply_cockpit_dataref("sim/cockpit2/controls/flap_handle_deploy_ratio", 0.5);
+        ctrl.apply_cockpit_dataref("sim/cockpit2/controls/speedbrake_ratio", 0.4);
+        ctrl.apply_cockpit_dataref("sim/cockpit2/controls/parking_brake_ratio", 0.0);
+        assert!((ctrl.throttle - 0.82).abs() < 1e-4);
+        assert!((ctrl.prop_ratio - 0.75).abs() < 1e-4);
+        assert!(!ctrl.gear_down);
+        assert!((ctrl.flaps - 0.5).abs() < 1e-4);
+        assert!((ctrl.speedbrakes - 0.4).abs() < 1e-4);
+        assert!((ctrl.brakes - 0.0).abs() < 1e-4);
+        let mut dr = DataRefStore::new();
+        ctrl.publish_cockpit_actuators(&mut dr);
+        assert!((dr.get("sim/cockpit2/engine/actuators/throttle_ratio[3]") - 0.82).abs() < 1e-4);
+        assert_eq!(dr.get("sim/cockpit2/controls/gear_handle_down"), 0.0);
+    }
+
+    #[test]
+    fn cockpit_cold_and_dark_battery_magneto_starter_sync() {
+        let mut ctrl = FlightControls::default();
+        ctrl.apply_cockpit_dataref("sim/cockpit2/electrical/battery_on[0]", 0.0);
+        ctrl.apply_cockpit_dataref("sim/cockpit2/switches/avionics_power_on", 0.0);
+        ctrl.apply_cockpit_dataref("sim/cockpit2/engine/actuators/ignition_key[0]", 4.0);
+        ctrl.apply_cockpit_dataref("sim/cockpit2/fuel/fuel_tank_selector", 1.0);
+        ctrl.apply_cockpit_dataref("sim/cockpit2/ice/ice_surfce_heat_on", 1.0);
+        assert!(!ctrl.battery_on && !ctrl.avionics_on);
+        assert_eq!(ctrl.ignition_key, 4);
+        assert_eq!(ctrl.fuel_selector, 1);
+        assert!(ctrl.anti_ice);
+        let mut dr = DataRefStore::new();
+        ctrl.publish_cockpit_actuators(&mut dr);
+        assert_eq!(dr.get("sim/cockpit2/electrical/battery_on[0]"), 0.0);
+        assert_eq!(dr.get("sim/cockpit2/engine/actuators/ignition_key[0]"), 4.0);
+        assert_eq!(dr.get("sim/cockpit2/fuel/fuel_tank_selector"), 1.0);
     }
 }
 

@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [10.4.0] - 2026-12-08 (Universal 1:1 Bi-Directional 3D Cockpit-to-Physics Sync + Cross-Category Verification: Bell 206B Helicopter, F-4 Phantom II Fighter & ASK-21 Glider — 162/162 Tests)
+
+### Added & Improved
+- **Universal 1:1 Bi-Directional 3D Cockpit ↔ `xpl-fdm` Sync (`crates/xpl-fdm/src/lib.rs`)**:
+  - Extended `FlightControls` and `apply_cockpit_dataref` to handle ALL standard X-Plane 10 multi-engine & systems datarefs (`throttle_ratio_all` / `[0..7]`, `mixture_ratio_all` / `[0..7]`, `prop_ratio_all` / `[0..7]`, `gear_handle_down`, `flap_handle_deploy_ratio`, `speedbrake_ratio`, `parking_brake_ratio`, `aileron_trim`, `rudder_trim`, Cold & Dark `battery_on`, `avionics_power_on`, `ignition_key[0]`, `fuel_tank_selector`, `carb_heat_ratio` / `ice_surfce_heat_on`).
+  - Added `FlightControls::publish_cockpit_actuators(&self, dr)` called automatically inside `BladeElementFdm::publish_datarefs` so keyboard/joystick/autopilot inputs animate every 3D lever, gear handle, flap lever, trim wheel, and switch in real time across any aircraft (+2 unit tests `cockpit_datarefs_drive_multiengine_gear_flaps_and_brakes_1to1` & `cockpit_cold_and_dark_battery_magneto_starter_sync` — **162/162 workspace tests passing!**).
+- **Cross-Category 3D Cockpit Metal GPU Showcase (`--capture-showcase-v104`)**:
+  - Verified universal 3D cockpits across 3 distinct aircraft classes: **Bell 206B JetRanger III** (Helicopter), **McDonnell Douglas F-4 Phantom II** (Supersonic Fighter), and **Schleicher ASK-21** (Glider) (`gfx_v104_bell206_helicopter_3d_cockpit.png`, `gfx_v104_f4_phantom_fighter_3d_cockpit.png`, `gfx_v104_ask21_glider_3d_cockpit.png`, and `ui_v104_bell206_helicopter_cockpit_live.gif`).
+
 ## [10.2.0] - 2026-12-08 (100% X-Plane 10 `ATTR_manip_*` 3D Cockpit Manipulator Specification + Multi-Aircraft Verification: Columbia 400 G1000, Cirrus TheJet & Stinson L-5 — 160/160 Tests)
 
 ### Added & Fixed

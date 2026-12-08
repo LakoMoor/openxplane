@@ -179,6 +179,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v102: Option<PathBuf>,
 
+    /// Render the v10.4.0 Cross-Category 3D Cockpit Verification (Bell 206B Helicopter, F-4 Phantom II Fighter, ASK-21 Glider & live GIF)
+    #[arg(long)]
+    capture_showcase_v104: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -12161,6 +12165,7 @@ fn capture_showcase_v92(mut app: OpenXPlaneApp, out_dir: &Path) {
 
     let make_cockpit_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, page: u8, range_nm: f32, com_a: f32, nav_a: f32, gps: bool| {
         let mut dr = DataRefStore::new();
+        dr.set("sim/graphics/view/view_is_external", 0.0);
         dr.set("sim/flightmodel/position/indicated_airspeed", ias);
         dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
         dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
@@ -12354,6 +12359,7 @@ fn capture_showcase_v94(mut app: OpenXPlaneApp, out_dir: &Path) {
 
     let make_c90_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, page: u8, squawk: f32, ident: bool| {
         let mut dr = DataRefStore::new();
+        dr.set("sim/graphics/view/view_is_external", 0.0);
         dr.set("sim/flightmodel/position/indicated_airspeed", ias);
         dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
         dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
@@ -12561,6 +12567,7 @@ fn capture_showcase_v96(mut app: OpenXPlaneApp, out_dir: &Path) {
 
     let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, rpm: f32, page: u8| {
         let mut dr = DataRefStore::new();
+        dr.set("sim/graphics/view/view_is_external", 0.0);
         dr.set("sim/flightmodel/position/indicated_airspeed", ias);
         dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
         dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
@@ -12736,6 +12743,7 @@ fn capture_showcase_v98(mut app: OpenXPlaneApp, out_dir: &Path) {
 
     let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, rpm: f32, page: u8| {
         let mut dr = DataRefStore::new();
+        dr.set("sim/graphics/view/view_is_external", 0.0);
         dr.set("sim/flightmodel/position/indicated_airspeed", ias);
         dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
         dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
@@ -12938,6 +12946,7 @@ fn capture_showcase_v100(mut app: OpenXPlaneApp, out_dir: &Path) {
                         n1: &xpl_config::Xp10GarminUnitState,
                         n2: &xpl_config::Xp10GarminUnitState| {
         let mut dr = DataRefStore::new();
+        dr.set("sim/graphics/view/view_is_external", 0.0);
         dr.set("sim/flightmodel/position/indicated_airspeed", ias);
         dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
         dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
@@ -13175,6 +13184,7 @@ fn capture_showcase_v102(mut app: OpenXPlaneApp, out_dir: &Path) {
 
     let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, rpm: f32, page: u8| {
         let mut dr = DataRefStore::new();
+        dr.set("sim/graphics/view/view_is_external", 0.0);
         dr.set("sim/flightmodel/position/indicated_airspeed", ias);
         dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
         dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
@@ -13318,6 +13328,191 @@ fn capture_showcase_v102(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// v10.4.0 Showcase: Universal Bi-Directional Cockpit-to-Physics Sync & Cross-Category 3D Cockpit Verification
+/// across 3 distinct aircraft categories: Bell 206B JetRanger Helicopter, F-4 Phantom II Fighter, and ASK-21 Glider!
+fn capture_showcase_v104(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v104 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v10.4 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v104"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.use_xp10_classic_theme = true;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, rpm: f32| {
+        let mut dr = DataRefStore::new();
+        let ctrl = FlightControls {
+            throttle: 0.78,
+            prop_ratio: 1.0,
+            flaps: 0.0,
+            gear_down: false,
+            ..FlightControls::default()
+        };
+        ctrl.publish_cockpit_actuators(&mut dr);
+        dr.set("sim/graphics/view/view_is_external", 0.0);
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/cockpit2/engine/indicators/engine_speed_rpm[0]", rpm);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/weather/temperature_ambient_c", 15.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_frequency_hz", 11990.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", 11030.0);
+        dr.set("sim/cockpit/radios/transponder_code", 1200.0);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1250.0, 380.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.08) * Quat::from_rotation_x(0.03);
+
+    // 1. gfx_v104_bell206_helicopter_3d_cockpit.png + 4. ui_v104_bell206_helicopter_cockpit_live.gif (Bell 206B!)
+    let b206_path = app
+        .xplane_dir
+        .join("Aircraft/Helicopters/Bell 206/Jetranger.acf");
+    if b206_path.is_file() {
+        if let Ok(b206_acf) = AcfAircraft::from_file(&b206_path) {
+            let b206_eye = b206_acf.pilot_eye_m - b206_acf.cg_m;
+            let b206_dir = b206_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b206_acf, &b206_dir);
+            let dr_b206 = make_dr(205.0, 96.0, 1250.0, -2.5, -10.0, 394.0);
+            let cam_b206 = ac_p + ac_r * (b206_eye + Vec3::new(-0.08, -0.02, -0.18));
+            let tgt_b206 = ac_p + ac_r * (b206_eye + Vec3::new(-0.16, -0.26, -1.20));
+            renderer
+                .render_to_png(
+                    cam_b206,
+                    tgt_b206,
+                    ac_p,
+                    ac_r,
+                    &dr_b206,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v104_bell206_helicopter_3d_cockpit.png"),
+                )
+                .expect("save gfx_v104_bell206_helicopter_3d_cockpit.png");
+            log::info!("Saved gfx_v104_bell206_helicopter_3d_cockpit.png");
+
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                let roll = -14.0 + 28.0 * (t * std::f32::consts::TAU).sin();
+                let hdg = (198.0 + t * 38.0).rem_euclid(360.0);
+                let ac_f = ac_p + Vec3::new(t * 120.0, t * 18.0, -t * 200.0);
+                let r_f = Quat::from_rotation_y(0.42 - t * 0.16)
+                    * Quat::from_rotation_z(roll.to_radians())
+                    * Quat::from_rotation_x(-0.04);
+                let cam_f = ac_f + r_f * (b206_eye + Vec3::new(-0.08, -0.02, -0.18));
+                let tgt_f = ac_f + r_f * (b206_eye + Vec3::new(-0.16, -0.26, -1.20));
+                let dr_f = make_dr(hdg, 82.0 + t * 28.0, 1150.0 + t * 220.0, -2.5, roll, 394.0);
+                let rgba = renderer
+                    .render_to_rgba(cam_f, tgt_f, ac_f, r_f, &dr_f, 15.6, &[])
+                    .expect("render ui_v104_bell206_helicopter_cockpit_live frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                110,
+                &out_dir.join("ui_v104_bell206_helicopter_cockpit_live.gif"),
+            )
+            .expect("save ui_v104_bell206_helicopter_cockpit_live.gif");
+            log::info!("Saved ui_v104_bell206_helicopter_cockpit_live.gif (24 frames)");
+        }
+    }
+
+    // 2. gfx_v104_f4_phantom_fighter_3d_cockpit.png (F-4 Phantom II supersonic fighter 3D cockpit!)
+    let f4_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/F-4 Phantom/F-4.acf");
+    if f4_path.is_file() {
+        if let Ok(f4_acf) = AcfAircraft::from_file(&f4_path) {
+            let f4_eye = f4_acf.pilot_eye_m - f4_acf.cg_m;
+            let f4_dir = f4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f4_acf, &f4_dir);
+            let dr_f4 = make_dr(212.0, 420.0, 6500.0, 4.0, -14.0, 0.0);
+            let cam_f4 = ac_p + ac_r * (f4_eye + Vec3::new(0.0, -0.02, 0.14));
+            let tgt_f4 = ac_p + ac_r * (f4_eye + Vec3::new(0.0, -0.24, -1.10));
+            renderer
+                .render_to_png(
+                    cam_f4,
+                    tgt_f4,
+                    ac_p,
+                    ac_r,
+                    &dr_f4,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v104_f4_phantom_fighter_3d_cockpit.png"),
+                )
+                .expect("save gfx_v104_f4_phantom_fighter_3d_cockpit.png");
+            log::info!("Saved gfx_v104_f4_phantom_fighter_3d_cockpit.png");
+        }
+    }
+
+    // 3. gfx_v104_ask21_glider_3d_cockpit.png (ASK-21 Glider 3D cockpit!)
+    let ask_path = app
+        .xplane_dir
+        .join("Aircraft/Gliders/ASK21/ASK21.acf");
+    if ask_path.is_file() {
+        if let Ok(ask_acf) = AcfAircraft::from_file(&ask_path) {
+            let ask_eye = ask_acf.pilot_eye_m - ask_acf.cg_m;
+            let ask_dir = ask_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&ask_acf, &ask_dir);
+            let dr_ask = make_dr(195.0, 54.0, 2800.0, 1.5, -12.0, 0.0);
+            let cam_ask = ac_p + ac_r * (ask_eye + Vec3::new(0.0, -0.02, -0.24));
+            let tgt_ask = ac_p + ac_r * (ask_eye + Vec3::new(0.0, -0.26, -1.25));
+            renderer
+                .render_to_png(
+                    cam_ask,
+                    tgt_ask,
+                    ac_p,
+                    ac_r,
+                    &dr_ask,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v104_ask21_glider_3d_cockpit.png"),
+                )
+                .expect("save gfx_v104_ask21_glider_3d_cockpit.png");
+            log::info!("Saved gfx_v104_ask21_glider_3d_cockpit.png");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -13352,7 +13547,12 @@ fn main() {
     let showcase_v98_dir = cli.capture_showcase_v98.clone();
     let showcase_v100_dir = cli.capture_showcase_v100.clone();
     let showcase_v102_dir = cli.capture_showcase_v102.clone();
+    let showcase_v104_dir = cli.capture_showcase_v104.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v104_dir {
+        capture_showcase_v104(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v102_dir {
         capture_showcase_v102(app, &dir);
         return;
