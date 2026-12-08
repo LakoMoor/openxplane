@@ -171,6 +171,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v98: Option<PathBuf>,
 
+    /// Render the v10.0.0 1:1 Dual-Unit Interactive 3D Garmin GNS 530 + GNS 430 (48 commands, D-> Direct-To, PROC, VNAV & live GIF)
+    #[arg(long)]
+    capture_showcase_v100: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -255,6 +259,8 @@ struct OpenXPlaneApp {
     xp10_qf: xpl_config::Xp10QuickFlightState,
     qflite_tex: Option<egui::TextureHandle>,
     ap_xpdr: xpl_config::Xp10AutopilotXpdrState,
+    garmin_n1: xpl_config::Xp10GarminUnitState,
+    garmin_n2: xpl_config::Xp10GarminUnitState,
     sys_switches: xpl_config::Xp10SystemsSwitches,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
@@ -592,6 +598,8 @@ impl OpenXPlaneApp {
             xp10_qf: xpl_config::Xp10QuickFlightState::default(),
             qflite_tex: None,
             ap_xpdr: xpl_config::Xp10AutopilotXpdrState::default(),
+            garmin_n1: xpl_config::Xp10GarminUnitState::unit1_default(),
+            garmin_n2: xpl_config::Xp10GarminUnitState::unit2_default(),
             sys_switches: xpl_config::Xp10SystemsSwitches::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
@@ -4962,38 +4970,78 @@ impl ApplicationHandler for OpenXPlaneApp {
                                         if let Some(audio) = self.audio.as_mut() {
                                             audio.play_switch_click();
                                         }
-                                        // 1:1 X-Plane 10 3D Cockpit Garmin GNS 430/530 & Radio Stack commands
-                                        let mut com_a = (self.gns530.com_active_mhz * 100.0).round() as i32;
-                                        let mut com_s = (self.gns530.com_stby_mhz * 100.0).round() as i32;
-                                        let mut nav_a = (self.gns530.vloc_active_mhz * 100.0).round() as i32;
-                                        let mut nav_s = (self.gns530.vloc_stby_mhz * 100.0).round() as i32;
-                                        let mut g430_page = self.datarefs.get("openxplane/g430/page").round() as u8;
-                                        let g430_handled = xpl_config::execute_xp10_garmin_command(
-                                            command,
-                                            &mut com_a,
-                                            &mut com_s,
-                                            &mut nav_a,
-                                            &mut nav_s,
-                                            &mut self.gns530.cdi_gps,
-                                            &mut g430_page,
-                                            &mut self.gns530.range_nm,
-                                        );
-                                        if g430_handled {
-                                            self.gns530.com_active_mhz = com_a as f32 / 100.0;
-                                            self.gns530.com_stby_mhz = com_s as f32 / 100.0;
-                                            self.gns530.vloc_active_mhz = nav_a as f32 / 100.0;
-                                            self.gns530.vloc_stby_mhz = nav_s as f32 / 100.0;
-                                            self.datarefs.set("sim/cockpit2/radios/actuators/com1_frequency_hz", com_a as f32);
-                                            self.datarefs.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", com_s as f32);
-                                            self.datarefs.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", nav_a as f32);
-                                            self.datarefs.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", nav_s as f32);
-                                            self.datarefs.set(
-                                                "sim/cockpit2/radios/actuators/HSI_source_select_pilot",
-                                                if self.gns530.cdi_gps { 2.0 } else { 0.0 },
-                                            );
-                                            self.datarefs.set("openxplane/g430/page", g430_page as f32);
-                                            self.datarefs.set("openxplane/g430/range_nm", self.gns530.range_nm);
-                                        }
+                                        // 1:1 X-Plane 10 Dual-Unit 3D Cockpit Garmin GNS 530/430 (all 48 g430n1_* & g430n2_* commands)
+                                        let wpt_refs = ["KSEA", "SEA", "PAE", "KPAE"];
+                                        let g430_handled = if self.garmin_n1.execute_command(1, command, &wpt_refs) {
+                                            self.gns530.com_active_mhz = self.garmin_n1.com_active_10khz as f32 / 100.0;
+                                            self.gns530.com_stby_mhz = self.garmin_n1.com_stby_10khz as f32 / 100.0;
+                                            self.gns530.vloc_active_mhz = self.garmin_n1.nav_active_10khz as f32 / 100.0;
+                                            self.gns530.vloc_stby_mhz = self.garmin_n1.nav_stby_10khz as f32 / 100.0;
+                                            self.gns530.cdi_gps = self.garmin_n1.cdi_gps;
+                                            self.gns530.range_nm = self.garmin_n1.range_nm;
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/com1_frequency_hz", self.garmin_n1.com_active_10khz as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", self.garmin_n1.com_stby_10khz as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", self.garmin_n1.nav_active_10khz as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", self.garmin_n1.nav_stby_10khz as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/HSI_source_select_pilot", if self.garmin_n1.cdi_gps { 2.0 } else { 0.0 });
+                                            self.datarefs.set("openxplane/g430n1/active", 1.0);
+                                            self.datarefs.set("openxplane/g430n1/page", self.garmin_n1.page as f32);
+                                            self.datarefs.set("openxplane/g430n1/range_nm", self.garmin_n1.range_nm);
+                                            self.datarefs.set("openxplane/g430n1/tune_nav", if self.garmin_n1.tune_nav_selected { 1.0 } else { 0.0 });
+                                            self.datarefs.set("openxplane/g430n1/obs", if self.garmin_n1.obs_mode { 1.0 } else { 0.0 });
+                                            self.datarefs.set("openxplane/g430n1/proc_idx", self.garmin_n1.proc_selected_idx as f32);
+                                            self.datarefs.set("openxplane/g430/page", self.garmin_n1.page as f32);
+                                            self.datarefs.set("openxplane/g430/range_nm", self.garmin_n1.range_nm);
+                                            true
+                                        } else if self.garmin_n2.execute_command(2, command, &wpt_refs) {
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/com2_frequency_hz", self.garmin_n2.com_active_10khz as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/com2_standby_frequency_hz", self.garmin_n2.com_stby_10khz as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/nav2_frequency_hz", self.garmin_n2.nav_active_10khz as f32);
+                                            self.datarefs.set("sim/cockpit2/radios/actuators/nav2_standby_frequency_hz", self.garmin_n2.nav_stby_10khz as f32);
+                                            self.datarefs.set("openxplane/g430n2/active", 1.0);
+                                            self.datarefs.set("openxplane/g430n2/page", self.garmin_n2.page as f32);
+                                            self.datarefs.set("openxplane/g430n2/range_nm", self.garmin_n2.range_nm);
+                                            self.datarefs.set("openxplane/g430n2/cdi_gps", if self.garmin_n2.cdi_gps { 1.0 } else { 0.0 });
+                                            self.datarefs.set("openxplane/g430n2/tune_nav", if self.garmin_n2.tune_nav_selected { 1.0 } else { 0.0 });
+                                            self.datarefs.set("openxplane/g430n2/obs", if self.garmin_n2.obs_mode { 1.0 } else { 0.0 });
+                                            self.datarefs.set("openxplane/g430n2/proc_idx", self.garmin_n2.proc_selected_idx as f32);
+                                            true
+                                        } else {
+                                            // Legacy Radio Stack commands (sim/radios/*)
+                                            let mut com_a = (self.gns530.com_active_mhz * 100.0).round() as i32;
+                                            let mut com_s = (self.gns530.com_stby_mhz * 100.0).round() as i32;
+                                            let mut nav_a = (self.gns530.vloc_active_mhz * 100.0).round() as i32;
+                                            let mut nav_s = (self.gns530.vloc_stby_mhz * 100.0).round() as i32;
+                                            let mut g430_page = self.datarefs.get("openxplane/g430/page").round() as u8;
+                                            if xpl_config::execute_xp10_garmin_command(
+                                                command,
+                                                &mut com_a,
+                                                &mut com_s,
+                                                &mut nav_a,
+                                                &mut nav_s,
+                                                &mut self.gns530.cdi_gps,
+                                                &mut g430_page,
+                                                &mut self.gns530.range_nm,
+                                            ) {
+                                                self.gns530.com_active_mhz = com_a as f32 / 100.0;
+                                                self.gns530.com_stby_mhz = com_s as f32 / 100.0;
+                                                self.gns530.vloc_active_mhz = nav_a as f32 / 100.0;
+                                                self.gns530.vloc_stby_mhz = nav_s as f32 / 100.0;
+                                                self.datarefs.set("sim/cockpit2/radios/actuators/com1_frequency_hz", com_a as f32);
+                                                self.datarefs.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", com_s as f32);
+                                                self.datarefs.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", nav_a as f32);
+                                                self.datarefs.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", nav_s as f32);
+                                                self.datarefs.set(
+                                                    "sim/cockpit2/radios/actuators/HSI_source_select_pilot",
+                                                    if self.gns530.cdi_gps { 2.0 } else { 0.0 },
+                                                );
+                                                self.datarefs.set("openxplane/g430/page", g430_page as f32);
+                                                self.datarefs.set("openxplane/g430/range_nm", self.gns530.range_nm);
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        };
                                         let ap_xpdr_handled = xpl_config::execute_xp10_autopilot_xpdr_command(
                                             command,
                                             &mut self.ap_xpdr,
@@ -12712,6 +12760,251 @@ fn capture_showcase_v98(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// v10.0.0 Landmark Showcase: 1:1 Dual-Unit Independent 3D Garmin GNS 530 + GNS 430
+/// (All 48 g430n1_*/g430n2_* commands, COM/VLOC cyan tuning highlight, Direct-To D->, PROC, VNAV, OBS & live workflow GIF).
+fn capture_showcase_v100(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v100 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v10.0 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v100"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    renderer.set_nd_overlay(NdOverlay {
+        route_pts_nm: vec![
+            (0.0, 0.0, "KSEA".to_string()),
+            (1.4, 3.8, "SEA".to_string()),
+            (-1.2, 8.6, "PAE".to_string()),
+            (2.2, 14.5, "KPAE".to_string()),
+        ],
+        traffic_nm: vec![(-3.2, 5.4, 12), (4.1, 7.8, -5)],
+        range_nm: 10.0,
+    });
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let make_dual_dr = |hdg: f32,
+                        ias: f32,
+                        alt_ft: f32,
+                        pitch: f32,
+                        roll: f32,
+                        rpm: f32,
+                        n1: &xpl_config::Xp10GarminUnitState,
+                        n2: &xpl_config::Xp10GarminUnitState| {
+        let mut dr = DataRefStore::new();
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/cockpit2/engine/indicators/engine_speed_rpm[0]", rpm);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+        dr.set("sim/weather/temperature_ambient_c", 15.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_frequency_hz", n1.com_active_10khz as f32);
+        dr.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", n1.com_stby_10khz as f32);
+        dr.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", n1.nav_active_10khz as f32);
+        dr.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", n1.nav_stby_10khz as f32);
+        dr.set("sim/cockpit2/radios/actuators/com2_frequency_hz", n2.com_active_10khz as f32);
+        dr.set("sim/cockpit2/radios/actuators/com2_standby_frequency_hz", n2.com_stby_10khz as f32);
+        dr.set("sim/cockpit2/radios/actuators/nav2_frequency_hz", n2.nav_active_10khz as f32);
+        dr.set("sim/cockpit2/radios/actuators/nav2_standby_frequency_hz", n2.nav_stby_10khz as f32);
+        dr.set("sim/cockpit2/radios/actuators/HSI_source_select_pilot", if n1.cdi_gps { 2.0 } else { 0.0 });
+        dr.set("sim/cockpit/radios/transponder_code", 1200.0);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr.set("sim/cockpit/radios/transponder_id", 1.0);
+        dr.set("openxplane/g430n1/active", 1.0);
+        dr.set("openxplane/g430n1/page", n1.page as f32);
+        dr.set("openxplane/g430n1/range_nm", n1.range_nm);
+        dr.set("openxplane/g430n1/tune_nav", if n1.tune_nav_selected { 1.0 } else { 0.0 });
+        dr.set("openxplane/g430n1/obs", if n1.obs_mode { 1.0 } else { 0.0 });
+        dr.set("openxplane/g430n1/proc_idx", n1.proc_selected_idx as f32);
+        dr.set("openxplane/g430n2/active", 1.0);
+        dr.set("openxplane/g430n2/page", n2.page as f32);
+        dr.set("openxplane/g430n2/range_nm", n2.range_nm);
+        dr.set("openxplane/g430n2/cdi_gps", if n2.cdi_gps { 1.0 } else { 0.0 });
+        dr.set("openxplane/g430n2/tune_nav", if n2.tune_nav_selected { 1.0 } else { 0.0 });
+        dr.set("openxplane/g430n2/obs", if n2.obs_mode { 1.0 } else { 0.0 });
+        dr.set("openxplane/g430n2/proc_idx", n2.proc_selected_idx as f32);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1250.0, 420.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.08) * Quat::from_rotation_x(0.04);
+
+    // 1. gfx_v100_kingair_dual_independent_garmin.png + 4. ui_v100_kingair_dual_garmin_workflow.gif
+    let c90_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/KingAir C90B/KingAirC90B.acf");
+    if c90_path.is_file() {
+        if let Ok(c90_acf) = AcfAircraft::from_file(&c90_path) {
+            let c90_eye = c90_acf.pilot_eye_m - c90_acf.cg_m;
+            let c90_dir = c90_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c90_acf, &c90_dir);
+            let mut n1 = xpl_config::Xp10GarminUnitState::unit1_default();
+            let mut n2 = xpl_config::Xp10GarminUnitState::unit2_default();
+            n1.page = 1; // Top GNS 530: Color Moving Map!
+            n2.page = 4; // Bottom GNS 430: DIRECT-TO (D->) simultaneously!
+            n2.tune_nav_selected = true;
+            let dr_c90 = make_dual_dr(208.0, 186.0, 3200.0, 3.0, -8.0, 1900.0, &n1, &n2);
+            let cam_c90 = ac_p + ac_r * (c90_eye + Vec3::new(0.28, -0.05, 0.08));
+            let tgt_c90 = ac_p + ac_r * (c90_eye + Vec3::new(0.36, -0.24, -1.15));
+            renderer
+                .render_to_png(
+                    cam_c90,
+                    tgt_c90,
+                    ac_p,
+                    ac_r,
+                    &dr_c90,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v100_kingair_dual_independent_garmin.png"),
+                )
+                .expect("save gfx_v100_kingair_dual_independent_garmin.png");
+            log::info!("Saved gfx_v100_kingair_dual_independent_garmin.png");
+
+            // 24-frame Dual-Garmin Interactive Workflow GIF inside King Air C90B!
+            let wpts = ["KSEA", "SEA", "PAE", "KPAE"];
+            let mut g1 = xpl_config::Xp10GarminUnitState::unit1_default();
+            let mut g2 = xpl_config::Xp10GarminUnitState::unit2_default();
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                match f {
+                    3 => { g1.execute_command(1, "sim/GPS/g430n1_nav_com_tog", &wpts); }
+                    5 => { g1.execute_command(1, "sim/GPS/g430n1_coarse_up", &wpts); }
+                    7 => { g1.execute_command(1, "sim/GPS/g430n1_direct", &wpts); }
+                    10 => { g1.execute_command(1, "sim/GPS/g430n1_ent", &wpts); }
+                    12 => { g2.execute_command(2, "sim/GPS/g430n2_proc", &wpts); }
+                    15 => { g2.execute_command(2, "sim/GPS/g430n2_page_up", &wpts); }
+                    18 => { g1.execute_command(1, "sim/GPS/g430n1_vnav", &wpts); g2.execute_command(2, "sim/GPS/g430n2_obs", &wpts); }
+                    21 => { g1.execute_command(1, "sim/GPS/g430n1_clr", &wpts); g2.execute_command(2, "sim/GPS/g430n2_msg", &wpts); }
+                    _ => {}
+                }
+                let hdg = (204.0 + t * 30.0).rem_euclid(360.0);
+                let roll = -10.0 + 20.0 * (t * std::f32::consts::TAU).sin();
+                let ac_f = ac_p + Vec3::new(t * 140.0, t * 20.0, -t * 250.0);
+                let r_f = Quat::from_rotation_y(0.42 - t * 0.14)
+                    * Quat::from_rotation_z(roll.to_radians())
+                    * Quat::from_rotation_x(0.04);
+                let cam_f = ac_f + r_f * (c90_eye + Vec3::new(0.28, -0.05, 0.08));
+                let tgt_f = ac_f + r_f * (c90_eye + Vec3::new(0.36, -0.24, -1.15));
+                let dr_f = make_dual_dr(hdg, 184.0 + t * 14.0, 3200.0 + t * 300.0, 2.5, roll, 1900.0, &g1, &g2);
+                let rgba = renderer
+                    .render_to_rgba(cam_f, tgt_f, ac_f, r_f, &dr_f, 15.6, &[])
+                    .expect("render ui_v100_kingair_dual_garmin_workflow frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                130,
+                &out_dir.join("ui_v100_kingair_dual_garmin_workflow.gif"),
+            )
+            .expect("save ui_v100_kingair_dual_garmin_workflow.gif");
+            log::info!("Saved ui_v100_kingair_dual_garmin_workflow.gif (24 frames)");
+        }
+    }
+
+    // 2. gfx_v100_c172_garmin430_direct_to_proc.png (C172SP close-up on 3D Garmin 430 showing DIRECT-TO & VLOC cyan highlight!)
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if c172_path.is_file() {
+        if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+            let c172_eye = c172_acf.pilot_eye_m - c172_acf.cg_m;
+            let c172_dir = c172_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c172_acf, &c172_dir);
+            let mut n1 = xpl_config::Xp10GarminUnitState::unit1_default();
+            n1.page = 4; // DIRECT-TO
+            n1.tune_nav_selected = true; // Cyan highlight on VLOC standby!
+            let n2 = xpl_config::Xp10GarminUnitState::unit2_default();
+            let dr_c172 = make_dual_dr(212.0, 114.0, 1810.0, 3.2, -6.0, 2450.0, &n1, &n2);
+            let cam_c172 = ac_p + ac_r * (c172_eye + Vec3::new(0.24, -0.07, -0.04));
+            let tgt_c172 = ac_p + ac_r * (c172_eye + Vec3::new(0.32, -0.22, -1.05));
+            renderer
+                .render_to_png(
+                    cam_c172,
+                    tgt_c172,
+                    ac_p,
+                    ac_r,
+                    &dr_c172,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v100_c172_garmin430_direct_to_proc.png"),
+                )
+                .expect("save gfx_v100_c172_garmin430_direct_to_proc.png");
+            log::info!("Saved gfx_v100_c172_garmin430_direct_to_proc.png");
+        }
+    }
+
+    // 3. gfx_v100_baron58_garmin530_proc_approach.png (Baron B58 center 3D Garmin GNS 530 showing PROC ILS RWY 16L!)
+    let b58_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Baron B58/Baron_58.acf");
+    if b58_path.is_file() {
+        if let Ok(b58_acf) = AcfAircraft::from_file(&b58_path) {
+            let b58_eye = b58_acf.pilot_eye_m - b58_acf.cg_m;
+            let b58_dir = b58_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b58_acf, &b58_dir);
+            let mut n1 = xpl_config::Xp10GarminUnitState::unit1_default();
+            n1.page = 5; // PROC Procedures (ILS RWY 16L)
+            n1.proc_selected_idx = 0;
+            n1.obs_mode = true;
+            let n2 = xpl_config::Xp10GarminUnitState::unit2_default();
+            let dr_b58 = make_dual_dr(188.0, 168.0, 2400.0, 2.2, -6.0, 2400.0, &n1, &n2);
+            let cam_b58 = ac_p + ac_r * (b58_eye + Vec3::new(0.22, -0.06, 0.04));
+            let tgt_b58 = ac_p + ac_r * (b58_eye + Vec3::new(0.30, -0.22, -1.10));
+            renderer
+                .render_to_png(
+                    cam_b58,
+                    tgt_b58,
+                    ac_p,
+                    ac_r,
+                    &dr_b58,
+                    16.1,
+                    &[],
+                    &out_dir.join("gfx_v100_baron58_garmin530_proc_approach.png"),
+                )
+                .expect("save gfx_v100_baron58_garmin530_proc_approach.png");
+            log::info!("Saved gfx_v100_baron58_garmin530_proc_approach.png");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -12744,7 +13037,12 @@ fn main() {
     let showcase_v94_dir = cli.capture_showcase_v94.clone();
     let showcase_v96_dir = cli.capture_showcase_v96.clone();
     let showcase_v98_dir = cli.capture_showcase_v98.clone();
+    let showcase_v100_dir = cli.capture_showcase_v100.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v100_dir {
+        capture_showcase_v100(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v98_dir {
         capture_showcase_v98(app, &dir);
         return;

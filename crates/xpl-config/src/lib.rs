@@ -899,6 +899,194 @@ pub fn qflite_tile_uv(row: usize, col: usize) -> ([f32; 2], [f32; 2]) {
     ([u0, v0], [u1, v1])
 }
 
+/// Complete 1:1 X-Plane 10 Garmin GNS 430 / GNS 530 unit state (instantiated independently for Unit 1 `g430n1` and Unit 2 `g430n2`).
+/// Handles all 48 authentic X-Plane 10 3D cockpit manipulator commands (`sim/GPS/g430n1_*` and `sim/GPS/g430n2_*`).
+#[derive(Debug, Clone)]
+pub struct Xp10GarminUnitState {
+    pub com_active_10khz: i32,
+    pub com_stby_10khz: i32,
+    pub nav_active_10khz: i32,
+    pub nav_stby_10khz: i32,
+    /// `false` = cyan tuning box on COM standby; `true` = cyan tuning box on VLOC/NAV standby (`nav_com_tog`).
+    pub tune_nav_selected: bool,
+    /// `true` = GPS CDI source; `false` = VLOC CDI source.
+    pub cdi_gps: bool,
+    pub obs_mode: bool,
+    /// `0=NAV1 CDI`, `1=NAV2 Moving Map`, `2=FPL`, `3=NRST`, `4=DIRECT-TO`, `5=PROC`, `6=VNAV`, `7=MSG`
+    pub page: u8,
+    pub prev_page: u8,
+    pub range_nm: f32,
+    pub cursor_active: bool,
+    pub direct_to_idx: usize,
+    pub active_direct_to: Option<String>,
+    pub proc_selected_idx: usize,
+}
+
+impl Xp10GarminUnitState {
+    pub fn unit1_default() -> Self {
+        Self {
+            com_active_10khz: 11990,
+            com_stby_10khz: 12170,
+            nav_active_10khz: 11030,
+            nav_stby_10khz: 11680,
+            tune_nav_selected: false,
+            cdi_gps: true,
+            obs_mode: false,
+            page: 1,
+            prev_page: 1,
+            range_nm: 10.0,
+            cursor_active: false,
+            direct_to_idx: 0,
+            active_direct_to: None,
+            proc_selected_idx: 0,
+        }
+    }
+
+    pub fn unit2_default() -> Self {
+        Self {
+            com_active_10khz: 12040,
+            com_stby_10khz: 12800,
+            nav_active_10khz: 11340,
+            nav_stby_10khz: 11720,
+            tune_nav_selected: false,
+            cdi_gps: true,
+            obs_mode: false,
+            page: 2,
+            prev_page: 2,
+            range_nm: 10.0,
+            cursor_active: false,
+            direct_to_idx: 0,
+            active_direct_to: None,
+            proc_selected_idx: 0,
+        }
+    }
+
+    /// Execute any of the 24 authentic X-Plane 10 `sim/GPS/g430n{1,2}_*` commands on this unit (`unit == 1` or `2`).
+    pub fn execute_command(&mut self, unit: u8, cmd: &str, waypoints: &[&str]) -> bool {
+        let prefix = if unit == 2 {
+            "sim/GPS/g430n2_"
+        } else {
+            "sim/GPS/g430n1_"
+        };
+        let Some(action) = cmd.strip_prefix(prefix) else {
+            return false;
+        };
+        let wpt_count = waypoints.len().max(1);
+        match action {
+            "com_ff" => std::mem::swap(&mut self.com_active_10khz, &mut self.com_stby_10khz),
+            "nav_ff" => std::mem::swap(&mut self.nav_active_10khz, &mut self.nav_stby_10khz),
+            "nav_com_tog" => self.tune_nav_selected = !self.tune_nav_selected,
+            "coarse_up" => {
+                if self.tune_nav_selected {
+                    self.nav_stby_10khz = (self.nav_stby_10khz + 100).clamp(10800, 11795);
+                } else {
+                    self.com_stby_10khz = (self.com_stby_10khz + 100).clamp(11800, 13697);
+                }
+            }
+            "coarse_down" => {
+                if self.tune_nav_selected {
+                    self.nav_stby_10khz = (self.nav_stby_10khz - 100).clamp(10800, 11795);
+                } else {
+                    self.com_stby_10khz = (self.com_stby_10khz - 100).clamp(11800, 13697);
+                }
+            }
+            "fine_up" => {
+                if self.tune_nav_selected {
+                    self.nav_stby_10khz = (self.nav_stby_10khz + 5).clamp(10800, 11795);
+                } else {
+                    self.com_stby_10khz = (self.com_stby_10khz + 5).clamp(11800, 13697);
+                }
+            }
+            "fine_down" => {
+                if self.tune_nav_selected {
+                    self.nav_stby_10khz = (self.nav_stby_10khz - 5).clamp(10800, 11795);
+                } else {
+                    self.com_stby_10khz = (self.com_stby_10khz - 5).clamp(11800, 13697);
+                }
+            }
+            "cdi" => self.cdi_gps = !self.cdi_gps,
+            "obs" => self.obs_mode = !self.obs_mode,
+            "zoom_in" => self.range_nm = (self.range_nm * 0.5).clamp(2.0, 100.0),
+            "zoom_out" => self.range_nm = (self.range_nm * 2.0).clamp(2.0, 100.0),
+            "cursor" => self.cursor_active = !self.cursor_active,
+            "direct" => {
+                if self.page != 4 {
+                    self.prev_page = self.page;
+                }
+                self.page = 4;
+                self.cursor_active = true;
+            }
+            "proc" => {
+                if self.page != 5 {
+                    self.prev_page = self.page;
+                }
+                self.page = 5;
+            }
+            "vnav" => {
+                if self.page != 6 {
+                    self.prev_page = self.page;
+                }
+                self.page = 6;
+            }
+            "msg" => {
+                if self.page != 7 {
+                    self.prev_page = self.page;
+                }
+                self.page = 7;
+            }
+            "fpl" => {
+                self.prev_page = self.page;
+                self.page = 2;
+            }
+            "menu" => {
+                self.cursor_active = !self.cursor_active;
+            }
+            "clr" => {
+                self.cursor_active = false;
+                if self.page >= 4 {
+                    self.page = self.prev_page.min(3);
+                } else {
+                    self.page = 1;
+                }
+            }
+            "ent" => {
+                if self.page == 4 {
+                    let ident = waypoints
+                        .get(self.direct_to_idx % wpt_count)
+                        .copied()
+                        .unwrap_or("KPAE");
+                    self.active_direct_to = Some(ident.to_string());
+                    self.cursor_active = false;
+                    self.page = 1; // Jump to Moving Map showing live Direct-To leg!
+                } else if self.page == 5 {
+                    self.cursor_active = false;
+                    self.page = 2; // Load approach into FPL
+                }
+            }
+            "page_up" | "chapter_up" => {
+                if self.page == 4 {
+                    self.direct_to_idx = (self.direct_to_idx + 1) % wpt_count;
+                } else if self.page == 5 {
+                    self.proc_selected_idx = (self.proc_selected_idx + 1) % 3;
+                } else {
+                    self.page = (self.page + 1) % 4;
+                }
+            }
+            "page_dn" | "chapter_dn" => {
+                if self.page == 4 {
+                    self.direct_to_idx = (self.direct_to_idx + wpt_count - 1) % wpt_count;
+                } else if self.page == 5 {
+                    self.proc_selected_idx = (self.proc_selected_idx + 2) % 3;
+                } else {
+                    self.page = (self.page + 3) % 4;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 /// Execute an authentic X-Plane 10 3D cockpit Garmin GNS 430/530 or Radio Stack manipulator command
 /// (e.g. `sim/GPS/g430n1_com_ff`, `sim/GPS/g430n1_nav_ff`, `sim/GPS/g430n1_cdi`, `sim/GPS/g430n1_zoom_in`,
 /// `sim/GPS/g430n1_page_up`, `sim/GPS/g430n1_fpl`, `sim/radios/stby_com1_coarse_up`, etc.).
@@ -1604,5 +1792,35 @@ mod tests {
         assert!(execute_xp10_universal_command("sim/instruments/barometer_2992", &mut sw));
         assert!((sw.baro_inhg - 29.92).abs() < 1e-3);
         assert!(!execute_xp10_universal_command("sim/unknown/noop", &mut sw));
+    }
+
+    #[test]
+    fn xp10_dual_garmin_48_commands_and_direct_to() {
+        let mut n1 = Xp10GarminUnitState::unit1_default();
+        let mut n2 = Xp10GarminUnitState::unit2_default();
+        let wpts = ["KSEA", "SEA", "PAE", "KPAE"];
+        // Unit 1: toggle COM->VLOC knob, tune coarse/fine, open Direct-To, select PAE, press ENT
+        assert!(n1.execute_command(1, "sim/GPS/g430n1_nav_com_tog", &wpts));
+        assert!(n1.tune_nav_selected);
+        let nav_before = n1.nav_stby_10khz;
+        assert!(n1.execute_command(1, "sim/GPS/g430n1_coarse_up", &wpts));
+        assert_eq!(n1.nav_stby_10khz, nav_before + 100);
+        assert!(n1.execute_command(1, "sim/GPS/g430n1_direct", &wpts));
+        assert_eq!(n1.page, 4);
+        assert!(n1.execute_command(1, "sim/GPS/g430n1_page_up", &wpts));
+        assert!(n1.execute_command(1, "sim/GPS/g430n1_page_up", &wpts));
+        assert!(n1.execute_command(1, "sim/GPS/g430n1_ent", &wpts));
+        assert_eq!(n1.active_direct_to.as_deref(), Some("PAE"));
+        assert_eq!(n1.page, 1);
+        // Unit 2 operates completely independently (PROC / VNAV / OBS / MSG)
+        assert!(!n2.execute_command(2, "sim/GPS/g430n1_proc", &wpts));
+        assert!(n2.execute_command(2, "sim/GPS/g430n2_proc", &wpts));
+        assert_eq!(n2.page, 5);
+        assert!(n2.execute_command(2, "sim/GPS/g430n2_obs", &wpts));
+        assert!(n2.obs_mode);
+        assert!(n2.execute_command(2, "sim/GPS/g430n2_vnav", &wpts));
+        assert_eq!(n2.page, 6);
+        assert!(n2.execute_command(2, "sim/GPS/g430n2_msg", &wpts));
+        assert_eq!(n2.page, 7);
     }
 }

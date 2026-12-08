@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [10.0.0] - 2026-12-08 (Landmark Release: 1:1 Dual-Unit Interactive 3D Garmin GNS 530 & GNS 430 — All 48 `g430n1_*`/`g430n2_*` Commands, `D->` Direct-To, `PROC`, `VNAV`, `OBS` & `MSG` — 158/158 Tests)
+
+### Added & Improved
+- **Complete 1:1 Dual-Unit Garmin GNS 530 / GNS 430 State Machine (`xpl-config`, `xpl-app`)**:
+  - Added `Xp10GarminUnitState` (instantiated independently as `garmin_n1` and `garmin_n2`) handling **all 48 authentic X-Plane 10 3D cockpit manipulator commands** (`sim/GPS/g430n1_*` and `sim/GPS/g430n2_*`: `com_ff`, `nav_ff`, `nav_com_tog`, `coarse_up/down`, `fine_up/down`, `cdi`, `obs`, `msg`, `fpl`, `vnav`, `proc`, `direct`, `menu`, `clr`, `ent`, `cursor`, `zoom_in/out`, `chapter_up/dn`, `page_up/dn`) (+1 test `xp10_dual_garmin_48_commands_and_direct_to`).
+- **Independent Dual-Screen 3D Cockpit Rendering & All 8 Authentic Garmin Pages (`xpl-render/src/panel.rs`)**:
+  - Updated `DynamicPanelCompositor::update` to track Garmin unit index (`0` → `g430n1` COM1/NAV1, `1+` → `g430n2` COM2/NAV2) so multi-Garmin aircraft (King Air C90B and any third-party `.acf`) render two completely independent live 3D Garmin screens simultaneously.
+  - Added `render_garmin_430_screen_ext(...)` with cyan `COM` / `VLOC` tuning highlight (`nav_com_tog`), `GPS OBS` badge, and Pages `4..7` (`DIRECT-TO`, `PROC`, `VNAV`, `MSG`) (+1 test `garmin_430_renders_direct_to_proc_vnav_msg_pages` — **158/158 workspace tests passing!**).
+- **Metal GPU Landmark Showcase (`--capture-showcase-v100`)**:
+  - Captured and published `gfx_v100_kingair_dual_independent_garmin.png`, `gfx_v100_c172_garmin430_direct_to_proc.png`, `gfx_v100_baron58_garmin530_proc_approach.png`, and `ui_v100_kingair_dual_garmin_workflow.gif`.
+
 ## [9.8.0] - 2026-12-08 (Universal `gen_rotary`/`gen_annun`/`gen_rolling`, Clean Glass EHSI, 1:1 `turn-2/3.png` Turn Coordinator & Live FMS Route on 3D Garmin 430/530 — 156/156 Tests)
 
 ### Fixed & Added

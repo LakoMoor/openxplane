@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v9.8.0 &middot; RUST &middot; WGPU &middot; 156/156 TESTS PASSING</div>
+          <div class="pill">v10.0.0 &middot; RUST &middot; WGPU &middot; 158/158 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v100_kingair_dual_independent_garmin.png" alt="Beechcraft King Air C90B 3D cockpit with top Garmin GNS 530 on Moving Map and bottom Garmin GNS 430 simultaneously on DIRECT-TO with VLOC cyan highlight and clean Glass EHSI" data-lightbox="King Air C90B — Dual Independent Garmin GNS 530 + GNS 430 (v10.0.0) — Top unit (g430n1) on Color Moving Map while bottom unit (g430n2) simultaneously displays DIRECT-TO (D->) with VLOC cyan tuning highlight & clean Glass EHSI." />
+            <figcaption>
+              <strong>King Air Dual Independent Garmin (v10.0.0)</strong>
+              <span>Top <code>GNS 530</code> Map + bottom <code>GNS 430</code> <code>D-&gt;</code> simultaneously + clean EHSI.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v100_kingair_dual_garmin_workflow.gif" alt="24-frame animated GIF inside King Air C90B 3D cockpit operating both independent Garmin GNS 530 and GNS 430 units through COM VLOC tuning, Direct-To, PROC, VNAV, OBS and MSG" data-lightbox="King Air C90B Dual-Garmin Live Workflow (24-frame Metal GPU capture) — Real-time execution of g430n1_* & g430n2_* commands: COM/VLOC toggle, coarse tuning, D-> Direct-To → ENT, PROC, VNAV, OBS & MSG across both independent 3D screens." />
+            <figcaption>
+              <strong>Dual-Garmin Live Workflow (GIF, v10.0.0)</strong>
+              <span>24-frame King Air C90B: <code>COM/VLOC</code>, <code>D-&gt;</code>, <code>PROC</code>, <code>VNAV</code>, <code>OBS</code> &amp; <code>MSG</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v100_baron58_garmin530_proc_approach.png" alt="Beechcraft Baron B58 3D cockpit showing center Garmin GNS 530 PROCEDURES page with ILS RWY 16L highlighted in cyan and GPS OBS active" data-lightbox="Baron B58 — 3D Garmin GNS 530 PROC ILS 16L (v10.0.0) — Interactive PROCEDURES page (ILS RWY 16L / RNAV RWY 16R / VIS RWY 34R) and GPS OBS rendered directly inside Baron B58's 3D GNS 530." />
+            <figcaption>
+              <strong>Baron B58 GNS 530 PROC ILS 16L (v10.0.0)</strong>
+              <span>Interactive <code>PROCEDURES</code> (<code>ILS RWY 16L</code>) &amp; <code>GPS OBS</code> in 3D GNS 530.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v100_c172_garmin430_direct_to_proc.png" alt="Cessna 172SP 3D cockpit with Garmin GNS 430 showing DIRECT-TO waypoint dialog and cyan VLOC tuning box alongside all analog gauges" data-lightbox="Cessna 172SP — 3D Garmin GNS 430 DIRECT-TO + VLOC (v10.0.0) — Interactive DIRECT-TO dialog and cyan VLOC tuning box rendered directly on C172SP's 3D Garmin 430 bezel." />
+            <figcaption>
+              <strong>C172SP Garmin 430 DIRECT-TO (v10.0.0)</strong>
+              <span>3D Garmin 430 <code>D-&gt;</code> popup, cyan <code>VLOC</code> highlight &amp; 1:1 analog gauges.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/gfx_v98_kingair_c90b_clean_ehsi_dual_garmin.png" alt="Beechcraft King Air C90B 3D cockpit with clean Glass EHSI showing cyan SEA and KSEA waypoints, magenta heading bug, dual live Garmin 530 and 430 and clean annunciators" data-lightbox="King Air C90B — Clean Glass EHSI + Dual Garmin (v9.8.0) — Zero 0123456789 glyph strip leak on HSI_glass_BC, universal gen_rotary/gen_annun/gen_rolling slicer & live FMS route on Dual Garmin 530 + 430." />
             <figcaption>

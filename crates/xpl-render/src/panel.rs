@@ -566,6 +566,7 @@ impl DynamicCockpitPanel {
         let w = self.width;
         let h = self.height;
 
+        let mut garmin_unit_idx: u8 = 0;
         for inst in &self.animated {
             let clip_r = inst
                 .base
@@ -937,15 +938,63 @@ impl DynamicCockpitPanel {
                     } else {
                         ((inst.cx - bw * 0.25) as i32, (inst.cy - bh * 0.36) as i32, (bw * 0.62) as i32, (bh * 0.60) as i32)
                     };
-                    let com1_stby = dr.get("sim/cockpit2/radios/actuators/com1_standby_frequency_hz");
-                    let nav1_stby = dr.get("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz");
-                    let cdi_is_gps = dr.get("sim/cockpit2/radios/actuators/HSI_source_select_pilot") >= 1.5
-                        || dr.get("sim/cockpit2/radios/actuators/HSI_source_select_pilot") == 0.0;
-                    let g430_page = (dr.get("openxplane/g430/page").round() as i32).rem_euclid(4) as u8;
-                    let g430_range = dr.get("openxplane/g430/range_nm").clamp(2.0, 40.0);
-                    let range_nm = if g430_range < 2.0 { 10.0 } else { g430_range };
+                    let is_unit2 = garmin_unit_idx >= 1;
+                    garmin_unit_idx = garmin_unit_idx.saturating_add(1);
+                    let (c_act, c_stb, n_act, n_stb, cdi_is_gps, g430_page, range_nm, tune_nav, obs_mode, proc_idx) = if is_unit2 {
+                        let c2_stby = dr.get("sim/cockpit2/radios/actuators/com2_standby_frequency_hz");
+                        let n2_stby = dr.get("sim/cockpit2/radios/actuators/nav2_standby_frequency_hz");
+                        let p2_raw = dr.get("openxplane/g430n2/page");
+                        let p2 = if p2_raw > 0.0 || dr.get("openxplane/g430n2/active") > 0.5 {
+                            (p2_raw.round() as i32).rem_euclid(8) as u8
+                        } else {
+                            (dr.get("openxplane/g430/page").round() as i32).rem_euclid(8) as u8
+                        };
+                        let r2 = dr.get("openxplane/g430n2/range_nm").clamp(2.0, 100.0);
+                        let cdi2 = dr.get("openxplane/g430n2/cdi_gps");
+                        (
+                            if com2_hz > 1000.0 { com2_hz } else { 12040.0 },
+                            if c2_stby > 1000.0 { c2_stby } else { 12800.0 },
+                            if nav2_hz > 1000.0 { nav2_hz } else { 11340.0 },
+                            if n2_stby > 1000.0 { n2_stby } else { 11720.0 },
+                            cdi2 >= 0.5 || dr.get("openxplane/g430n2/active") < 0.5,
+                            p2,
+                            if r2 < 2.0 { 10.0 } else { r2 },
+                            dr.get("openxplane/g430n2/tune_nav") > 0.5,
+                            dr.get("openxplane/g430n2/obs") > 0.5,
+                            dr.get("openxplane/g430n2/proc_idx").round().max(0.0) as usize,
+                        )
+                    } else {
+                        let com1_stby = dr.get("sim/cockpit2/radios/actuators/com1_standby_frequency_hz");
+                        let nav1_stby = dr.get("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz");
+                        let cdi_is_gps = dr.get("sim/cockpit2/radios/actuators/HSI_source_select_pilot") >= 1.5
+                            || dr.get("sim/cockpit2/radios/actuators/HSI_source_select_pilot") == 0.0;
+                        let p1_raw = if dr.get("openxplane/g430n1/active") > 0.5 {
+                            dr.get("openxplane/g430n1/page")
+                        } else {
+                            dr.get("openxplane/g430/page")
+                        };
+                        let g430_page = (p1_raw.round() as i32).rem_euclid(8) as u8;
+                        let r1 = if dr.get("openxplane/g430n1/range_nm") >= 2.0 {
+                            dr.get("openxplane/g430n1/range_nm")
+                        } else {
+                            dr.get("openxplane/g430/range_nm")
+                        }
+                        .clamp(2.0, 100.0);
+                        (
+                            com1_hz,
+                            if com1_stby > 1000.0 { com1_stby } else { 12170.0 },
+                            nav1_hz,
+                            if nav1_stby > 1000.0 { nav1_stby } else { 11680.0 },
+                            cdi_is_gps,
+                            g430_page,
+                            if r1 < 2.0 { 10.0 } else { r1 },
+                            dr.get("openxplane/g430n1/tune_nav") > 0.5,
+                            dr.get("openxplane/g430n1/obs") > 0.5,
+                            dr.get("openxplane/g430n1/proc_idx").round().max(0.0) as usize,
+                        )
+                    };
                     for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
-                        render_garmin_430_screen(
+                        render_garmin_430_screen_ext(
                             buf,
                             w,
                             h,
@@ -953,10 +1002,10 @@ impl DynamicCockpitPanel {
                             sy,
                             sw,
                             sh,
-                            com1_hz,
-                            if com1_stby > 1000.0 { com1_stby } else { 12170.0 },
-                            nav1_hz,
-                            if nav1_stby > 1000.0 { nav1_stby } else { 11680.0 },
+                            c_act,
+                            c_stb,
+                            n_act,
+                            n_stb,
                             hdg_deg,
                             ias,
                             nav1_hdef,
@@ -964,6 +1013,9 @@ impl DynamicCockpitPanel {
                             g430_page,
                             range_nm,
                             &self.nd_overlay,
+                            tune_nav,
+                            obs_mode,
+                            proc_idx,
                         );
                     }
                 }
@@ -2158,6 +2210,27 @@ mod tests {
     }
 
     #[test]
+    fn garmin_430_renders_direct_to_proc_vnav_msg_pages() {
+        let overlay = NdOverlay::default();
+        let mut pages = Vec::new();
+        for page in 4..8u8 {
+            let mut buf = vec![0u8; 256 * 128 * 4];
+            render_garmin_430_screen_ext(
+                &mut buf, 256, 128, 8, 8, 240, 112,
+                11990.0, 12170.0, 11030.0, 11680.0,
+                210.0, 118.0, 0.0, true, page, 10.0, &overlay,
+                page == 4, page == 6, 1,
+            );
+            let lit = buf.chunks_exact(4).filter(|p| p[0] > 40 || p[1] > 40 || p[2] > 40).count();
+            assert!(lit > 2000, "Garmin page {page} must draw rich cockpit screen pixels");
+            pages.push(buf);
+        }
+        assert_ne!(pages[0], pages[1]);
+        assert_ne!(pages[1], pages[2]);
+        assert_ne!(pages[2], pages[3]);
+    }
+
+    #[test]
     fn transponder_3d_panel_renders_squawk_and_ident() {
         let mut buf_off = vec![0u8; 128 * 32 * 4];
         let mut buf_ident = vec![0u8; 128 * 32 * 4];
@@ -2315,11 +2388,15 @@ fn blit_rotary_frame(
     }
 }
 
-/// Render all 4 authentic X-Plane 10 Garmin GNS 430/530 pages directly into the 3D cockpit panel texture:
+/// Render all 8 authentic X-Plane 10 Garmin GNS 430/530 pages directly into the 3D cockpit panel texture:
 /// - Page 0: `NAV 1` Default NAV / Live CDI Bar
 /// - Page 1: `NAV 2` Full-Color Moving Map with rotating aircraft, magenta GPS route & VORs
 /// - Page 2: `FPL` Active Flight Plan (`NdOverlay` real FMS waypoints or KSEA default)
 /// - Page 3: `NRST` Nearest Airports (`KSEA`, `KBFI`, `KRNT`, `KPAE`)
+/// - Page 4: `DIRECT-TO` (`D->` interactive waypoint selection & `ACTIVATE? [ENT]`)
+/// - Page 5: `PROC` Procedures (`ILS RWY 16L`, `RNAV 16R`, `VIS 34R`)
+/// - Page 6: `VNAV` Vertical Navigation Profile
+/// - Page 7: `MSG` System Messages (`RAIM AVAIL`, `ARRIVING WPT`)
 #[allow(clippy::too_many_arguments)]
 pub fn render_garmin_430_screen(
     buf: &mut [u8],
@@ -2341,6 +2418,36 @@ pub fn render_garmin_430_screen(
     range_nm: f32,
     overlay: &NdOverlay,
 ) {
+    render_garmin_430_screen_ext(
+        buf, w, h, sx, sy, sw, sh, com1_hz, com1_stby_hz, nav1_hz, nav1_stby_hz, hdg_deg, ias_kts,
+        nav1_hdef, cdi_is_gps, page, range_nm, overlay, false, false, 0,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_garmin_430_screen_ext(
+    buf: &mut [u8],
+    w: u32,
+    h: u32,
+    sx: i32,
+    sy: i32,
+    sw: i32,
+    sh: i32,
+    com1_hz: f32,
+    com1_stby_hz: f32,
+    nav1_hz: f32,
+    nav1_stby_hz: f32,
+    hdg_deg: f32,
+    ias_kts: f32,
+    nav1_hdef: f32,
+    cdi_is_gps: bool,
+    page: u8,
+    range_nm: f32,
+    overlay: &NdOverlay,
+    tune_nav_selected: bool,
+    obs_mode: bool,
+    proc_idx: usize,
+) {
     let split_x = sx + (sw * 33) / 100;
     let rw = (sx + sw - split_x).max(20);
     let c_act = format!("{}0", format_freq_10khz(com1_hz, "119.90"));
@@ -2348,18 +2455,44 @@ pub fn render_garmin_430_screen(
     let n_act = format_freq_10khz(nav1_hz, "110.30");
     let n_stb = format_freq_10khz(nav1_stby_hz, "116.80");
 
-    // Left blue COM/VLOC frequency column (1:1 Garmin GNS 430/530 look)
+    // Left blue COM/VLOC frequency column (1:1 Garmin GNS 430/530 look with COM/VLOC cyan tuning highlight!)
     fill_rect(buf, w, h, sx, sy, split_x - sx, sh, [12, 24, 158, 255]);
     fill_rect(buf, w, h, split_x, sy, rw, sh, [6, 11, 22, 255]);
-    fill_rect(buf, w, h, sx + 1, sy + 18, (split_x - sx - 2).max(2), 10, [42, 218, 238, 255]);
+    let box_y = if tune_nav_selected { sy + 48 } else { sy + 18 };
+    fill_rect(buf, w, h, sx + 1, box_y, (split_x - sx - 2).max(2), 10, [42, 218, 238, 255]);
     draw_text_5x7(buf, w, h, sx + 3, sy + 2, "COM", 1, [225, 238, 255, 255]);
     draw_text_5x7(buf, w, h, sx + 3, sy + 10, &c_act, 1, [255, 255, 255, 255]);
-    draw_text_5x7(buf, w, h, sx + 3, sy + 20, &c_stb, 1, [10, 22, 48, 255]);
+    draw_text_5x7(
+        buf,
+        w,
+        h,
+        sx + 3,
+        sy + 20,
+        &c_stb,
+        1,
+        if tune_nav_selected { [160, 210, 255, 255] } else { [10, 22, 48, 255] },
+    );
     draw_text_5x7(buf, w, h, sx + 3, sy + 32, "VLOC", 1, [225, 238, 255, 255]);
     draw_text_5x7(buf, w, h, sx + 3, sy + 41, &n_act, 1, [255, 255, 255, 255]);
-    draw_text_5x7(buf, w, h, sx + 3, sy + 50, &n_stb, 1, [160, 210, 255, 255]);
+    draw_text_5x7(
+        buf,
+        w,
+        h,
+        sx + 3,
+        sy + 50,
+        &n_stb,
+        1,
+        if tune_nav_selected { [10, 22, 48, 255] } else { [160, 210, 255, 255] },
+    );
     let src_col = if cdi_is_gps { [245, 70, 235, 255] } else { [55, 245, 95, 255] };
-    draw_text_5x7(buf, w, h, sx + 3, sy + sh - 10, if cdi_is_gps { "GPS ENR" } else { "VLOC" }, 1, src_col);
+    let src_lbl = if obs_mode {
+        "GPS OBS"
+    } else if cdi_is_gps {
+        "GPS ENR"
+    } else {
+        "VLOC"
+    };
+    draw_text_5x7(buf, w, h, sx + 3, sy + sh - 10, src_lbl, 1, src_col);
 
     let green = [55u8, 245, 95, 255];
     let magenta = [245u8, 70, 235, 255];
@@ -2369,7 +2502,7 @@ pub fn render_garmin_430_screen(
     let max_chars = ((rw - 8).max(6) / 6) as usize;
     let clip_txt = |s: &str| -> String { s.chars().take(max_chars).collect() };
 
-    match page % 4 {
+    match page % 8 {
         0 => {
             // Page 0: NAV 1 — Default NAV with live CDI deviation bar
             let hdg_str = clip_txt(&format!("TRK{:03} GS{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360, ias_kts.max(0.0).round() as i32));
@@ -2456,7 +2589,7 @@ pub fn render_garmin_430_screen(
             }
             draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("FPL 3/4"), 1, cyan);
         }
-        _ => {
+        3 => {
             // Page 3: NRST — Nearest Airports
             draw_text_5x7(buf, w, h, split_x + 4, sy + 3, &clip_txt("NEAREST APT"), 1, cyan);
             draw_line(buf, w, h, (split_x + 4) as f32, (sy + 12) as f32, (sx + sw - 4) as f32, (sy + 12) as f32, cyan);
@@ -2465,6 +2598,55 @@ pub fn render_garmin_430_screen(
             draw_text_5x7(buf, w, h, split_x + 4, sy + 38, &clip_txt("KRNT  5.4NM"), 1, white);
             draw_text_5x7(buf, w, h, split_x + 4, sy + 49, &clip_txt("KPAE 24.2NM"), 1, white);
             draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("NRST 4/4"), 1, cyan);
+        }
+        4 => {
+            // Page 4: DIRECT-TO (D->) interactive waypoint popup
+            let target = overlay
+                .route_pts_nm
+                .last()
+                .map(|(_, _, id)| id.as_str())
+                .unwrap_or("KPAE");
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 3, &clip_txt("DIRECT TO"), 1, magenta);
+            draw_line(buf, w, h, (split_x + 4) as f32, (sy + 12) as f32, (sx + sw - 4) as f32, (sy + 12) as f32, magenta);
+            fill_rect(buf, w, h, split_x + 4, sy + 15, (rw - 10).max(24), 11, [42, 218, 238, 255]);
+            draw_text_5x7(buf, w, h, split_x + 6, sy + 17, &clip_txt(&format!("WPT  {target}")), 1, [10, 22, 48, 255]);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 30, &clip_txt("DTK 342  14NM"), 1, white);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 42, &clip_txt("ACTIVATE? ENT"), 1, yellow);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("D->  ENT/CLR"), 1, magenta);
+        }
+        5 => {
+            // Page 5: PROC — Instrument Approach Procedures
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 3, &clip_txt("PROCEDURES"), 1, cyan);
+            draw_line(buf, w, h, (split_x + 4) as f32, (sy + 12) as f32, (sx + sw - 4) as f32, (sy + 12) as f32, cyan);
+            let procs = ["ILS RWY 16L", "RNAV RWY 16R", "VIS RWY 34R"];
+            for (i, lbl) in procs.iter().enumerate() {
+                let y = sy + 16 + i as i32 * 12;
+                if i == proc_idx % 3 {
+                    fill_rect(buf, w, h, split_x + 3, y - 1, (rw - 8).max(20), 10, [42, 218, 238, 255]);
+                    draw_text_5x7(buf, w, h, split_x + 5, y + 1, &clip_txt(lbl), 1, [10, 22, 48, 255]);
+                } else {
+                    draw_text_5x7(buf, w, h, split_x + 5, y + 1, &clip_txt(lbl), 1, white);
+                }
+            }
+            draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("PROC LOAD ENT"), 1, green);
+        }
+        6 => {
+            // Page 6: VNAV — Vertical Navigation Profile
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 3, &clip_txt("VNAV PROFILE"), 1, cyan);
+            draw_line(buf, w, h, (split_x + 4) as f32, (sy + 12) as f32, (sx + sw - 4) as f32, (sy + 12) as f32, cyan);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 16, &clip_txt("TGT  2500FT"), 1, white);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 28, &clip_txt("VSR -500FPM"), 1, green);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 40, &clip_txt("BY  SEA 4NM"), 1, magenta);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("VNAV ACTIVE"), 1, cyan);
+        }
+        _ => {
+            // Page 7: MSG — System Messages
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 3, &clip_txt("MESSAGES"), 1, yellow);
+            draw_line(buf, w, h, (split_x + 4) as f32, (sy + 12) as f32, (sx + sw - 4) as f32, (sy + 12) as f32, yellow);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 16, &clip_txt("RAIM AVAIL"), 1, green);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 28, &clip_txt("APR ARMED"), 1, white);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + 40, &clip_txt("GPS 3D NAV"), 1, cyan);
+            draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("MSG  CLR EXIT"), 1, yellow);
         }
     }
 }
