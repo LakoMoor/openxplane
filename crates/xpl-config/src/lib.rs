@@ -991,6 +991,238 @@ pub fn execute_xp10_garmin_command(
     }
 }
 
+/// Unified 1:1 X-Plane 10 3D Cockpit Autopilot & Transponder (`XPDR`) state.
+#[derive(Debug, Clone)]
+pub struct Xp10AutopilotXpdrState {
+    pub servos_on: bool,
+    pub fd_on: bool,
+    pub hdg_mode: bool,
+    pub nav_mode: bool,
+    pub alt_mode: bool,
+    pub apr_mode: bool,
+    pub vs_mode: bool,
+    pub squawk_code: u16,
+    pub xpdr_mode: u8, // 0=OFF, 1=STBY, 2=ON, 3=ALT
+    pub xpdr_ident: bool,
+}
+
+impl Default for Xp10AutopilotXpdrState {
+    fn default() -> Self {
+        Self {
+            servos_on: true,
+            fd_on: true,
+            hdg_mode: true,
+            nav_mode: false,
+            alt_mode: true,
+            apr_mode: false,
+            vs_mode: false,
+            squawk_code: 1200,
+            xpdr_mode: 3, // ALT
+            xpdr_ident: false,
+        }
+    }
+}
+
+/// Execute an authentic X-Plane 10 3D cockpit Autopilot (`sim/autopilot/*`) or Transponder (`sim/transponder/*`) command.
+pub fn execute_xp10_autopilot_xpdr_command(cmd: &str, st: &mut Xp10AutopilotXpdrState) -> bool {
+    let step_octal_digit = |code: u16, place: u16, delta: i32| -> u16 {
+        let d = ((code / place) % 10) as i32;
+        let nd = (d + delta).rem_euclid(8) as u16;
+        code - (d as u16) * place + nd * place
+    };
+    match cmd {
+        "sim/autopilot/servos_toggle" | "sim/autopilot/servos_on" => {
+            st.servos_on = !st.servos_on;
+            true
+        }
+        "sim/autopilot/flight_director_toggle" | "sim/autopilot/fdir_toggle" => {
+            st.fd_on = !st.fd_on;
+            true
+        }
+        "sim/autopilot/heading" => {
+            st.hdg_mode = !st.hdg_mode;
+            if st.hdg_mode {
+                st.nav_mode = false;
+            }
+            true
+        }
+        "sim/autopilot/NAV" => {
+            st.nav_mode = !st.nav_mode;
+            if st.nav_mode {
+                st.hdg_mode = false;
+            }
+            true
+        }
+        "sim/autopilot/altitude_hold" => {
+            st.alt_mode = !st.alt_mode;
+            if st.alt_mode {
+                st.vs_mode = false;
+            }
+            true
+        }
+        "sim/autopilot/vertical_speed" => {
+            st.vs_mode = !st.vs_mode;
+            if st.vs_mode {
+                st.alt_mode = false;
+            }
+            true
+        }
+        "sim/autopilot/approach" => {
+            st.apr_mode = !st.apr_mode;
+            true
+        }
+        "sim/transponder/transponder_ident" => {
+            st.xpdr_ident = !st.xpdr_ident;
+            true
+        }
+        "sim/transponder/transponder_mode_up" => {
+            st.xpdr_mode = (st.xpdr_mode + 1).min(3);
+            true
+        }
+        "sim/transponder/transponder_mode_dn" => {
+            st.xpdr_mode = st.xpdr_mode.saturating_sub(1);
+            true
+        }
+        "sim/transponder/transponder_thousands_up" => {
+            st.squawk_code = step_octal_digit(st.squawk_code, 1000, 1);
+            true
+        }
+        "sim/transponder/transponder_thousands_down" => {
+            st.squawk_code = step_octal_digit(st.squawk_code, 1000, -1);
+            true
+        }
+        "sim/transponder/transponder_hundreds_up" => {
+            st.squawk_code = step_octal_digit(st.squawk_code, 100, 1);
+            true
+        }
+        "sim/transponder/transponder_hundreds_down" => {
+            st.squawk_code = step_octal_digit(st.squawk_code, 100, -1);
+            true
+        }
+        "sim/transponder/transponder_tens_up" => {
+            st.squawk_code = step_octal_digit(st.squawk_code, 10, 1);
+            true
+        }
+        "sim/transponder/transponder_tens_down" => {
+            st.squawk_code = step_octal_digit(st.squawk_code, 10, -1);
+            true
+        }
+        "sim/transponder/transponder_ones_up" => {
+            st.squawk_code = step_octal_digit(st.squawk_code, 1, 1);
+            true
+        }
+        "sim/transponder/transponder_ones_down" => {
+            st.squawk_code = step_octal_digit(st.squawk_code, 1, -1);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Universal X-Plane 10 3D cockpit electrical, lighting, fuel, anti-ice & instrument switch state
+/// (works identically on ANY stock or third-party X-Plane 10 `.acf`/`.obj` aircraft).
+#[derive(Debug, Clone)]
+pub struct Xp10SystemsSwitches {
+    pub battery_on: bool,
+    pub avionics_on: bool,
+    pub beacon: bool,
+    pub landing: bool,
+    pub taxi: bool,
+    pub nav: bool,
+    pub strobe: bool,
+    pub fuel_pump: bool,
+    pub pitot_heat: bool,
+    pub baro_inhg: f32,
+}
+
+impl Default for Xp10SystemsSwitches {
+    fn default() -> Self {
+        Self {
+            battery_on: true,
+            avionics_on: true,
+            beacon: true,
+            landing: false,
+            taxi: false,
+            nav: true,
+            strobe: true,
+            fuel_pump: false,
+            pitot_heat: false,
+            baro_inhg: 29.92,
+        }
+    }
+}
+
+/// Execute any standard X-Plane 10 electrical, lighting, fuel, anti-ice, or barometer 3D cockpit command.
+pub fn execute_xp10_universal_command(cmd: &str, sw: &mut Xp10SystemsSwitches) -> bool {
+    match cmd {
+        "sim/electrical/battery_1_toggle" | "sim/electrical/batteries_toggle" => {
+            sw.battery_on = !sw.battery_on;
+            true
+        }
+        "sim/electrical/battery_1_on" => {
+            sw.battery_on = true;
+            true
+        }
+        "sim/electrical/battery_1_off" => {
+            sw.battery_on = false;
+            true
+        }
+        "sim/systems/avionics_toggle" => {
+            sw.avionics_on = !sw.avionics_on;
+            true
+        }
+        "sim/systems/avionics_on" => {
+            sw.avionics_on = true;
+            true
+        }
+        "sim/systems/avionics_off" => {
+            sw.avionics_on = false;
+            true
+        }
+        "sim/lights/beacon_lights_toggle" => {
+            sw.beacon = !sw.beacon;
+            true
+        }
+        "sim/lights/landing_lights_toggle" => {
+            sw.landing = !sw.landing;
+            true
+        }
+        "sim/lights/taxi_lights_toggle" => {
+            sw.taxi = !sw.taxi;
+            true
+        }
+        "sim/lights/nav_lights_toggle" => {
+            sw.nav = !sw.nav;
+            true
+        }
+        "sim/lights/strobe_lights_toggle" => {
+            sw.strobe = !sw.strobe;
+            true
+        }
+        "sim/fuel/fuel_pumps_tog" | "sim/fuel/fuel_pump_1_tog" => {
+            sw.fuel_pump = !sw.fuel_pump;
+            true
+        }
+        "sim/ice/pitot_heat0_tog" | "sim/ice/pitot_heat_tog" => {
+            sw.pitot_heat = !sw.pitot_heat;
+            true
+        }
+        "sim/instruments/barometer_up" => {
+            sw.baro_inhg = (sw.baro_inhg + 0.01).clamp(28.00, 31.00);
+            true
+        }
+        "sim/instruments/barometer_down" => {
+            sw.baro_inhg = (sw.baro_inhg - 0.01).clamp(28.00, 31.00);
+            true
+        }
+        "sim/instruments/barometer_2992" => {
+            sw.baro_inhg = 29.92;
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn format_xp10_data_output(
@@ -1343,5 +1575,34 @@ mod tests {
         assert!((rng - 5.0).abs() < 1e-3);
         assert!(execute_xp10_garmin_command("sim/GPS/g430n1_fpl", &mut ca, &mut cs, &mut na, &mut ns, &mut gps, &mut page, &mut rng));
         assert_eq!(page, 2);
+    }
+
+    #[test]
+    fn xp10_autopilot_and_transponder_3d_commands_1to1() {
+        let mut st = Xp10AutopilotXpdrState::default();
+        assert_eq!(st.squawk_code, 1200);
+        assert!(execute_xp10_autopilot_xpdr_command("sim/transponder/transponder_thousands_up", &mut st));
+        assert!(execute_xp10_autopilot_xpdr_command("sim/transponder/transponder_ones_down", &mut st));
+        assert_eq!(st.squawk_code, 2207); // octal wrap 0 -> 7!
+        assert!(execute_xp10_autopilot_xpdr_command("sim/transponder/transponder_ident", &mut st));
+        assert!(st.xpdr_ident);
+        assert!(execute_xp10_autopilot_xpdr_command("sim/autopilot/NAV", &mut st));
+        assert!(st.nav_mode && !st.hdg_mode);
+        assert!(execute_xp10_autopilot_xpdr_command("sim/autopilot/approach", &mut st));
+        assert!(st.apr_mode);
+    }
+
+    #[test]
+    fn xp10_universal_cockpit_command_registry() {
+        let mut sw = Xp10SystemsSwitches::default();
+        assert!(execute_xp10_universal_command("sim/lights/landing_lights_toggle", &mut sw));
+        assert!(sw.landing);
+        assert!(execute_xp10_universal_command("sim/fuel/fuel_pumps_tog", &mut sw));
+        assert!(sw.fuel_pump);
+        assert!(execute_xp10_universal_command("sim/instruments/barometer_up", &mut sw));
+        assert!((sw.baro_inhg - 29.93).abs() < 1e-3);
+        assert!(execute_xp10_universal_command("sim/instruments/barometer_2992", &mut sw));
+        assert!((sw.baro_inhg - 29.92).abs() < 1e-3);
+        assert!(!execute_xp10_universal_command("sim/unknown/noop", &mut sw));
     }
 }

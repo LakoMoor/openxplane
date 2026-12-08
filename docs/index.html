@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v9.2.0 &middot; RUST &middot; WGPU &middot; 150/150 TESTS PASSING</div>
+          <div class="pill">v9.6.0 &middot; RUST &middot; WGPU &middot; 154/154 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v96_c172_closeup_gauges_fixed.png" alt="Close-up of Cessna 172SP 3D cockpit left gauges showing clean 15C and 15:11 Clock OAT, Fuel EGT Oil dials, live 114 kt Airspeed needle and Turn Coordinator" data-lightbox="1:1 Data-Driven C172SP Close-Up Gauges (v9.6.0) — Real -2.png Airspeed needle at 114 kt, clean separated Clock/OAT (15C / 15:11), real sprite Fuel/EGT/Oil needles & clean Turn Coordinator." />
+            <figcaption>
+              <strong>1:1 Data-Driven C172SP Gauges (v9.6.0)</strong>
+              <span>Real <code>-2.png</code> Airspeed (<code>114 kt</code>), clean Clock/OAT, Fuel/EGT/Oil &amp; Turn Coord.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v96_c172_closeup_live_gauges.gif" alt="24-frame animated GIF close-up of Cessna 172SP 3D cockpit gauges accelerating from 62 to 128 knots with banking Turn Coordinator, RPM and Garmin 430" data-lightbox="Live Close-Up C172SP 3D Gauges (24-frame Metal GPU capture) — Smooth Airspeed sweep 62→128 kt, banking Turn Coordinator, live RPM & cycling Garmin GNS 430 pages." />
+            <figcaption>
+              <strong>Live C172SP 3D Gauges Close-Up (GIF, v9.6.0)</strong>
+              <span>24-frame sweep: Airspeed <code>62&rarr;128 kt</code>, Turn Coord, RPM &amp; Garmin 430.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v96_kingair_c90b_dual_garmin_clean.png" alt="Beechcraft King Air C90B 3D cockpit with dual live Garmin GNS 530 and GNS 430 displays, live ALT transponder and twin-turboprop engine stack" data-lightbox="King Air C90B — Dual Live Garmin 530 + 430 (v9.6.0) — Both rad_GPS_530_screen & rad_GPS_430_screen alive in 3D cockpit alongside live ALT Transponder & turboprop gauges." />
+            <figcaption>
+              <strong>King Air C90B Dual Garmin 530+430 (v9.6.0)</strong>
+              <span>Dual live 3D Garmin (<code>GNS 530</code> + <code>GNS 430</code>), <code>ALT</code> XPDR &amp; turboprop stack.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v96_c172_full_cockpit_garmin_1to1.png" alt="Full Cessna 172SP 3D cockpit with universal data-driven analog instruments and live Garmin GNS 430 moving map" data-lightbox="Cessna 172SP Full 1:1 3D Cockpit (v9.6.0) — Universal data-driven X-Plane 10 cockpit instruments, .txt pivot parsing & live Garmin GNS 430 Moving Map." />
+            <figcaption>
+              <strong>C172SP Full 1:1 3D Cockpit (v9.6.0)</strong>
+              <span>Universal data-driven X-Plane 10 instruments &amp; live 3D Garmin GNS 430.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/gfx_v92_baron58_3d_cockpit_garmin_fpl.png" alt="Beechcraft Baron B58 3D cockpit with live illuminated center Garmin GNS 530 rendering Active Flight Plan and COM VLOC frequencies" data-lightbox="1:1 Live 3D Cockpit Garmin GNS 530 — Baron B58 (v9.2.0) — Real rad_GPS_530_screen rendered directly onto Baron B58's 3D cockpit Panel.png showing Active Flight Plan & COM/VLOC." />
             <figcaption>
@@ -983,8 +1011,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v9.2)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>150/150 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v9.6)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>154/154 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -1026,7 +1054,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 150 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 154 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

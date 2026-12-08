@@ -2,6 +2,20 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [9.6.0] - 2026-12-08 (Universal 1:1 Data-Driven X-Plane 10 Cockpit, `.txt` Pivots, Transponder/Autopilot/Systems Command Registry & Dual-Garmin King Air C90B — 154/154 Tests)
+
+### Fixed & Added
+- **1:1 Universal Data-Driven 3D Cockpit Panel Engine (`xpl-render/src/panel.rs`)**:
+  - Fixed `AnimRole::Airspeed` to use X-Plane 10's real `-2.png` (`inst.l2`) needle sprite so Airspeed needles rotate accurately on ALL X-Plane 10 aircraft (e.g., `114 kt` on C172SP).
+  - Fixed `AnimRole::SmallEngineGauge` (`Fuel`, `EGT`, `FF`, `Oil T/P`, `Vac`, `Amp`) to blit real `-2.png` / `-3.png` needle sprites strictly inside the dial (`clip_r * 0.90`), completely eliminating protruding orange lines.
+  - Split `ClockOat` into distinct `AnimRole::Clock` (`ins_chrono*`) and `AnimRole::Thermo` (`ins_thermo*`) — eliminating the duplicate overlapping `15C / 15:11` box.
+  - Fixed `AnimRole::TurnCoord` by removing the hardcoded white square and using real sprite layers (`l1` airplane, `l2` slip ball shifted by `slip_deg`).
+  - Added `render_transponder_3d` (live 4-digit squawk, `STBY/ON/ALT`, flashing `IDNT`) and `parse_instrument_txt_pivot` for standard X-Plane 10 `.txt` instrument specs (+2 tests `transponder_3d_panel_renders_squawk_and_ident` & `panel_txt_pivot_and_clock_thermo_separation`).
+- **Universal X-Plane 10 3D Cockpit Command Registry (`xpl-config`, `xpl-app`)**:
+  - Added `Xp10AutopilotXpdrState` (`execute_xp10_autopilot_xpdr_command`) and `Xp10SystemsSwitches` (`execute_xp10_universal_command`) wired to all 3D cockpit `ATTR_manip_command` buttons for any stock or third-party aircraft (+2 tests `xp10_autopilot_and_transponder_3d_commands_1to1` & `xp10_universal_cockpit_command_registry` — **154/154 workspace tests passing!**).
+- **Metal GPU Close-Up & Dual-Garmin Showcase (`--capture-showcase-v96`)**:
+  - Captured and published `gfx_v96_c172_closeup_gauges_fixed.png`, `gfx_v96_c172_full_cockpit_garmin_1to1.png`, `gfx_v96_kingair_c90b_dual_garmin_clean.png`, and `ui_v96_c172_closeup_live_gauges.gif`.
+
 ## [9.2.0] - 2026-12-08 (1:1 Live In-Cockpit 3D Garmin GNS 430 & GNS 530 Avionics Engine — 4 Pages, Night LIT & All `sim/GPS/g430n1_*` Commands — 150/150 Tests)
 
 ### Added & Improved

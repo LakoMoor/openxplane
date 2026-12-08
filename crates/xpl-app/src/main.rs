@@ -159,6 +159,14 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v92: Option<PathBuf>,
 
+    /// Render the v9.4.0 1:1 3D Cockpit Dual Garmin (King Air C90B), 3D Transponder/Autopilot & B747 6-Screen Glass Cockpit
+    #[arg(long)]
+    capture_showcase_v94: Option<PathBuf>,
+
+    /// Render the v9.6.0 Universal 1:1 Data-Driven 3D Cockpit Fix (C172SP close-up gauges, King Air C90B & live gauges GIF)
+    #[arg(long)]
+    capture_showcase_v96: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -242,6 +250,8 @@ struct OpenXPlaneApp {
     show_xp10_data_io: bool,
     xp10_qf: xpl_config::Xp10QuickFlightState,
     qflite_tex: Option<egui::TextureHandle>,
+    ap_xpdr: xpl_config::Xp10AutopilotXpdrState,
+    sys_switches: xpl_config::Xp10SystemsSwitches,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
     replay_scrub_sec: f32,
@@ -577,6 +587,8 @@ impl OpenXPlaneApp {
             show_xp10_data_io: false,
             xp10_qf: xpl_config::Xp10QuickFlightState::default(),
             qflite_tex: None,
+            ap_xpdr: xpl_config::Xp10AutopilotXpdrState::default(),
+            sys_switches: xpl_config::Xp10SystemsSwitches::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
             replay_scrub_sec: 14.2,
@@ -4978,8 +4990,37 @@ impl ApplicationHandler for OpenXPlaneApp {
                                             self.datarefs.set("openxplane/g430/page", g430_page as f32);
                                             self.datarefs.set("openxplane/g430/range_nm", self.gns530.range_nm);
                                         }
+                                        let ap_xpdr_handled = xpl_config::execute_xp10_autopilot_xpdr_command(
+                                            command,
+                                            &mut self.ap_xpdr,
+                                        );
+                                        if ap_xpdr_handled {
+                                            self.datarefs.set("sim/cockpit2/autopilot/servos_on", if self.ap_xpdr.servos_on { 1.0 } else { 0.0 });
+                                            self.datarefs.set("sim/cockpit2/autopilot/flight_director_mode", if self.ap_xpdr.fd_on { 2.0 } else { 0.0 });
+                                            self.datarefs.set("sim/cockpit2/autopilot/heading_status", if self.ap_xpdr.hdg_mode { 2.0 } else { 0.0 });
+                                            self.datarefs.set("sim/cockpit2/autopilot/nav_status", if self.ap_xpdr.nav_mode { 2.0 } else { 0.0 });
+                                            self.datarefs.set("sim/cockpit2/autopilot/altitude_hold_status", if self.ap_xpdr.alt_mode { 2.0 } else { 0.0 });
+                                            self.datarefs.set("sim/cockpit2/autopilot/approach_status", if self.ap_xpdr.apr_mode { 2.0 } else { 0.0 });
+                                            self.datarefs.set("sim/cockpit/radios/transponder_code", self.ap_xpdr.squawk_code as f32);
+                                            self.datarefs.set("sim/cockpit/radios/transponder_mode", self.ap_xpdr.xpdr_mode as f32);
+                                            self.datarefs.set("sim/cockpit/radios/transponder_id", if self.ap_xpdr.xpdr_ident { 1.0 } else { 0.0 });
+                                        }
+                                        let sys_handled = xpl_config::execute_xp10_universal_command(
+                                            command,
+                                            &mut self.sys_switches,
+                                        );
+                                        if sys_handled {
+                                            self.datarefs.set("sim/cockpit2/electrical/battery_on[0]", if self.sys_switches.battery_on { 1.0 } else { 0.0 });
+                                            self.datarefs.set("sim/cockpit2/switches/avionics_power_on", if self.sys_switches.avionics_on { 1.0 } else { 0.0 });
+                                            self.datarefs.set("sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot", self.sys_switches.baro_inhg);
+                                            self.controls.beacon_light = self.sys_switches.beacon;
+                                            self.controls.landing_light = self.sys_switches.landing;
+                                            self.controls.taxi_light = self.sys_switches.taxi;
+                                            self.controls.nav_light = self.sys_switches.nav;
+                                            self.controls.strobe_light = self.sys_switches.strobe;
+                                        }
                                         // Execute embedded XLua command handler if registered, otherwise toggle fallback
-                                        let handled = g430_handled || self.xlua.invoke_command(command, &mut self.datarefs);
+                                        let handled = g430_handled || ap_xpdr_handled || sys_handled || self.xlua.invoke_command(command, &mut self.datarefs);
                                         if !handled {
                                             let cur = self.datarefs.get(command);
                                             let next = if cur > 0.5 { 0.0 } else { 1.0 };
@@ -12087,6 +12128,390 @@ fn capture_showcase_v92(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// v9.4.0 Showcase: 1:1 3D Cockpit Dual Garmin (GNS 530 + GNS 430) in King Air C90B (Day & Night LIT),
+/// live 3D Transponder & Autopilot Annunciators, Boeing 747-400 6-Screen Glass Cockpit, and 24-frame live King Air GIF.
+fn capture_showcase_v94(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v94 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v9.4 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v94"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = true;
+
+    let c90_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/KingAir C90B/KingAirC90B.acf");
+    let mut c90_eye = Vec3::new(-0.34, 0.56, -0.80);
+    if c90_path.is_file() {
+        if let Ok(c90_acf) = AcfAircraft::from_file(&c90_path) {
+            c90_eye = c90_acf.pilot_eye_m - c90_acf.cg_m;
+            let c90_dir = c90_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c90_acf, &c90_dir);
+            app.acf.name = "Beechcraft King Air C90B".to_string();
+        }
+    }
+
+    let make_c90_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, page: u8, squawk: f32, ident: bool| {
+        let mut dr = DataRefStore::new();
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", 88.0);
+        dr.set("sim/cockpit2/engine/indicators/N1_percent[1]", 88.0);
+        dr.set("sim/cockpit2/engine/indicators/engine_speed_rpm[0]", 1900.0);
+        dr.set("sim/cockpit2/engine/indicators/engine_speed_rpm[1]", 1900.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_frequency_hz", 11990.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", 12170.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", 11030.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", 11680.0);
+        dr.set("sim/cockpit2/radios/actuators/HSI_source_select_pilot", 2.0);
+        dr.set("sim/cockpit2/radios/indicators/nav1_hdef_dots_pilot", 0.35);
+        dr.set("sim/cockpit2/autopilot/servos_on", 1.0);
+        dr.set("sim/cockpit2/autopilot/flight_director_mode", 2.0);
+        dr.set("sim/cockpit2/autopilot/heading_status", 2.0);
+        dr.set("sim/cockpit2/autopilot/altitude_hold_status", 2.0);
+        dr.set("sim/cockpit/radios/transponder_code", squawk);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr.set("sim/cockpit/radios/transponder_id", if ident { 1.0 } else { 0.0 });
+        dr.set("openxplane/g430/page", page as f32);
+        dr.set("openxplane/g430/range_nm", 10.0);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1450.0, 520.0, -640.0);
+    let ac_r = Quat::from_rotation_y(0.46) * Quat::from_rotation_z(-0.14) * Quat::from_rotation_x(0.04);
+    let cam_c90 = ac_p + ac_r * (c90_eye + Vec3::new(0.26, -0.05, 0.14));
+    let tgt_c90 = ac_p + ac_r * (c90_eye + Vec3::new(0.32, -0.24, -1.15));
+
+    // 1. gfx_v94_kingair_c90b_dual_garmin_cockpit.png (Daytime King Air C90B 3D cockpit with Dual Garmin 530 + 430 & XPDR!)
+    let dr_day = make_c90_dr(208.0, 186.0, 3200.0, 3.0, -8.0, 1, 1200.0, true);
+    renderer
+        .render_to_png(
+            cam_c90,
+            tgt_c90,
+            ac_p,
+            ac_r,
+            &dr_day,
+            15.6,
+            &[],
+            &out_dir.join("gfx_v94_kingair_c90b_dual_garmin_cockpit.png"),
+        )
+        .expect("save gfx_v94_kingair_c90b_dual_garmin_cockpit.png");
+    log::info!("Saved gfx_v94_kingair_c90b_dual_garmin_cockpit.png");
+
+    // 2. gfx_v94_kingair_c90b_night_cockpit_lit.png (Nighttime King Air C90B 3D cockpit with glowing LIT Dual Garmin & XPDR!)
+    let dr_night = make_c90_dr(162.0, 178.0, 2900.0, 2.2, -5.0, 2, 7700.0, true);
+    renderer
+        .render_to_png(
+            cam_c90,
+            tgt_c90,
+            ac_p,
+            ac_r,
+            &dr_night,
+            21.6,
+            &[],
+            &out_dir.join("gfx_v94_kingair_c90b_night_cockpit_lit.png"),
+        )
+        .expect("save gfx_v94_kingair_c90b_night_cockpit_lit.png");
+    log::info!("Saved gfx_v94_kingair_c90b_night_cockpit_lit.png");
+
+    // 3. ui_v94_kingair_dual_garmin_ap_live.gif (24 frames: King Air C90B banking with Dual Garmin page cycle + IDENT flash!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let page = (f / 6) as u8;
+        let hdg = (196.0 + t * 52.0).rem_euclid(360.0);
+        let roll = -12.0 + 22.0 * (t * std::f32::consts::TAU).sin();
+        let ident = f % 4 < 2;
+        let ac_f = ac_p + Vec3::new(t * 180.0, t * 35.0, -t * 320.0);
+        let r_f = Quat::from_rotation_y(0.46 - t * 0.24) * Quat::from_rotation_z(roll.to_radians()) * Quat::from_rotation_x(0.04);
+        let cam_f = ac_f + r_f * (c90_eye + Vec3::new(0.26, -0.05, 0.14));
+        let tgt_f = ac_f + r_f * (c90_eye + Vec3::new(0.32, -0.24, -1.15));
+        let dr_f = make_c90_dr(hdg, 184.0 + t * 10.0, 3200.0 + t * 220.0, 2.8, roll, page, 1200.0, ident);
+        app.fdm.state.position_m = ac_f;
+        app.fdm.state.velocity_world = Vec3::new(-48.0, 3.0, -82.0);
+        app.fdm.state.pitch_deg = 2.8;
+        app.fdm.state.roll_deg = roll;
+        app.fdm.state.heading_deg = hdg;
+        app.fdm.state.mach = 0.28;
+        app.fdm.state.g_load = 1.06;
+        app.fdm.n1_pct = 88.0;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                cam_f,
+                tgt_f,
+                ac_f,
+                r_f,
+                &dr_f,
+                16.0,
+                &[],
+                &jobs,
+                &delta,
+            )
+            .expect("render ui_v94_kingair_dual_garmin_ap_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        180,
+        &out_dir.join("ui_v94_kingair_dual_garmin_ap_live.gif"),
+    )
+    .expect("save ui_v94_kingair_dual_garmin_ap_live.gif");
+    log::info!("Saved ui_v94_kingair_dual_garmin_ap_live.gif (24 frames)");
+
+    // 4. gfx_v94_b747_3d_cockpit_glass_6screens.png (Boeing 747-400 United 6-Screen Glass Cockpit over Puget Sound!)
+    let b747_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+    if b747_path.is_file() {
+        if let Ok(b747_acf) = AcfAircraft::from_file(&b747_path) {
+            let b747_eye = b747_acf.pilot_eye_m - b747_acf.cg_m;
+            let b747_dir = b747_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b747_acf, &b747_dir);
+            let mut dr_747 = make_c90_dr(214.0, 268.0, 8400.0, 4.2, -10.0, 1, 2410.0, false);
+            dr_747.set("sim/cockpit2/engine/indicators/N1_percent[2]", 88.0);
+            dr_747.set("sim/cockpit2/engine/indicators/N1_percent[3]", 88.0);
+            let cam_747 = ac_p + ac_r * (b747_eye + Vec3::new(0.24, -0.04, 0.12));
+            let tgt_747 = ac_p + ac_r * (b747_eye + Vec3::new(0.32, -0.26, -1.25));
+            renderer
+                .render_to_png(
+                    cam_747,
+                    tgt_747,
+                    ac_p,
+                    ac_r,
+                    &dr_747,
+                    16.4,
+                    &[],
+                    &out_dir.join("gfx_v94_b747_3d_cockpit_glass_6screens.png"),
+                )
+                .expect("save gfx_v94_b747_3d_cockpit_glass_6screens.png");
+            log::info!("Saved gfx_v94_b747_3d_cockpit_glass_6screens.png");
+        }
+    }
+}
+
+/// v9.6.0 Showcase: Universal 1:1 Data-Driven 3D Cockpit Verification —
+/// 1. Exact close-up of C172SP left instrument panel (Clock/OAT, Fuel, EGT/FF, Oil T/P, Vac/Amp, Airspeed, Turn Coordinator)
+/// 2. Full C172SP 3D cockpit with fixed gauges & live Garmin GNS 430
+/// 3. King Air C90B 3D cockpit with Dual Garmin (GNS 530 + GNS 430) & live Transponder
+/// 4. 24-frame live close-up GIF watching Airspeed, Turn Coordinator, RPM & Garmin animate smoothly!
+fn capture_showcase_v96(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v96 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v9.6 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v96"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    let mut c172_eye = Vec3::new(-0.24, 0.36, 0.10);
+    if c172_path.is_file() {
+        if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+            c172_eye = c172_acf.pilot_eye_m - c172_acf.cg_m;
+            let c172_dir = c172_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c172_acf, &c172_dir);
+            app.acf.name = "Cessna 172SP Skyhawk".to_string();
+        }
+    }
+
+    let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, rpm: f32, page: u8| {
+        let mut dr = DataRefStore::new();
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/cockpit2/engine/indicators/engine_speed_rpm[0]", rpm);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/weather/temperature_ambient_c", 15.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_frequency_hz", 11990.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", 12170.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", 11030.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", 11680.0);
+        dr.set("sim/cockpit2/radios/actuators/HSI_source_select_pilot", 2.0);
+        dr.set("sim/cockpit/radios/transponder_code", 1200.0);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr.set("openxplane/g430/page", page as f32);
+        dr.set("openxplane/g430/range_nm", 10.0);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1250.0, 420.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.12) * Quat::from_rotation_x(0.04);
+
+    // 1. gfx_v96_c172_closeup_gauges_fixed.png (Exact close-up of left gauges matching user's photo!)
+    let dr_close = make_dr(212.0, 114.0, 1810.0, 3.2, -8.0, 2450.0, 1);
+    let cam_close = ac_p + ac_r * (c172_eye + Vec3::new(-0.08, -0.10, -0.16));
+    let tgt_close = ac_p + ac_r * (c172_eye + Vec3::new(-0.10, -0.22, -0.95));
+    renderer
+        .render_to_png(
+            cam_close,
+            tgt_close,
+            ac_p,
+            ac_r,
+            &dr_close,
+            15.6,
+            &[],
+            &out_dir.join("gfx_v96_c172_closeup_gauges_fixed.png"),
+        )
+        .expect("save gfx_v96_c172_closeup_gauges_fixed.png");
+    log::info!("Saved gfx_v96_c172_closeup_gauges_fixed.png");
+
+    // 2. gfx_v96_c172_full_cockpit_garmin_1to1.png (Full C172SP 3D cockpit with fixed gauges & live Garmin 430!)
+    let cam_full = ac_p + ac_r * (c172_eye + Vec3::new(0.18, -0.07, 0.06));
+    let tgt_full = ac_p + ac_r * (c172_eye + Vec3::new(0.24, -0.22, -1.10));
+    renderer
+        .render_to_png(
+            cam_full,
+            tgt_full,
+            ac_p,
+            ac_r,
+            &dr_close,
+            15.6,
+            &[],
+            &out_dir.join("gfx_v96_c172_full_cockpit_garmin_1to1.png"),
+        )
+        .expect("save gfx_v96_c172_full_cockpit_garmin_1to1.png");
+    log::info!("Saved gfx_v96_c172_full_cockpit_garmin_1to1.png");
+
+    // 3. ui_v96_c172_closeup_live_gauges.gif (24 frames: Airspeed 60->128 kt, Turn Coordinator banking, live RPM!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let ias = 62.0 + t * 66.0;
+        let roll = -18.0 + 36.0 * (t * std::f32::consts::TAU).sin();
+        let rpm = 1750.0 + t * 800.0;
+        let hdg = (200.0 + t * 42.0).rem_euclid(360.0);
+        let ac_f = ac_p + Vec3::new(t * 120.0, t * 25.0, -t * 220.0);
+        let r_f = Quat::from_rotation_y(0.42 - t * 0.20) * Quat::from_rotation_z(roll.to_radians()) * Quat::from_rotation_x(0.04);
+        let cam_f = ac_f + r_f * (c172_eye + Vec3::new(0.08, -0.09, -0.06));
+        let tgt_f = ac_f + r_f * (c172_eye + Vec3::new(0.10, -0.22, -1.00));
+        let dr_f = make_dr(hdg, ias, 1800.0 + t * 250.0, 3.0, roll, rpm, (f / 6) as u8);
+        let rgba = renderer
+            .render_to_rgba(cam_f, tgt_f, ac_f, r_f, &dr_f, 15.6, &[])
+            .expect("render ui_v96_c172_closeup_live_gauges frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        110,
+        &out_dir.join("ui_v96_c172_closeup_live_gauges.gif"),
+    )
+    .expect("save ui_v96_c172_closeup_live_gauges.gif");
+    log::info!("Saved ui_v96_c172_closeup_live_gauges.gif (24 frames)");
+
+    // 4. gfx_v96_kingair_c90b_dual_garmin_clean.png (King Air C90B 3D cockpit with fixed gauges & Dual Garmin 530 + 430!)
+    let c90_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/KingAir C90B/KingAirC90B.acf");
+    if c90_path.is_file() {
+        if let Ok(c90_acf) = AcfAircraft::from_file(&c90_path) {
+            let c90_eye = c90_acf.pilot_eye_m - c90_acf.cg_m;
+            let c90_dir = c90_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c90_acf, &c90_dir);
+            let mut dr_c90 = make_dr(208.0, 186.0, 3200.0, 3.0, -8.0, 1900.0, 1);
+            dr_c90.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+            dr_c90.set("sim/cockpit/radios/transponder_id", 1.0);
+            let cam_c90 = ac_p + ac_r * (c90_eye + Vec3::new(0.26, -0.05, 0.14));
+            let tgt_c90 = ac_p + ac_r * (c90_eye + Vec3::new(0.32, -0.24, -1.15));
+            renderer
+                .render_to_png(
+                    cam_c90,
+                    tgt_c90,
+                    ac_p,
+                    ac_r,
+                    &dr_c90,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v96_kingair_c90b_dual_garmin_clean.png"),
+                )
+                .expect("save gfx_v96_kingair_c90b_dual_garmin_clean.png");
+            log::info!("Saved gfx_v96_kingair_c90b_dual_garmin_clean.png");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -12116,7 +12541,17 @@ fn main() {
     let showcase_v88_dir = cli.capture_showcase_v88.clone();
     let showcase_v90_dir = cli.capture_showcase_v90.clone();
     let showcase_v92_dir = cli.capture_showcase_v92.clone();
+    let showcase_v94_dir = cli.capture_showcase_v94.clone();
+    let showcase_v96_dir = cli.capture_showcase_v96.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v96_dir {
+        capture_showcase_v96(app, &dir);
+        return;
+    }
+    if let Some(dir) = showcase_v94_dir {
+        capture_showcase_v94(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v92_dir {
         capture_showcase_v92(app, &dir);
         return;

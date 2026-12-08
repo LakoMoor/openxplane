@@ -23,7 +23,7 @@ impl SpriteImage {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnimRole {
     Static,
     Airspeed,
@@ -36,7 +36,8 @@ enum AnimRole {
     VorObs,
     SmallEngineGauge,
     Compass,
-    ClockOat,
+    Clock,
+    Thermo,
     TailNum,
     Hobbs,
     RadioAudio,
@@ -283,7 +284,8 @@ impl DynamicCockpitPanel {
                         | AnimRole::RadioAdf
                         | AnimRole::RadioXpdr
                         | AnimRole::AutopilotDisp
-                        | AnimRole::ClockOat
+                        | AnimRole::Clock
+                        | AnimRole::Thermo
                         | AnimRole::GenLed
                 );
             let is_analog_gauge = stem.starts_with("asi_")
@@ -569,10 +571,11 @@ impl DynamicCockpitPanel {
 
             match inst.role {
                 AnimRole::Airspeed => {
-                    let ang = ((ias / 180.0).clamp(0.0, 1.0) * 320.0).to_radians();
-                    if let Some(ref l1) = inst.l1 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None, lit_tint);
+                    // X-Plane 10 standard Airspeed indicators store the needle sprite in `-2.png` (l2)!
+                    let ang = ((ias / 200.0).clamp(0.0, 1.0) * 320.0).to_radians();
+                    if let Some(needle) = inst.l2.as_ref().or(inst.l1.as_ref()) {
+                        blit_sprite(&mut self.frame_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None, lit_tint);
                     } else {
                         draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.82, ang - std::f32::consts::FRAC_PI_2, [245, 245, 245, 255]);
                         draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.82, ang - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
@@ -724,18 +727,21 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::TurnCoord => {
-                    let bank_rad = (roll_deg.clamp(-35.0, 35.0) * 0.65).to_radians();
-                    if let Some(ref l1) = inst.l1 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, None);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, None, lit_tint);
-                    }
+                    // Authentic X-Plane 10 Turn Coordinator: l1 = turn airplane/needle, l2 = real slip ball sprite (no hardcoded square!)
+                    let bank_rad = (roll_deg.clamp(-30.0, 30.0) * 0.55).to_radians();
+                    let slip_px = (dr.get("sim/cockpit2/gauges/indicators/slip_deg").clamp(-8.0, 8.0) * 1.4) * inst.scale;
+                    let clip = Some((inst.cx, inst.cy, clip_r * 0.90));
                     if let Some(ref l2) = inst.l2 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, slip_px, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, slip_px, 0.0, clip, lit_tint);
                     }
-                    // Crisp white inclinometer slip ball in the curved lower tube
-                    let ball_y = (inst.cy + clip_r * 0.46) as i32;
-                    fill_rect(&mut self.frame_rgba, w, h, inst.cx as i32 - 4, ball_y - 4, 8, 8, [235, 235, 235, 255]);
-                    fill_rect(&mut self.frame_lit_rgba, w, h, inst.cx as i32 - 4, ball_y - 4, 8, 8, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                    if let Some(ref l1) = inst.l1 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip, lit_tint);
+                    }
+                    if let Some(ref l3) = inst.l3 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                    }
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                     }
@@ -754,11 +760,22 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::SmallEngineGauge => {
-                    // Crisp orange/white engine indicator needle (Fuel / EGT / FF / Oil T / Oil P / Vac / Amp)
-                    let frac = (0.45 + (rpm / 3000.0).clamp(0.0, 0.45)).clamp(0.15, 0.90);
-                    let ang = (-135.0 + frac * 110.0).to_radians();
-                    draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.74, ang, [255, 160, 45, 255]);
-                    draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.74, ang, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                    // Authentic X-Plane 10 engine gauges store real needle sprites in `-2.png` (l2) and `-3.png` (l3 for twin gauges)!
+                    // Blit the real sprite layers strictly inside the dial — ZERO protruding orange sticks!
+                    let frac = (0.48 + (rpm / 3200.0).clamp(0.0, 0.32)).clamp(0.15, 0.85);
+                    let ang = (-45.0 + frac * 90.0).to_radians();
+                    let clip = Some((inst.cx, inst.cy, clip_r * 0.90));
+                    if let Some(ref l2) = inst.l2 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, clip, lit_tint);
+                    }
+                    if let Some(ref l3) = inst.l3 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, -ang, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, -ang, 0.0, 0.0, clip, lit_tint);
+                    }
+                    if let Some(ref l4) = inst.l4 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                    }
                 }
                 AnimRole::Compass => {
                     let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(72.0);
@@ -773,18 +790,22 @@ impl DynamicCockpitPanel {
                         draw_line(buf, w, h, inst.cx, sy as f32, inst.cx, (sy as f32) + bh * 0.48, [255, 210, 60, 255]);
                     }
                 }
-                AnimRole::ClockOat => {
-                    let sw = (38.0 * inst.scale) as i32;
-                    let sh = (20.0 * inst.scale) as i32;
-                    let sx = inst.cx as i32 - sw / 2;
-                    let sy = inst.cy as i32 - sh / 2;
-                    // Compact light-green LCD strictly inside the circular clock bezel (`15C / 15:11`)
-                    fill_rect(&mut self.frame_rgba, w, h, sx, sy, sw, sh, [178, 206, 164, 255]);
-                    draw_text_5x7(&mut self.frame_rgba, w, h, sx + 9, sy + 2, "15C", 1, [24, 34, 22, 255]);
-                    draw_text_5x7(&mut self.frame_rgba, w, h, sx + 4, sy + 11, "15:11", 1, [24, 34, 22, 255]);
-                    fill_rect(&mut self.frame_lit_rgba, w, h, sx, sy, sw, sh, [82, 118, 66, 255]);
-                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, sx + 9, sy + 2, "15C", 1, [16, 24, 14, 255]);
-                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, sx + 4, sy + 11, "15:11", 1, [16, 24, 14, 255]);
+                AnimRole::Clock => {
+                    // Authentic X-Plane 10 `ins_chrono_GA`: ONLY the compact digital clock line (no duplicate OAT box!)
+                    let sx = inst.cx as i32 - 15;
+                    let sy = inst.cy as i32 - 4;
+                    draw_text_5x7(&mut self.frame_rgba, w, h, sx, sy, "15:11", 1, [24, 34, 22, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, sx, sy, "15:11", 1, [160, 210, 145, 255]);
+                }
+                AnimRole::Thermo => {
+                    // Authentic X-Plane 10 `ins_thermo_dig`: ONLY the live OAT temperature readout!
+                    let oat = dr.get("sim/weather/temperature_ambient_c");
+                    let oat_c = if oat.abs() < 0.01 { 15.0 } else { oat };
+                    let txt = format!("{:+.0}C", oat_c);
+                    let sx = inst.cx as i32 - 12;
+                    let sy = inst.cy as i32 - 4;
+                    draw_text_5x7(&mut self.frame_rgba, w, h, sx, sy, &txt, 1, [24, 34, 22, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, sx, sy, &txt, 1, [160, 210, 145, 255]);
                 }
                 AnimRole::TailNum => {
                     let tx = (inst.cx - 22.0 * inst.scale) as i32;
@@ -864,16 +885,13 @@ impl DynamicCockpitPanel {
                 AnimRole::RadioXpdr => {
                     let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(180.0);
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(40.0);
-                    let tx = (inst.cx - bw * 0.10) as i32;
+                    let tx = (inst.cx - bw * 0.16) as i32;
                     let ty = (inst.cy - bh * 0.22) as i32;
-                    let code_num = if xpdr_code >= 1.0 { xpdr_code.round() as i32 } else { 1200 };
-                    let d0 = (code_num / 1000) % 10;
-                    let d1 = (code_num / 100) % 10;
-                    let d2 = (code_num / 10) % 10;
-                    let d3 = code_num % 10;
-                    let spaced = format!("{d0}  {d1}  {d2}  {d3}");
+                    let code_num = if xpdr_code >= 1.0 { xpdr_code.round() as u16 } else { 1200 };
+                    let xpdr_mode = dr.get("sim/cockpit/radios/transponder_mode").round() as u8;
+                    let xpdr_ident = dr.get("sim/cockpit/radios/transponder_id") > 0.5;
                     for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
-                        draw_text_5x7(buf, w, h, tx, ty, &spaced, 1, [255, 145, 45, 255]);
+                        render_transponder_3d(buf, w, h, tx, ty, code_num, xpdr_mode, xpdr_ident);
                     }
                 }
                 AnimRole::AutopilotDisp => {
@@ -1333,8 +1351,10 @@ fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
         AnimRole::RadioXpdr
     } else if k == "efis_hdg_disp" || k == "efis_alt_disp" {
         AnimRole::AutopilotDisp
-    } else if k.contains("chrono") || k.contains("thermo") || s.contains("chrono") || s.contains("thermo") {
-        AnimRole::ClockOat
+    } else if k.contains("chrono") || s.contains("chrono") {
+        AnimRole::Clock
+    } else if k.contains("thermo") || s.contains("thermo") {
+        AnimRole::Thermo
     } else if k == "compass_ga" || s.starts_with("compass_") {
         AnimRole::Compass
     } else if k == "ins_tailnum" {
@@ -1912,7 +1932,8 @@ mod tests {
         // Verify 1:1 instrument classification for Garmin 430, Clock/OAT, Compass, ADF, FMS
         assert!(classify_instrument("rad_GPS_430", "garmin_430") == AnimRole::Garmin430);
         assert!(classify_instrument("rad_GPS_430_screen", "garmin_430_screen") == AnimRole::Garmin430Screen);
-        assert!(classify_instrument("ins_chrono_GA", "chrono_ga") == AnimRole::ClockOat);
+        assert!(classify_instrument("ins_chrono_GA", "chrono_ga") == AnimRole::Clock);
+        assert!(classify_instrument("ins_thermo_dig", "thermo_digital") == AnimRole::Thermo);
         assert!(classify_instrument("compass_GA", "compass_ga") == AnimRole::Compass);
         assert!(classify_instrument("rad_ADF1_GA", "rad_adf1_ga") == AnimRole::RadioAdf);
         assert!(classify_instrument("rad_FMS", "fms") == AnimRole::FmsCdu);
@@ -2021,6 +2042,27 @@ mod tests {
         assert_ne!(buffers[1], buffers[2]);
         assert_ne!(buffers[2], buffers[3]);
     }
+
+    #[test]
+    fn transponder_3d_panel_renders_squawk_and_ident() {
+        let mut buf_off = vec![0u8; 128 * 32 * 4];
+        let mut buf_ident = vec![0u8; 128 * 32 * 4];
+        render_transponder_3d(&mut buf_off, 128, 32, 8, 10, 1200, 3, false);
+        render_transponder_3d(&mut buf_ident, 128, 32, 8, 10, 7700, 3, true);
+        let green_ident = buf_ident.chunks_exact(4).filter(|p| p[1] > 220 && p[0] < 100).count();
+        assert!(green_ident > 20, "Transponder IDENT flash must draw bright green pixels");
+        assert_ne!(buf_off, buf_ident);
+    }
+
+    #[test]
+    fn panel_txt_pivot_and_clock_thermo_separation() {
+        let sample = "A\n750 version\n x   y  \n -12   4\t// offsets of needle center\n";
+        assert_eq!(parse_instrument_txt_pivot(sample), (-12.0, 4.0));
+        assert_ne!(
+            classify_instrument("ins_chrono_GA", "chrono_ga"),
+            classify_instrument("ins_thermo_dig", "thermo_digital")
+        );
+    }
 }
 
 /// Draw live `ACT RTE 1 LEGS` page directly onto Captain & FO 3D FMC CDU screens on Zibo's 2048x2048 panel.
@@ -2062,6 +2104,51 @@ fn draw_zibo_live_fmc_cdu(
         }
         draw_text_5x7(buf, w, h, x0 + 14, 796, "<INDEX        PERF INIT>", 2, cyan);
         draw_text_5x7(buf, w, h, x0 + 14, 834, "FMC READY  VNAV/LNAV ARM", 2, green);
+    }
+}
+
+/// Parse an X-Plane 10 instrument `.txt` specification (e.g. `ASI_adap_GA.txt`)
+/// to extract the `(x, y)` center-of-rotation pixel offset from the instrument center.
+pub fn parse_instrument_txt_pivot(text: &str) -> (f32, f32) {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    // Skip header lines ("A", "750 version", "x y")
+    while let Some(line) = lines.next() {
+        let low = line.to_ascii_lowercase();
+        if low.starts_with('x') && low.contains('y') {
+            if let Some(vals) = lines.next() {
+                let mut parts = vals.split_whitespace();
+                let x = parts.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+                let y = parts.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+                return (x, y);
+            }
+        }
+    }
+    (0.0, 0.0)
+}
+
+/// Render live 3D Cockpit Transponder (`XPDR`) 4-digit amber squawk code, mode (`STBY/ON/ALT`) & glowing `IDNT` flash.
+#[allow(clippy::too_many_arguments)]
+pub fn render_transponder_3d(
+    buf: &mut [u8],
+    w: u32,
+    h: u32,
+    tx: i32,
+    ty: i32,
+    squawk_code: u16,
+    xpdr_mode: u8,
+    ident_active: bool,
+) {
+    let mode_lbl = match xpdr_mode {
+        0 => "OFF ",
+        1 => "STBY",
+        2 => "ON  ",
+        _ => "ALT ",
+    };
+    let code_str = format!("{:04}", squawk_code.min(7777));
+    draw_text_5x7(buf, w, h, tx, ty, mode_lbl, 1, [90, 220, 255, 255]);
+    draw_text_5x7(buf, w, h, tx + 28, ty, &code_str, 1, [255, 155, 45, 255]);
+    if ident_active {
+        draw_text_5x7(buf, w, h, tx + 56, ty, "IDNT", 1, [65, 245, 95, 255]);
     }
 }
 

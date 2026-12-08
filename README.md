@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-150%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-154%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 Data-Driven C172SP Close-Up Gauges (`v9.6.0`) | Live Close-Up C172SP Gauges & Garmin 430 (GIF, `v9.6.0`) |
+| :---: | :---: |
+| ![C172SP 1:1 Close-Up Gauges Fixed](docs/assets/screenshots/gfx_v96_c172_closeup_gauges_fixed.png) | ![C172SP Live Close-Up Gauges GIF](docs/assets/screenshots/ui_v96_c172_closeup_live_gauges.gif) |
+| *Real `-2.png` Airspeed (`114 kt`), clean `15C / 15:11` Clock/OAT, Fuel/EGT/Oil & Turn Coord* | *24-frame close-up: Airspeed `62→128 kt`, Turn Coord bank, live RPM & Garmin 430 pages* |
+
+| King Air C90B — Dual Live Garmin 530 + 430 (`v9.6.0`) | C172SP Full 1:1 3D Cockpit + Garmin 430 (`v9.6.0`) |
+| :---: | :---: |
+| ![King Air C90B Dual Garmin 530 + 430](docs/assets/screenshots/gfx_v96_kingair_c90b_dual_garmin_clean.png) | ![C172SP Full 1:1 3D Cockpit](docs/assets/screenshots/gfx_v96_c172_full_cockpit_garmin_1to1.png) |
+| *Dual live 3D Garmin (`GNS 530` + `GNS 430`), live `ALT` Transponder & turboprop stack* | *Full C172SP 3D cockpit with universal data-driven gauges & live Garmin GNS 430* |
 
 | 1:1 Live 3D Cockpit Garmin GNS 530 — Baron B58 (`v9.2.0`) | Live 3D Cockpit Garmin GNS 430 Page Cycle (GIF, `v9.2.0`) |
 | :---: | :---: |
@@ -352,7 +362,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v9.2.0` — 150/150 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v9.6.0` — 154/154 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -419,7 +429,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 150 workspace unit & integration tests
+# Run all 154 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly
