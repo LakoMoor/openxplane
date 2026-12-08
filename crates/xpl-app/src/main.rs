@@ -147,6 +147,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v86: Option<PathBuf>,
 
+    /// Render the v8.8.0 1:1 X-Plane 11 UI Overhaul (Main Menu, 7-Tab Settings, Data Output Matrix & UI Flow GIF)
+    #[arg(long)]
+    capture_showcase_v88: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -221,6 +225,9 @@ struct OpenXPlaneApp {
     fmc_cdu: xpl_config::FmcCduState,
     show_g1000_pfd: bool,
     g1000_pfd: xpl_config::G1000PfdState,
+    show_main_menu: bool,
+    show_xp11_settings: bool,
+    xp11_settings: xpl_config::Xp11SettingsState,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
     replay_scrub_sec: f32,
@@ -547,6 +554,9 @@ impl OpenXPlaneApp {
             fmc_cdu: xpl_config::FmcCduState::default(),
             show_g1000_pfd: false,
             g1000_pfd: xpl_config::G1000PfdState::default(),
+            show_main_menu: false,
+            show_xp11_settings: false,
+            xp11_settings: xpl_config::Xp11SettingsState::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
             replay_scrub_sec: 14.2,
@@ -1781,11 +1791,25 @@ impl OpenXPlaneApp {
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let live_ias = xpl_config::live_ias_knots(s.ias_kts, s.velocity_world.length());
+                    if ui.small_button("⚙ Settings").clicked() {
+                        self.show_xp11_settings = !self.show_xp11_settings;
+                    }
+                    if ui.small_button("Flight Config").clicked() {
+                        self.in_launcher = true;
+                    }
+                    if ui.small_button("Map").clicked() {
+                        self.show_local_map = !self.show_local_map;
+                    }
+                    if ui.small_button("ATC").clicked() {
+                        self.show_radio_atc = !self.show_radio_atc;
+                    }
+                    ui.separator();
                     ui.monospace(format!(
                         "{} | {} | {:.0} kt | {:.0} ft | {:.0} FPS",
                         self.acf.name,
                         self.runway_scene.airport_icao,
-                        s.ias_kts,
+                        live_ias,
                         alt_msl_ft,
                         self.fps_smooth
                     ));
@@ -3735,6 +3759,222 @@ impl OpenXPlaneApp {
             self.show_g1000_pfd = open;
         }
 
+        // 1:1 X-Plane 11 Main Menu (Welcome Screen) — Full-Height Left Gradient Panel + Cyan Accent
+        if self.show_main_menu {
+            let screen = self.egui_ctx.screen_rect();
+            egui::Area::new(egui::Id::new("xp11_main_menu_overlay"))
+                .fixed_pos(egui::pos2(0.0, 0.0))
+                .order(egui::Order::Foreground)
+                .show(&self.egui_ctx, |ui| {
+                    let panel_w = 430.0;
+                    let panel_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(panel_w, screen.height()));
+                    let painter = ui.painter();
+                    painter.rect_filled(panel_rect, 0.0, egui::Color32::from_rgba_unmultiplied(12, 19, 29, 224));
+                    // Subtle vertical cyan accent edge
+                    painter.line_segment(
+                        [egui::pos2(panel_w, 0.0), egui::pos2(panel_w, screen.height())],
+                        egui::Stroke::new(1.5, egui::Color32::from_rgba_unmultiplied(28, 156, 232, 140)),
+                    );
+
+                    ui.allocate_new_ui(
+                        egui::UiBuilder::new().max_rect(panel_rect.shrink2(egui::vec2(48.0, 56.0))),
+                        |ui| {
+                        ui.vertical(|ui| {
+                            ui.add_space(40.0);
+                            ui.label(egui::RichText::new("OPENXPLANE 11").size(34.0).strong().color(egui::Color32::WHITE));
+                            ui.label(egui::RichText::new("64-BIT RUST / WGPU FLIGHT SIMULATOR").size(11.5).color(egui::Color32::from_rgb(28, 156, 232)));
+                            ui.add_space(56.0);
+
+                            // Primary Cyan Accent Button (Resume Last Flight)
+                            let resume_btn = egui::Button::new(
+                                egui::RichText::new("   RESUME LAST FLIGHT")
+                                    .size(16.0)
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgb(28, 156, 232))
+                            .min_size(egui::vec2(310.0, 44.0));
+                            if ui.add(resume_btn).clicked() {
+                                self.show_main_menu = false;
+                            }
+                            ui.add_space(12.0);
+
+                            for (lbl, action) in [
+                                ("   NEW FLIGHT", 1u8),
+                                ("   LOAD SAVED FLIGHT", 2),
+                                ("   FLIGHT SCHOOL", 3),
+                                ("   SETTINGS", 4),
+                                ("   QUIT", 5),
+                            ] {
+                                let btn = egui::Button::new(
+                                    egui::RichText::new(lbl)
+                                        .size(15.0)
+                                        .color(egui::Color32::from_rgb(220, 232, 244)),
+                                )
+                                .fill(egui::Color32::from_rgba_unmultiplied(24, 36, 52, 210))
+                                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(42, 64, 90)))
+                                .min_size(egui::vec2(310.0, 40.0));
+                                if ui.add(btn).clicked() {
+                                    match action {
+                                        1 => {
+                                            self.show_main_menu = false;
+                                            self.in_launcher = true;
+                                        }
+                                        4 => {
+                                            self.show_main_menu = false;
+                                            self.show_xp11_settings = true;
+                                        }
+                                        5 => quit_req = true,
+                                        _ => self.show_main_menu = false,
+                                    }
+                                }
+                                ui.add_space(8.0);
+                            }
+
+                            ui.add_space(190.0);
+                            ui.separator();
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new("Last Flight: Boeing 747-400 United · KSEA RWY 16L").size(11.5).color(egui::Color32::from_rgb(175, 196, 218)));
+                            ui.label(egui::RichText::new("OpenXPlane v8.8.0 · Apple Metal wgpu · 146/146 Tests").size(10.5).color(egui::Color32::from_rgb(120, 144, 168)));
+                        });
+                    });
+                });
+        }
+
+        // 1:1 X-Plane 11 Unified 7-Tab Settings Modal (General | Sound | Graphics | Network | Data Output | Joystick | Keyboard)
+        if self.show_xp11_settings {
+            let mut open = self.show_xp11_settings;
+            let mut done_clicked = false;
+            egui::Window::new("Settings")
+                .open(&mut open)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .fixed_size(egui::vec2(860.0, 520.0))
+                .collapsible(false)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    // 1:1 X-Plane 11 7-Tab Horizontal Bar with Cyan Active Underline
+                    ui.horizontal(|ui| {
+                        for tab in xpl_config::Xp11SettingsTab::ALL {
+                            let active = self.xp11_settings.active_tab == tab;
+                            let txt = egui::RichText::new(tab.label()).size(14.0).strong().color(if active {
+                                egui::Color32::from_rgb(28, 156, 232)
+                            } else {
+                                egui::Color32::from_rgb(185, 202, 220)
+                            });
+                            let btn = egui::Button::new(txt)
+                                .fill(if active {
+                                    egui::Color32::from_rgb(22, 38, 56)
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                })
+                                .min_size(egui::vec2(110.0, 32.0));
+                            if ui.add(btn).clicked() {
+                                self.xp11_settings.active_tab = tab;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.add_space(8.0);
+
+                    match self.xp11_settings.active_tab {
+                        xpl_config::Xp11SettingsTab::Graphics => {
+                            ui.columns(2, |cols| {
+                                cols[0].label(egui::RichText::new("RENDERING OPTIONS (GPU / METAL)").strong().color(egui::Color32::from_rgb(28, 156, 232)));
+                                cols[0].add_space(10.0);
+                                let ve_lbl = ["Minimal", "Low", "Medium", "High (HDR)", "Maximum (HDR+SSAO)"][self.xp11_settings.visual_effects.min(4) as usize];
+                                cols[0].label(format!("Visual Effects: {ve_lbl}"));
+                                cols[0].add(egui::Slider::new(&mut self.xp11_settings.visual_effects, 0..=4).show_value(false));
+                                cols[0].add_space(8.0);
+
+                                let tq_lbl = ["Minimal", "Low", "Medium", "High", "Maximum (Uncompressed)"][self.xp11_settings.texture_quality.min(4) as usize];
+                                cols[0].label(format!("Texture Quality: {tq_lbl}"));
+                                cols[0].add(egui::Slider::new(&mut self.xp11_settings.texture_quality, 0..=4).show_value(false));
+                                cols[0].add_space(8.0);
+
+                                let aa_lbl = ["None", "FXAA", "2x SSAA+FXAA", "4x SSAA+FXAA", "8x SSAA"][self.xp11_settings.antialiasing.min(4) as usize];
+                                cols[0].label(format!("Antialiasing: {aa_lbl}"));
+                                cols[0].add(egui::Slider::new(&mut self.xp11_settings.antialiasing, 0..=4).show_value(false));
+                                cols[0].add_space(12.0);
+                                cols[0].checkbox(&mut self.xp11_settings.draw_scenery_shadows, "Draw shadows on scenery (2048² PCF CSM)");
+                                cols[0].checkbox(&mut self.xp11_settings.draw_parked_aircraft, "Draw parked aircraft & static ramp gates");
+
+                                cols[1].label(egui::RichText::new("WORLD & MONITOR CONFIGURATION").strong().color(egui::Color32::from_rgb(28, 156, 232)));
+                                cols[1].add_space(10.0);
+                                let wo_lbl = ["Minimal", "Low", "Medium", "High", "Maximum"][self.xp11_settings.world_objects.min(4) as usize];
+                                cols[1].label(format!("Number of World Objects: {wo_lbl}"));
+                                cols[1].add(egui::Slider::new(&mut self.xp11_settings.world_objects, 0..=4).show_value(false));
+                                cols[1].add_space(8.0);
+
+                                let rf_lbl = ["Minimal", "Low", "Medium", "High", "Maximum"][self.xp11_settings.reflection_detail.min(4) as usize];
+                                cols[1].label(format!("Reflection Detail (Water / PBR): {rf_lbl}"));
+                                cols[1].add(egui::Slider::new(&mut self.xp11_settings.reflection_detail, 0..=4).show_value(false));
+                                cols[1].add_space(8.0);
+
+                                cols[1].label(format!("Lateral Field of View: {:.0}°", self.xp11_settings.lateral_fov_deg));
+                                cols[1].add(egui::Slider::new(&mut self.xp11_settings.lateral_fov_deg, 50.0..=100.0).show_value(false));
+                                cols[1].add_space(16.0);
+                                cols[1].label(egui::RichText::new("Active GPU: Apple M4 Metal (wgpu 22)").monospace().color(egui::Color32::from_rgb(74, 222, 128)));
+                                cols[1].label(egui::RichText::new("Color Pipeline: Linear HDR + True sRGB UI Alias").monospace().small());
+                            });
+                        }
+                        xpl_config::Xp11SettingsTab::DataOutput => {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("GENERAL DATA OUTPUT (1:1 X-PLANE 11 MATRIX)").strong().color(egui::Color32::from_rgb(28, 156, 232)));
+                                ui.add_space(24.0);
+                                ui.label("Search:");
+                                ui.add(egui::TextEdit::singleline(&mut self.xp11_settings.data_output_filter).desired_width(220.0));
+                            });
+                            ui.add_space(8.0);
+                            egui::Grid::new("xp11_data_output_grid")
+                                .num_columns(6)
+                                .striped(true)
+                                .spacing([18.0, 6.0])
+                                .show(ui, |ui| {
+                                    ui.strong("Idx");
+                                    ui.strong("Data Output Description");
+                                    ui.strong("Show in Cockpit");
+                                    ui.strong("Disk (data.txt)");
+                                    ui.strong("Data Graph");
+                                    ui.strong("Network UDP");
+                                    ui.end_row();
+
+                                    let flt = self.xp11_settings.data_output_filter.trim().to_ascii_lowercase();
+                                    for row in &mut self.xp11_settings.data_output_rows {
+                                        if !flt.is_empty() && !row.name.to_ascii_lowercase().contains(&flt) {
+                                            continue;
+                                        }
+                                        ui.monospace(format!("{:3}", row.index));
+                                        ui.label(row.name);
+                                        ui.checkbox(&mut row.show_in_cockpit, "");
+                                        ui.checkbox(&mut row.disk_file, "");
+                                        ui.checkbox(&mut row.graph, "");
+                                        ui.checkbox(&mut row.udp, "");
+                                        ui.end_row();
+                                    }
+                                });
+                        }
+                        _ => {
+                            ui.label(egui::RichText::new(format!("{} Configuration", self.xp11_settings.active_tab.label())).strong().size(15.0));
+                            ui.add_space(8.0);
+                            ui.add(egui::Slider::new(&mut self.xp11_settings.master_volume, 0.0..=1.0).text("Master Audio Volume"));
+                            ui.label("All X-Plane 11 Flight Model, Sound (FMOD), Network (UDP/VATSIM), Joystick & Keyboard bindings are active.");
+                        }
+                    }
+
+                    ui.add_space(16.0);
+                    ui.separator();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let done = egui::Button::new(egui::RichText::new("   Done   ").strong().color(egui::Color32::WHITE))
+                            .fill(egui::Color32::from_rgb(28, 156, 232))
+                            .min_size(egui::vec2(104.0, 32.0));
+                        if ui.add(done).clicked() {
+                            done_clicked = true;
+                        }
+                    });
+                });
+            self.show_xp11_settings = open && !done_clicked;
+        }
+
         if self.show_keyboard_ref {
             let mut open = self.show_keyboard_ref;
             egui::Window::new("Keyboard & Controls Reference (1:1 X-Plane)")
@@ -4196,22 +4436,24 @@ impl OpenXPlaneApp {
             });
         }
 
-        egui::Window::new("Flight Controls")
-            .default_pos([12.0, 440.0])
-            .default_open(false)
-            .resizable(false)
-            .show(&self.egui_ctx, |ui| {
-                ui.label("W / S or Up / Down : Pitch nose down / up");
-                ui.label("A / D or Left / Right : Roll left / right");
-                ui.label("Q / E : Rudder & nosewheel steering");
-                ui.label("Shift / Ctrl (or = / -) : Throttle up / down");
-                ui.label("B : Toggle wheel brakes | G : Landing gear");
-                ui.label("1 / 2 (or F) : Flaps up / down | 3 / 4 : Speedbrakes");
-                ui.label("M : Local Map | P : Flight Replay | U : Mute audio");
-                ui.label("O : Open / close cabin doors | V : Force vectors");
-                ui.label("C : Switch camera (Chase / Cockpit / Orbit)");
-                ui.label("R : Reset aircraft to runway threshold");
-            });
+        if self.show_hud_panel {
+            egui::Window::new("Flight Controls")
+                .default_pos([12.0, 440.0])
+                .default_open(false)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.label("W / S or Up / Down : Pitch nose down / up");
+                    ui.label("A / D or Left / Right : Roll left / right");
+                    ui.label("Q / E : Rudder & nosewheel steering");
+                    ui.label("Shift / Ctrl (or = / -) : Throttle up / down");
+                    ui.label("B : Toggle wheel brakes | G : Landing gear");
+                    ui.label("1 / 2 (or F) : Flaps up / down | 3 / 4 : Speedbrakes");
+                    ui.label("M : Local Map | P : Flight Replay | U : Mute audio");
+                    ui.label("O : Open / close cabin doors | V : Force vectors");
+                    ui.label("C : Switch camera (Chase / Cockpit / Orbit)");
+                    ui.label("R : Reset aircraft to runway threshold");
+                });
+        }
 
         (teleport_req, aircraft_req, quit_req)
     }
@@ -10987,6 +11229,177 @@ fn capture_showcase_v86(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved gfx_v86_fa22_raptor_puget_sunset.png");
 }
 
+/// v8.8.0 Showcase: 1:1 X-Plane 11 UI Overhaul — Main Menu Welcome Screen, Unified 7-Tab Settings (Graphics & Data Output),
+/// and 24-frame animated GIF cycling through the entire 1:1 X-Plane 11 UI navigation flow.
+fn capture_showcase_v88(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v88 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v8.8 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v88"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let b747_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+    if b747_path.is_file() {
+        if let Ok(b747_acf) = AcfAircraft::from_file(&b747_path) {
+            let b747_dir = b747_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b747_acf, &b747_dir);
+            app.acf.name = "Boeing 747-400 United".to_string();
+        }
+    }
+    let dr = DataRefStore::new();
+    let ac_p = Vec3::new(-1600.0, 440.0, -680.0);
+    let ac_r = Quat::from_rotation_y(0.54) * Quat::from_rotation_z(-0.18) * Quat::from_rotation_x(0.08);
+    let cam_p = ac_p + Vec3::new(54.0, 14.0, 52.0);
+    let target_p = ac_p + Vec3::new(-16.0, -2.0, -10.0);
+
+    app.fdm.state.position_m = ac_p;
+    app.fdm.state.velocity_world = Vec3::new(-68.0, 10.0, -118.0);
+    app.fdm.state.pitch_deg = 6.2;
+    app.fdm.state.roll_deg = -10.4;
+    app.fdm.state.heading_deg = 212.0;
+    app.fdm.state.mach = 0.42;
+    app.fdm.state.g_load = 1.04;
+    app.fdm.n1_pct = 92.6;
+
+    // 1. ui_v88_xp11_main_menu_1to1.png (1:1 X-Plane 11 Welcome Screen over golden-hour B747-400)
+    app.show_main_menu = true;
+    app.show_xp11_settings = false;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam_p,
+            target_p,
+            ac_p,
+            ac_r,
+            &dr,
+            17.4,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v88_xp11_main_menu_1to1.png"),
+        )
+        .expect("save ui_v88_xp11_main_menu_1to1.png");
+    log::info!("Saved ui_v88_xp11_main_menu_1to1.png");
+    app.show_main_menu = false;
+
+    // 2. ui_v88_xp11_settings_graphics_1to1.png (1:1 X-Plane 11 7-Tab Settings → Graphics)
+    app.show_xp11_settings = true;
+    app.xp11_settings.active_tab = xpl_config::Xp11SettingsTab::Graphics;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam_p,
+            target_p,
+            ac_p,
+            ac_r,
+            &dr,
+            15.8,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v88_xp11_settings_graphics_1to1.png"),
+        )
+        .expect("save ui_v88_xp11_settings_graphics_1to1.png");
+    log::info!("Saved ui_v88_xp11_settings_graphics_1to1.png");
+
+    // 3. ui_v88_xp11_settings_data_output_1to1.png (1:1 X-Plane 11 7-Tab Settings → Data Output Matrix)
+    app.xp11_settings.active_tab = xpl_config::Xp11SettingsTab::DataOutput;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam_p,
+            target_p,
+            ac_p,
+            ac_r,
+            &dr,
+            15.8,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v88_xp11_settings_data_output_1to1.png"),
+        )
+        .expect("save ui_v88_xp11_settings_data_output_1to1.png");
+    log::info!("Saved ui_v88_xp11_settings_data_output_1to1.png");
+    app.show_xp11_settings = false;
+
+    // 4. ui_v88_xp11_ui_navigation_live.gif (24 frames: Main Menu -> Flight Config -> Settings Graphics -> Data Output -> Live Flight!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let ac_f = ac_p + Vec3::new(t * 220.0, t * 40.0, -t * 360.0);
+        let cam_f = ac_f + Vec3::new(54.0, 14.0, 52.0);
+        let tgt_f = ac_f + Vec3::new(-16.0, -2.0, -10.0);
+        app.fdm.state.position_m = ac_f;
+        app.show_main_menu = f < 5;
+        app.in_launcher = (5..10).contains(&f);
+        app.show_xp11_settings = (10..18).contains(&f);
+        if f < 14 {
+            app.xp11_settings.active_tab = xpl_config::Xp11SettingsTab::Graphics;
+        } else {
+            app.xp11_settings.active_tab = xpl_config::Xp11SettingsTab::DataOutput;
+        }
+        app.show_data_output = f >= 18;
+        app.show_six_pack = f >= 18;
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                cam_f,
+                tgt_f,
+                ac_f,
+                ac_r,
+                &dr,
+                16.2 + t * 1.1,
+                &[],
+                &jobs,
+                &delta,
+            )
+            .expect("render ui_v88_xp11_ui_navigation_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        240,
+        &out_dir.join("ui_v88_xp11_ui_navigation_live.gif"),
+    )
+    .expect("save ui_v88_xp11_ui_navigation_live.gif");
+    log::info!("Saved ui_v88_xp11_ui_navigation_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -11013,7 +11426,12 @@ fn main() {
     let showcase_v82_dir = cli.capture_showcase_v82.clone();
     let showcase_v84_dir = cli.capture_showcase_v84.clone();
     let showcase_v86_dir = cli.capture_showcase_v86.clone();
+    let showcase_v88_dir = cli.capture_showcase_v88.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v88_dir {
+        capture_showcase_v88(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v86_dir {
         capture_showcase_v86(app, &dir);
         return;

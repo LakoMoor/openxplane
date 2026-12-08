@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-144%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-146%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 X-Plane 11 Main Menu Welcome Screen (`v8.8.0`) | 1:1 X-Plane 11 Full UI Navigation Flow (GIF, `v8.8.0`) |
+| :---: | :---: |
+| ![1:1 XP11 Main Menu](docs/assets/screenshots/ui_v88_xp11_main_menu_1to1.png) | ![1:1 XP11 UI Navigation Flow GIF](docs/assets/screenshots/ui_v88_xp11_ui_navigation_live.gif) |
+| *Left-docked `OPENXPLANE 11` menu, cyan `RESUME LAST FLIGHT`, Top Icon Bar & B747-400* | *24-frame live flow: Main Menu → Flight Config → 7-Tab Settings → In-Flight HUD* |
+
+| 1:1 X-Plane 11 7-Tab `Settings → Graphics` (`v8.8.0`) | 1:1 X-Plane 11 7-Tab `Settings → Data Output` (`v8.8.0`) |
+| :---: | :---: |
+| ![1:1 XP11 Settings Graphics](docs/assets/screenshots/ui_v88_xp11_settings_graphics_1to1.png) | ![1:1 XP11 Settings Data Output](docs/assets/screenshots/ui_v88_xp11_settings_data_output_1to1.png) |
+| *Unified 7-tab modal (`General..Keyboard`), two-column Metal GPU sliders & cyan `Done`* | *Exact 4-column X-Plane 11 `Data Output` telemetry matrix (`Cockpit / Disk / Graph / UDP`)* |
 
 | 1:1 Pop-Out Garmin G1000 PFD Glass Cockpit (`v8.6.0`) | Live Banking Garmin G1000 PFD + Cessna 172SP (GIF, `v8.6.0`) |
 | :---: | :---: |
@@ -322,7 +332,7 @@ All screenshots and animated GIFs below are captured directly from OpenXPlane's 
 
 ---
 
-## 🧭 Feature & Parity Matrix (`v8.6.0` — 144/144 Workspace Tests)
+## 🧭 Feature & Parity Matrix (`v8.8.0` — 146/146 Workspace Tests)
 
 | Subsystem | Crate(s) | Status | Highlights |
 | :--- | :--- | :---: | :--- |
@@ -389,7 +399,7 @@ cargo run --release -p xpl-app -- \
 
 ### Testing & Verification
 ```bash
-# Run all 144 workspace unit & integration tests
+# Run all 146 workspace unit & integration tests
 cargo test --workspace
 
 # Render fresh GPU PNG screenshots & animated GIFs headlessly

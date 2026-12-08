@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [8.8.0] - 2026-12-08 (1:1 X-Plane 11 UI Overhaul: Main Menu Welcome Screen, Unified 7-Tab Settings, 4-Column Data Output Matrix & Top Icon Toolbar — 146/146 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 11 Main Menu & Unified 7-Tab Settings Modal (`xpl-config`, `xpl-app`)**:
+  - Added `Xp11SettingsTab` (7 tabs: `General | Sound | Graphics | Network | Data Output | Joystick | Keyboard`), `DataOutputRow`, `Xp11SettingsState`, and `live_ias_knots` (+2 tests `xp11_settings_7_tabs_and_data_output_rows` & `xp11_live_ias_and_main_menu_state` — **146/146 workspace tests passing!**).
+  - Rendered the full-height left-docked **1:1 X-Plane 11 Main Menu (Welcome Screen)** (`RESUME LAST FLIGHT` cyan primary button, `NEW FLIGHT`, `LOAD SAVED FLIGHT`, `FLIGHT SCHOOL`, `SETTINGS`, `QUIT`) and the centered **7-Tab `Settings` Modal** with two-column `Graphics` controls, 4-column `Data Output` telemetry matrix (`Show in Cockpit / Disk / Data Graph / Network UDP`), and cyan `Done` button.
+- **1:1 X-Plane 11 Top Menu Bar Icon Toolbar & Zero Stray Overlays (`xpl-app`)**:
+  - Added right-side quick-action buttons (`ATC`, `Map`, `Flight Config`, `⚙ Settings`), live `IAS` readout, and gated `Flight Controls` on `show_hud_panel` to eliminate stray overlapping bars.
+- **Metal GPU 1:1 UI Showcase (`--capture-showcase-v88`)**:
+  - Captured and published `ui_v88_xp11_main_menu_1to1.png`, `ui_v88_xp11_settings_graphics_1to1.png`, `ui_v88_xp11_settings_data_output_1to1.png`, and `ui_v88_xp11_ui_navigation_live.gif`.
+
 ## [8.6.0] - 2026-12-08 (1:1 Pop-Out Garmin G1000 PFD, 3D Thermal Updraft Columns, ASK-21 Glider & F-22A Raptor — 144/144 Tests)
 
 ### Added & Improved

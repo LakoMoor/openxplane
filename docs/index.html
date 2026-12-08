@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v8.6.0 &middot; RUST &middot; WGPU &middot; 144/144 TESTS PASSING</div>
+          <div class="pill">v8.8.0 &middot; RUST &middot; WGPU &middot; 146/146 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v88_xp11_main_menu_1to1.png" alt="1:1 X-Plane 11 Main Menu Welcome Screen with Resume Last Flight cyan button and Top Icon Bar over golden-hour Boeing 747-400" data-lightbox="1:1 X-Plane 11 Main Menu Welcome Screen (v8.8.0) — Full-height left gradient panel with cyan RESUME LAST FLIGHT, NEW FLIGHT, SETTINGS, Top Icon Toolbar & golden-hour B747-400." />
+            <figcaption>
+              <strong>1:1 X-Plane 11 Main Menu (v8.8.0)</strong>
+              <span>Left-docked welcome screen, cyan <code>RESUME LAST FLIGHT</code> &amp; Top Icon Bar.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v88_xp11_ui_navigation_live.gif" alt="24-frame animated GIF cycling through 1:1 X-Plane 11 Main Menu, Flight Configuration, 7-Tab Settings Graphics and Data Output, and live flight HUD" data-lightbox="1:1 X-Plane 11 UI Navigation Flow (24-frame Metal GPU capture) — Live cycle from Main Menu → Flight Configuration → 7-Tab Settings (Graphics & Data Output) → In-Flight HUD." />
+            <figcaption>
+              <strong>1:1 X-Plane 11 UI Flow (GIF, v8.8.0)</strong>
+              <span>24-frame live navigation: Main Menu &rarr; Flight Config &rarr; Settings &rarr; Flight.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v88_xp11_settings_graphics_1to1.png" alt="1:1 X-Plane 11 Unified 7-Tab Settings modal showing Graphics rendering sliders, checkboxes and cyan Done button" data-lightbox="1:1 X-Plane 11 7-Tab Settings → Graphics (v8.8.0) — Unified General/Sound/Graphics/Network/Data Output/Joystick/Keyboard modal with two-column Metal GPU sliders & cyan Done." />
+            <figcaption>
+              <strong>1:1 7-Tab Settings &rarr; Graphics (v8.8.0)</strong>
+              <span>Unified 7-tab X-Plane 11 modal with two-column Metal sliders &amp; cyan <code>Done</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v88_xp11_settings_data_output_1to1.png" alt="1:1 X-Plane 11 7-Tab Settings Data Output 4-column checkbox matrix for Show in Cockpit, Disk, Data Graph and Network UDP" data-lightbox="1:1 X-Plane 11 7-Tab Settings → Data Output (v8.8.0) — Exact 4-column telemetry matrix (Show in Cockpit, Disk data.txt, Data Graph, Network UDP) with search filter." />
+            <figcaption>
+              <strong>1:1 Settings &rarr; Data Output Matrix (v8.8.0)</strong>
+              <span>Exact 4-column X-Plane 11 telemetry matrix (<code>Cockpit / Disk / Graph / UDP</code>).</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v86_g1000_pfd_glass_cockpit.png" alt="1:1 X-Plane 11 Pop-Out Garmin G1000 Primary Flight Display PFD with tilting attitude horizon, IAS and ALT tapes and 360 degree HSI over Cessna 172SP" data-lightbox="1:1 Pop-Out Garmin G1000 PFD (v8.6.0) — Tilting attitude horizon, magenta Flight Director, rolling IAS/ALT tapes, 360° HSI compass rose, AP/FD banner & softkeys over Cessna 172SP." />
             <figcaption>
@@ -899,8 +927,8 @@
     <section id="roadmap" class="section">
       <div class="container">
         <div class="section-head">
-          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.6)</h2>
-          <p>All core &amp; ecosystem milestones completed &mdash; <strong>144/144 workspace tests passing</strong>.</p>
+          <h2>1:1 Parity Roadmap (v1.0 &rarr; v8.8)</h2>
+          <p>All core &amp; ecosystem milestones completed &mdash; <strong>146/146 workspace tests passing</strong>.</p>
         </div>
         <div class="roadmap-list">
           <div class="milestone done">
@@ -942,7 +970,7 @@
           <p>Requires Rust (2021 edition) and a local copy of X-Plane 10/11 assets.</p>
           <div class="code-block">
             <button class="copy-btn" data-copy="cargo run --release -p xpl-app -- --xplane-dir /path/to/X-Plane\ 10 --airport KSEA">Copy</button>
-            <pre><code># Run all 144 workspace unit &amp; flight-physics tests
+            <pre><code># Run all 146 workspace unit &amp; flight-physics tests
 cargo test --workspace
 
 # Launch the 4-Card Flight Configuration Launcher

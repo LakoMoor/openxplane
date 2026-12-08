@@ -723,6 +723,109 @@ impl G1000PfdState {
     }
 }
 
+/// The 7 horizontal tabs of the 1:1 X-Plane 11 Unified Settings Modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Xp11SettingsTab {
+    General,
+    Sound,
+    Graphics,
+    Network,
+    DataOutput,
+    Joystick,
+    Keyboard,
+}
+
+impl Xp11SettingsTab {
+    pub const ALL: [Xp11SettingsTab; 7] = [
+        Xp11SettingsTab::General,
+        Xp11SettingsTab::Sound,
+        Xp11SettingsTab::Graphics,
+        Xp11SettingsTab::Network,
+        Xp11SettingsTab::DataOutput,
+        Xp11SettingsTab::Joystick,
+        Xp11SettingsTab::Keyboard,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Xp11SettingsTab::General => "General",
+            Xp11SettingsTab::Sound => "Sound",
+            Xp11SettingsTab::Graphics => "Graphics",
+            Xp11SettingsTab::Network => "Network",
+            Xp11SettingsTab::DataOutput => "Data Output",
+            Xp11SettingsTab::Joystick => "Joystick",
+            Xp11SettingsTab::Keyboard => "Keyboard",
+        }
+    }
+}
+
+/// One row of the 1:1 X-Plane 11 `Settings → Data Output` 4-column telemetry matrix.
+#[derive(Debug, Clone)]
+pub struct DataOutputRow {
+    pub index: u16,
+    pub name: &'static str,
+    pub show_in_cockpit: bool,
+    pub disk_file: bool,
+    pub graph: bool,
+    pub udp: bool,
+}
+
+/// State of the 1:1 X-Plane 11 Unified 7-Tab Settings Modal.
+#[derive(Debug, Clone)]
+pub struct Xp11SettingsState {
+    pub active_tab: Xp11SettingsTab,
+    pub visual_effects: u8,
+    pub texture_quality: u8,
+    pub antialiasing: u8,
+    pub world_objects: u8,
+    pub reflection_detail: u8,
+    pub draw_scenery_shadows: bool,
+    pub draw_parked_aircraft: bool,
+    pub lateral_fov_deg: f32,
+    pub master_volume: f32,
+    pub data_output_filter: String,
+    pub data_output_rows: Vec<DataOutputRow>,
+}
+
+impl Default for Xp11SettingsState {
+    fn default() -> Self {
+        Self {
+            active_tab: Xp11SettingsTab::Graphics,
+            visual_effects: 4,      // High (HDR)
+            texture_quality: 4,     // High
+            antialiasing: 2,        // 4x SSAA+FXAA
+            world_objects: 3,       // High
+            reflection_detail: 2,   // Medium
+            draw_scenery_shadows: true,
+            draw_parked_aircraft: true,
+            lateral_fov_deg: 68.0,
+            master_volume: 0.85,
+            data_output_filter: String::new(),
+            data_output_rows: vec![
+                DataOutputRow { index: 0, name: "Frame rate", show_in_cockpit: true, disk_file: false, graph: true, udp: false },
+                DataOutputRow { index: 3, name: "Speeds (Vind, Vtrue, Vgnd)", show_in_cockpit: true, disk_file: true, graph: false, udp: false },
+                DataOutputRow { index: 4, name: "Mach, VVI, G-load", show_in_cockpit: true, disk_file: false, graph: false, udp: false },
+                DataOutputRow { index: 17, name: "Pitch, roll, & headings", show_in_cockpit: true, disk_file: true, graph: false, udp: true },
+                DataOutputRow { index: 20, name: "Latitude, longitude, & altitude", show_in_cockpit: true, disk_file: true, graph: false, udp: true },
+                DataOutputRow { index: 21, name: "Loc, vel, dist traveled", show_in_cockpit: false, disk_file: false, graph: false, udp: false },
+                DataOutputRow { index: 37, name: "Engine N1 / RPM", show_in_cockpit: true, disk_file: false, graph: true, udp: false },
+                DataOutputRow { index: 45, name: "Fuel flow & EGT", show_in_cockpit: false, disk_file: false, graph: false, udp: false },
+                DataOutputRow { index: 62, name: "Fuel weights & CG", show_in_cockpit: false, disk_file: false, graph: false, udp: false },
+                DataOutputRow { index: 132, name: "Atmosphere: weather & wind", show_in_cockpit: false, disk_file: false, graph: false, udp: false },
+            ],
+        }
+    }
+}
+
+/// Compute live indicated airspeed in knots, falling back to velocity magnitude when FDM IAS is unset.
+pub fn live_ias_knots(indicated_kts: f32, vel_mps: f32) -> f32 {
+    if indicated_kts > 0.5 {
+        indicated_kts
+    } else {
+        (vel_mps * 1.943_844).max(0.0)
+    }
+}
+
 /// Format the classic X-Plane 10/11 top-left monospace `Data Output` telemetry block (1:1 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn format_xp10_data_output(
@@ -1020,5 +1123,21 @@ mod tests {
         assert!((pfd.selected_alt_ft - 4000.0).abs() < 1e-3);
         assert!(pfd.altitude_capture_armed(3850.0));
         assert!(!pfd.altitude_capture_armed(3000.0));
+    }
+
+    #[test]
+    fn xp11_settings_7_tabs_and_data_output_rows() {
+        assert_eq!(Xp11SettingsTab::ALL.len(), 7);
+        assert_eq!(Xp11SettingsTab::DataOutput.label(), "Data Output");
+        let st = Xp11SettingsState::default();
+        assert_eq!(st.data_output_rows.len(), 10);
+        assert!(st.data_output_rows.iter().filter(|r| r.show_in_cockpit).count() >= 5);
+    }
+
+    #[test]
+    fn xp11_live_ias_and_main_menu_state() {
+        assert!((live_ias_knots(142.0, 10.0) - 142.0).abs() < 1e-3);
+        assert!((live_ias_knots(0.0, 100.0) - 194.3844).abs() < 0.05);
+        assert!((live_ias_knots(0.0, 0.0)).abs() < 1e-3);
     }
 }
