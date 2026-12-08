@@ -131,11 +131,41 @@ pub struct GpuMesh {
     transparent: bool,
 }
 
+/// 1:1 X-Plane 10 OBJ8 cockpit visibility rule (`*_cockpit_INN.obj` vs `*_cockpit_OUT.obj`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Obj8Visibility {
+    Always,
+    InteriorOnly,
+    ExteriorOnly,
+}
+
+impl Obj8Visibility {
+    pub fn from_filename(fname: &str) -> Self {
+        let lower = fname.to_ascii_lowercase();
+        if lower.ends_with("_cockpit_inn.obj") {
+            Self::InteriorOnly
+        } else if lower.ends_with("_cockpit_out.obj") {
+            Self::ExteriorOnly
+        } else {
+            Self::Always
+        }
+    }
+
+    pub fn is_visible(self, is_external: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::InteriorOnly => !is_external,
+            Self::ExteriorOnly => is_external,
+        }
+    }
+}
+
 pub struct Obj8RenderPart {
     pub name: String,
     pub model: Obj8Model,
     pub mesh: GpuMesh,
     pub offset_rel_cg: Vec3,
+    pub visibility: Obj8Visibility,
 }
 
 pub struct AircraftRenderable {
@@ -2251,21 +2281,35 @@ impl SceneRenderer {
                 model,
                 mesh,
                 offset_rel_cg: obj_ref.offset_m - acf.cg_m,
+                visibility: Obj8Visibility::from_filename(&obj_ref.filename),
             });
         }
 
-        // Also load the aircraft's root 3D cockpit OBJ (*_cockpit.obj) for interactive switches/yokes
+        // Also load the aircraft's root 3D cockpit OBJ(s): *_cockpit_INN.obj (InteriorOnly),
+        // *_cockpit_OUT.obj (ExteriorOnly with 3D pilot), and *_cockpit.obj (Always).
         if let Ok(entries) = std::fs::read_dir(aircraft_dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
+            let mut cockpit_files: Vec<std::path::PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|f| {
+                            let lower = f.to_ascii_lowercase();
+                            lower.ends_with("_cockpit.obj")
+                                || lower.ends_with("_cockpit_inn.obj")
+                                || lower.ends_with("_cockpit_out.obj")
+                                || lower == "cockpit.obj"
+                        })
+                        .unwrap_or(false)
+                })
+                .collect();
+            cockpit_files.sort();
+            for p in cockpit_files {
                 let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
                     continue;
                 };
-                let lower = fname.to_ascii_lowercase();
-                if lower.ends_with("_cockpit.obj")
-                    || lower.ends_with("_cockpit_out.obj")
-                    || lower == "cockpit.obj"
-                {
+                if true {
                     if let Ok(model) = Obj8Model::from_file(&p) {
                         let tex_bg = model
                             .texture
@@ -2319,9 +2363,9 @@ impl SceneRenderer {
                             model,
                             mesh,
                             offset_rel_cg: -acf.cg_m,
+                            visibility: Obj8Visibility::from_filename(fname),
                         });
                     }
-                    break;
                 }
             }
         }
@@ -2747,10 +2791,14 @@ impl SceneRenderer {
             }
         }
 
-        // Aircraft OBJ8 meshes with live animation evaluation
+        // Aircraft OBJ8 meshes with live animation evaluation & 1:1 INN/OUT cockpit visibility
+        let is_external_view = datarefs.get("sim/graphics/view/view_is_external") > 0.5;
         let acf_world = Mat4::from_rotation_translation(aircraft_rot, aircraft_pos);
         if let Some(acf_render) = &self.aircraft {
             for (p_idx, part) in acf_render.parts.iter().enumerate() {
+                if !part.visibility.is_visible(is_external_view) {
+                    continue;
+                }
                 let part_base = acf_world * Mat4::from_translation(part.offset_rel_cg);
                 let draws = part.model.evaluate_draws_full(|dr| datarefs.get(dr));
                 for (anim_mat, offset, count, _manip, use_panel_tex) in draws {
@@ -6150,5 +6198,19 @@ mod particle_tests {
         assert_eq!(lines.len(), 164);
         let max_y = lines.iter().map(|l| l.1.y).fold(f32::NEG_INFINITY, f32::max);
         assert!(max_y >= 449.0, "Thermal updraft must reach cloud base (got {max_y})");
+    }
+
+    #[test]
+    fn cockpit_inn_out_visibility_rule_1to1() {
+        let inn = Obj8Visibility::from_filename("Jetranger_cockpit_INN.obj");
+        let out = Obj8Visibility::from_filename("Jetranger_cockpit_OUT.obj");
+        let std = Obj8Visibility::from_filename("Cessna_172SP_cockpit.obj");
+        assert_eq!(inn, Obj8Visibility::InteriorOnly);
+        assert_eq!(out, Obj8Visibility::ExteriorOnly);
+        assert_eq!(std, Obj8Visibility::Always);
+        // Inside 3D cockpit (is_external = false): INN visible, OUT (pilot head) hidden!
+        assert!(inn.is_visible(false) && !out.is_visible(false) && std.is_visible(false));
+        // Outside Chase/Orbit (is_external = true): OUT (3D pilot) visible, INN hidden!
+        assert!(!inn.is_visible(true) && out.is_visible(true) && std.is_visible(true));
     }
 }

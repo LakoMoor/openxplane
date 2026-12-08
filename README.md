@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-162%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-164%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| Saab JA-37 Viggen — True `*_cockpit_INN.obj` (`v10.6.0`) | Bell 206B `INN` Cockpit → `OUT` Chase (GIF, `v10.6.0`) |
+| :---: | :---: |
+| ![Saab JA-37 Viggen INN 3D Cockpit](docs/assets/screenshots/gfx_v106_viggen_ja37_cockpit_inn.png) | ![Bell 206B INN to OUT Camera GIF](docs/assets/screenshots/ui_v106_bell206_inn_to_out_camera_live.gif) |
+| *Swedish Air Force Viggen `VIGGEN37_cockpit_INN.obj` — mirrors, HUD, radar & checklist* | *24-frame 1:1 `view_is_external` split: clean `INN` cockpit → `OUT` exterior with 3D pilot!* |
+
+| ASK-21 Glider — Clean `ASK21_cockpit_INN.obj` (`v10.6.0`) | F-4 Phantom II — Supersonic 3D Cockpit (`v10.6.0`) |
+| :---: | :---: |
+| ![ASK-21 Clean INN 3D Cockpit](docs/assets/screenshots/gfx_v106_ask21_cockpit_inn_clean.png) | ![F-4 Phantom II 3D Cockpit](docs/assets/screenshots/gfx_v106_f4_phantom_clean_hsi.png) |
+| *True `INN` sailplane cockpit from pilot eye (zero `OUT` pilot head) + blue seat & stick* | *F-4 Phantom II fighter cockpit with bolted canopy bow, twin throttles & radar scope* |
 
 | F-4 Phantom II — Supersonic Fighter 3D Cockpit (`v10.4.0`) | Bell 206B Helicopter Live 3D Cockpit (GIF, `v10.4.0`) |
 | :---: | :---: |

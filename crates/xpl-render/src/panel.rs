@@ -378,8 +378,11 @@ impl DynamicCockpitPanel {
             }
 
             if role == AnimRole::Static {
-                // Bake non-font static sub-layers once so per-frame cost is zero
+                // Bake non-font static sub-layers once so per-frame cost is zero (never bake raw 0123456789 glyph strips!)
                 for layer in [&l1, &l2, &l3, &l4].into_iter().flatten() {
+                    if is_digit_glyph_strip(layer.w, layer.h) {
+                        continue;
+                    }
                     blit_sprite(
                         &mut base_rgba,
                         width,
@@ -700,11 +703,15 @@ impl DynamicCockpitPanel {
                             blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
                         }
                         if let Some(ref l3) = inst.l3 {
-                            blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
-                            blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
+                            if !is_digit_glyph_strip(l3.w, l3.h) {
+                                blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                                blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
+                            }
                         }
                         if let Some(ref l4) = inst.l4 {
-                            blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                            if !is_digit_glyph_strip(l4.w, l4.h) {
+                                blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                            }
                         }
                     } else {
                         // Glass EFIS / EHSI: clear CRT interior so raw sprite font strips (e.g. HSI_glass_BC-4.png) never bleed through
@@ -2231,6 +2238,18 @@ mod tests {
     }
 
     #[test]
+    fn digit_glyph_strip_filter_blocks_raw_font_sheets() {
+        // Standard X-Plane 10 0123456789 font strips (e.g. 160x16, 200x20, 128x14)
+        assert!(is_digit_glyph_strip(160, 16));
+        assert!(is_digit_glyph_strip(200, 24));
+        assert!(is_digit_glyph_strip(128, 14));
+        // Normal square/rectangular dial sprites & needles must NOT be filtered
+        assert!(!is_digit_glyph_strip(128, 128));
+        assert!(!is_digit_glyph_strip(256, 128));
+        assert!(!is_digit_glyph_strip(16, 96));
+    }
+
+    #[test]
     fn transponder_3d_panel_renders_squawk_and_ident() {
         let mut buf_off = vec![0u8; 128 * 32 * 4];
         let mut buf_ident = vec![0u8; 128 * 32 * 4];
@@ -2292,6 +2311,12 @@ fn draw_zibo_live_fmc_cdu(
         draw_text_5x7(buf, w, h, x0 + 14, 796, "<INDEX        PERF INIT>", 2, cyan);
         draw_text_5x7(buf, w, h, x0 + 14, 834, "FMC READY  VNAV/LNAV ARM", 2, green);
     }
+}
+
+/// Detect X-Plane 10 horizontal numeric font sheets (`0123456789.-+` strips, typically >= 5x wider than tall
+/// and <= 48 px tall) so raw font sheets never bleed onto classic analog HSIs, variometers, or third-party dials.
+pub fn is_digit_glyph_strip(w: u32, h: u32) -> bool {
+    h > 0 && h <= 48 && w >= 60 && w >= h * 5
 }
 
 /// Parse an X-Plane 10 instrument `.txt` specification (e.g. `ASI_adap_GA.txt`)

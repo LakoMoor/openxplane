@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [10.6.0] - 2026-12-08 (1:1 X-Plane 10 `*_cockpit_INN.obj` vs `*_cockpit_OUT.obj` Visibility Split, Universal Digit-Strip Filter & Saab JA-37 Viggen 3D Cockpit — 164/164 Tests)
+
+### Added & Fixed
+- **1:1 X-Plane 10 `*_cockpit_INN.obj` vs `*_cockpit_OUT.obj` Visibility Split (`xpl-render/src/lib.rs`, `xpl-app/src/main.rs`)**:
+  - Added `Obj8Visibility { Always, InteriorOnly, ExteriorOnly }` and updated `load_aircraft` to load **both** `*_cockpit_INN.obj` (`InteriorOnly`) and `*_cockpit_OUT.obj` (`ExteriorOnly`), filtered dynamically by `sim/graphics/view/view_is_external` (`0.0` in Cockpit View, `1.0` in Chase/Orbit/Tower).
+  - Completely eliminates 3D external pilot heads blocking interior cockpits on **Bell 206B**, **ASK-21**, **Saab JA-37 Viggen**, and every third-party X-Plane 10 aircraft using the standard `INN`/`OUT` split (+1 test `cockpit_inn_out_visibility_rule_1to1`).
+- **Universal Raw Digit-Glyph Strip Guard (`xpl-render/src/panel.rs`)**:
+  - Added `is_digit_glyph_strip(w, h)` (`h <= 48 && w >= 60 && w >= h * 5`) guarding static layer bakes and `Heading` `l3`/`l4` layers so raw `0123456789` font sheets never bleed onto analog gauges (+1 test `digit_glyph_strip_filter_blocks_raw_font_sheets` — **164/164 workspace tests passing!**).
+- **Metal GPU `INN`/`OUT` Showcase (`--capture-showcase-v106`)**:
+  - Captured and published `gfx_v106_viggen_ja37_cockpit_inn.png`, `gfx_v106_f4_phantom_clean_hsi.png`, `gfx_v106_ask21_cockpit_inn_clean.png`, and `ui_v106_bell206_inn_to_out_camera_live.gif`.
+
 ## [10.4.0] - 2026-12-08 (Universal 1:1 Bi-Directional 3D Cockpit-to-Physics Sync + Cross-Category Verification: Bell 206B Helicopter, F-4 Phantom II Fighter & ASK-21 Glider — 162/162 Tests)
 
 ### Added & Improved

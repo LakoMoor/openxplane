@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v10.4.0 &middot; RUST &middot; WGPU &middot; 162/162 TESTS PASSING</div>
+          <div class="pill">v10.6.0 &middot; RUST &middot; WGPU &middot; 164/164 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v106_viggen_ja37_cockpit_inn.png" alt="Saab JA-37 Viggen Swedish Air Force true interior 3D cockpit with canopy mirrors, HUD, Swedish checklist placard, tactical radar and side consoles" data-lightbox="Saab JA-37 Viggen — True *_cockpit_INN.obj (v10.6.0) — High-detail VIGGEN37_cockpit_INN.obj interior rendered cleanly via 1:1 view_is_external visibility split." />
+            <figcaption>
+              <strong>Saab JA-37 Viggen INN Cockpit (v10.6.0)</strong>
+              <span>True <code>VIGGEN37_cockpit_INN.obj</code> — mirrors, HUD, radar &amp; consoles.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v106_bell206_inn_to_out_camera_live.gif" alt="24-frame animated GIF switching Bell 206B JetRanger from interior INN cockpit view without pilot head to exterior OUT chase view showing 3D pilot" data-lightbox="Bell 206B INN → OUT Camera Switch (24-frame Metal GPU capture) — 1:1 X-Plane 10 view_is_external visibility rule: clean INN cockpit inside → OUT exterior with 3D pilot outside!" />
+            <figcaption>
+              <strong>Bell 206B INN &rarr; OUT Split (GIF, v10.6.0)</strong>
+              <span>24-frame <code>view_is_external</code> split: clean <code>INN</code> cockpit &rarr; <code>OUT</code> 3D pilot.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v106_ask21_cockpit_inn_clean.png" alt="Schleicher ASK-21 sailplane true interior 3D cockpit from pilot eye showing blue seat cushion, control stick, yellow tow release, blue airbrake and clean instrument pod" data-lightbox="ASK-21 Glider — True ASK21_cockpit_INN.obj (v10.6.0) — Pilot-eye interior view with zero OUT pilot head obstruction, blue seat, stick, tow release & airbrake." />
+            <figcaption>
+              <strong>ASK-21 True INN Cockpit (v10.6.0)</strong>
+              <span>Pilot-eye <code>ASK21_cockpit_INN.obj</code> with zero <code>OUT</code> pilot head obstruction.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v106_f4_phantom_clean_hsi.png" alt="McDonnell Douglas F-4 Phantom II supersonic fighter 3D cockpit with bolted canopy bow, red radar scope, twin throttles and digit-strip filtered panel" data-lightbox="F-4 Phantom II — Supersonic 3D Cockpit (v10.6.0) — Bolted canopy bow, twin throttles, radar scope & universal digit-glyph strip filter." />
+            <figcaption>
+              <strong>F-4 Phantom II 3D Cockpit (v10.6.0)</strong>
+              <span>Universal <code>is_digit_glyph_strip</code> filter &amp; 1:1 fighter flight deck.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/gfx_v104_f4_phantom_fighter_3d_cockpit.png" alt="McDonnell Douglas F-4 Phantom II supersonic fighter 3D cockpit with bolted canopy bow, red radar scope, twin throttle levers, standby compass and live analog gauges" data-lightbox="F-4 Phantom II — Supersonic Fighter 3D Cockpit (v10.4.0) — Bolted canopy bow, radar scope, twin throttles & 1:1 bi-directional cockpit-to-physics sync across all X-Plane 10 aircraft categories." />
             <figcaption>
