@@ -187,6 +187,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v106: Option<PathBuf>,
 
+    /// Render the v10.8.0 1:1 X-Plane 10 Classic Dialogs (Weather, Weight & Balance CG Envelope, 4-Tab Equipment Failures & live GIF)
+    #[arg(long)]
+    capture_showcase_v108: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -273,6 +277,10 @@ struct OpenXPlaneApp {
     ap_xpdr: xpl_config::Xp10AutopilotXpdrState,
     garmin_n1: xpl_config::Xp10GarminUnitState,
     garmin_n2: xpl_config::Xp10GarminUnitState,
+    xp10_failures: xpl_config::Xp10FailureMatrix,
+    xp10_wb: xpl_config::Xp10WeightBalanceState,
+    visibility_sm: f32,
+    precip_rate: f32,
     sys_switches: xpl_config::Xp10SystemsSwitches,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
@@ -612,6 +620,10 @@ impl OpenXPlaneApp {
             ap_xpdr: xpl_config::Xp10AutopilotXpdrState::default(),
             garmin_n1: xpl_config::Xp10GarminUnitState::unit1_default(),
             garmin_n2: xpl_config::Xp10GarminUnitState::unit2_default(),
+            xp10_failures: xpl_config::Xp10FailureMatrix::default(),
+            xp10_wb: xpl_config::Xp10WeightBalanceState::default(),
+            visibility_sm: 15.0,
+            precip_rate: 0.0,
             sys_switches: xpl_config::Xp10SystemsSwitches::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
@@ -2629,35 +2641,64 @@ impl OpenXPlaneApp {
             self.show_local_map = open;
         }
 
-        // X-Plane 10 Weight & Balance Dialog
+        // 1:1 X-Plane 10 Weight & Balance and Fuel Dialog (Visual CG Envelope + MTOW + Per-Tank Fuel)
         if self.show_weight_balance {
             let mut open = self.show_weight_balance;
-            egui::Window::new("Weight & Balance / Fuel")
+            egui::Window::new("Weight & Balance and Fuel")
                 .open(&mut open)
-                .default_pos([24.0, 156.0])
+                .default_pos([28.0, 120.0])
+                .default_width(430.0)
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
-                    ui.label(format!(
-                        "Aircraft: {} ({} × {})",
-                        self.acf.name,
-                        self.acf.num_engines,
-                        self.acf.engine_kind.label()
-                    ));
-                    ui.label(format!("Empty + Pilot: {:.0} kg", self.fdm.empty_plus_pilot_kg));
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{}  ({} × {})",
+                            self.acf.name,
+                            self.acf.num_engines,
+                            self.acf.engine_kind.label()
+                        ))
+                        .strong()
+                        .color(egui::Color32::from_rgb(130, 230, 165)),
+                    );
+                    ui.separator();
+                    // Visual CG Envelope bar (FWD <- [CG] -> AFT)
+                    ui.label(egui::RichText::new("CENTER OF GRAVITY ENVELOPE").small().strong());
+                    ui.add(
+                        egui::Slider::new(&mut self.xp10_wb.cg_offset_in, -12.0..=12.0)
+                            .text("CG Offset (in)"),
+                    );
+                    let (cg_rect, _) = ui.allocate_exact_size(egui::vec2(400.0, 26.0), egui::Sense::hover());
+                    let cp = ui.painter_at(cg_rect);
+                    cp.rect_filled(cg_rect, 3.0, egui::Color32::from_rgb(24, 28, 32));
+                    let safe_rect = egui::Rect::from_min_max(
+                        egui::pos2(cg_rect.left() + cg_rect.width() * 0.25, cg_rect.top() + 3.0),
+                        egui::pos2(cg_rect.left() + cg_rect.width() * 0.75, cg_rect.bottom() - 3.0),
+                    );
+                    cp.rect_filled(safe_rect, 2.0, egui::Color32::from_rgba_unmultiplied(45, 138, 72, 130));
+                    let cg_x = cg_rect.left() + self.xp10_wb.cg_norm() * cg_rect.width();
+                    cp.line_segment(
+                        [egui::pos2(cg_x, cg_rect.top()), egui::pos2(cg_x, cg_rect.bottom())],
+                        egui::Stroke::new(3.0, egui::Color32::from_rgb(250, 220, 65)),
+                    );
+                    cp.text(egui::pos2(cg_rect.left() + 6.0, cg_rect.center().y), egui::Align2::LEFT_CENTER, "FWD (-12\")", egui::FontId::monospace(10.0), egui::Color32::LIGHT_GRAY);
+                    cp.text(egui::pos2(cg_rect.right() - 6.0, cg_rect.center().y), egui::Align2::RIGHT_CENTER, "AFT (+12\")", egui::FontId::monospace(10.0), egui::Color32::LIGHT_GRAY);
+                    self.fdm.state.cg_shift_z_m = self.xp10_wb.cg_offset_in * 0.0254;
+                    ui.separator();
+                    ui.label(format!("Empty + Pilot Weight: {:.0} kg", self.fdm.empty_plus_pilot_kg));
                     let max_payload = (self.acf.max_mass_kg - self.fdm.empty_plus_pilot_kg).max(500.0);
                     ui.add(
                         egui::Slider::new(&mut self.fdm.payload_kg, 0.0..=max_payload)
-                            .text("Payload (kg)"),
+                            .text("Payload Weight (kg)"),
                     );
                     let mut tank_changed = false;
                     for i in 0..self.fdm.fuel_tanks.len() {
                         let cap = self.fdm.fuel_tanks[i].capacity_kg.max(1.0);
                         let side = if self.fdm.fuel_tanks[i].pos_rel_cg.x < -0.2 {
-                            "L"
+                            "Left Wing"
                         } else if self.fdm.fuel_tanks[i].pos_rel_cg.x > 0.2 {
-                            "R"
+                            "Right Wing"
                         } else {
-                            "CTR"
+                            "Center"
                         };
                         if ui
                             .add(
@@ -2676,57 +2717,99 @@ impl OpenXPlaneApp {
                     self.fdm.mass_kg =
                         self.fdm.empty_plus_pilot_kg + self.fdm.payload_kg + self.fdm.state.fuel_kg;
                     ui.separator();
+                    let frac = (self.fdm.mass_kg / self.acf.max_mass_kg.max(1.0)).clamp(0.0, 1.2);
                     let overweight = self.fdm.mass_kg > self.acf.max_mass_kg;
                     let col = if overweight {
-                        egui::Color32::from_rgb(255, 96, 80)
+                        egui::Color32::from_rgb(255, 88, 72)
                     } else {
-                        egui::Color32::from_rgb(180, 235, 195)
+                        egui::Color32::from_rgb(72, 225, 118)
                     };
-                    ui.colored_label(
-                        col,
-                        format!(
-                            "Gross: {:.0} kg / MTOW {:.0} kg | CG: ({:+.2}, {:+.2}) m{}",
-                            self.fdm.mass_kg,
-                            self.acf.max_mass_kg,
-                            self.fdm.state.cg_shift_x_m,
-                            self.fdm.state.cg_shift_z_m,
-                            if overweight { " [OVERWEIGHT]" } else { "" }
-                        ),
+                    ui.add(
+                        egui::ProgressBar::new(frac.min(1.0))
+                            .fill(col)
+                            .text(format!(
+                                "Total Weight: {:.0} kg / MTOW {:.0} kg{}",
+                                self.fdm.mass_kg,
+                                self.acf.max_mass_kg,
+                                if overweight { "  [OVERWEIGHT!]" } else { "  [OK]" }
+                            )),
                     );
                 });
             self.show_weight_balance = open;
         }
 
-        // X-Plane 10 Equipment Failures Dialog
+        // 1:1 X-Plane 10 Tabbed Equipment Failures Dialog (Engines / Instruments / Systems / World + MTBF)
         if self.show_failures {
             let mut open = self.show_failures;
             egui::Window::new("Equipment Failures")
                 .open(&mut open)
-                .default_pos([880.0, 156.0])
+                .default_pos([490.0, 120.0])
+                .default_width(470.0)
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
-                    ui.checkbox(&mut self.fdm.failures.engine_fail, "Engine Failure (All Engines Out)");
-                    ui.horizontal_wrapped(|ui| {
-                        for i in 0..self.fdm.engines.len().min(8) {
-                            ui.checkbox(
-                                &mut self.fdm.failures.engine_failed[i],
-                                format!("ENG {} Fail", i + 1),
-                            );
+                    ui.horizontal(|ui| {
+                        for (idx, name) in xpl_config::Xp10FailureMatrix::TAB_NAMES.iter().enumerate() {
+                            if ui.selectable_label(self.xp10_failures.active_tab == idx, *name).clicked() {
+                                self.xp10_failures.active_tab = idx;
+                            }
                         }
                     });
-                    ui.checkbox(&mut self.fdm.failures.electrical_fail, "Electrical Bus Failure");
-                    ui.checkbox(&mut self.fdm.failures.pitot_blocked, "Pitot Tube Blocked (Frozen IAS)");
-                    ui.checkbox(&mut self.fdm.failures.flaps_jammed, "Flap Actuator Jammed");
-                    let mut packs_fail = !self.fdm.systems.pressurization.pack_bleed_on;
-                    if ui.checkbox(&mut packs_fail, "Cabin Pressurization / Packs Failure").changed() {
-                        self.fdm.systems.pressurization.pack_bleed_on = !packs_fail;
-                    }
                     ui.separator();
-                    if ui.button("Fix All Systems").clicked() {
-                        self.fdm.failures = Default::default();
-                        self.fdm.systems.pressurization.pack_bleed_on = true;
-                        self.fdm.state.brake_temp_c = self.fdm.state.oat_c.max(15.0);
+                    let active_tab = self.xp10_failures.active_tab;
+                    for item in self.xp10_failures.items.iter_mut().filter(|i| i.tab == active_tab) {
+                        ui.horizontal(|ui| {
+                            let (col, badge) = match item.mode {
+                                xpl_config::Xp10FailureMode::AlwaysWorking => {
+                                    (egui::Color32::from_rgb(72, 225, 118), item.mode.label())
+                                }
+                                xpl_config::Xp10FailureMode::Failed => {
+                                    (egui::Color32::from_rgb(255, 82, 72), item.mode.label())
+                                }
+                                _ => (egui::Color32::from_rgb(250, 200, 58), item.mode.label()),
+                            };
+                            ui.label(format!("{:<32}", item.label));
+                            if ui.button(egui::RichText::new(badge).color(col).monospace()).clicked() {
+                                item.mode = item.mode.cycle_next();
+                            }
+                        });
                     }
+                    // Sync active failure flags to xpl-fdm
+                    self.fdm.failures.engine_fail = self.xp10_failures.is_failed("eng_1_fail");
+                    if !self.fdm.failures.engine_failed.is_empty() {
+                        self.fdm.failures.engine_failed[0] = self.xp10_failures.is_failed("eng_1_fail")
+                            || self.xp10_failures.is_failed("eng_1_fire");
+                    }
+                    self.fdm.failures.electrical_fail = self.xp10_failures.is_failed("elec_bus");
+                    self.fdm.failures.pitot_blocked = self.xp10_failures.is_failed("pitot_block");
+                    self.fdm.failures.flaps_jammed = self.xp10_failures.is_failed("flap_jam");
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.xp10_failures.global_random_enabled, "Random Failures");
+                        ui.add(
+                            egui::Slider::new(&mut self.xp10_failures.mtbf_hours, 10.0..=5000.0)
+                                .text("MTBF (hrs)"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        let n_fail = self.xp10_failures.count_failed();
+                        ui.monospace(format!("Active Failures: {n_fail}"));
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("Fix All Systems")
+                                        .color(egui::Color32::WHITE)
+                                        .strong(),
+                                )
+                                .fill(egui::Color32::from_rgb(45, 138, 66)),
+                            )
+                            .clicked()
+                        {
+                            self.xp10_failures.fix_all();
+                            self.fdm.failures = Default::default();
+                            self.fdm.systems.pressurization.pack_bleed_on = true;
+                            self.fdm.state.brake_temp_c = self.fdm.state.oat_c.max(15.0);
+                        }
+                    });
                 });
             self.show_failures = open;
         }
@@ -3275,12 +3358,49 @@ impl OpenXPlaneApp {
                     );
                     ui.separator();
                     ui.horizontal(|ui| {
+                        ui.label("Preset:");
+                        if ui.button("CAVOK").clicked() {
+                            self.visibility_sm = 25.0;
+                            self.precip_rate = 0.0;
+                            self.qnh_inhg = 29.92;
+                            self.sea_level_temp_c = 15.0;
+                        }
+                        if ui.button("Scattered").clicked() {
+                            self.visibility_sm = 12.0;
+                            self.precip_rate = 0.0;
+                            self.qnh_inhg = 29.98;
+                        }
+                        if ui.button("Low IFR").clicked() {
+                            self.visibility_sm = 2.0;
+                            self.precip_rate = 0.45;
+                            self.qnh_inhg = 29.62;
+                        }
+                        if ui.button("Thunderstorm").clicked() {
+                            self.visibility_sm = 3.5;
+                            self.precip_rate = 0.90;
+                            self.qnh_inhg = 29.38;
+                        }
+                    });
+                    ui.add(egui::Slider::new(&mut self.visibility_sm, 0.5..=25.0).text("Visibility (SM)"));
+                    ui.add(egui::Slider::new(&mut self.precip_rate, 0.0..=1.0).text("Precipitation / Storm"));
+                    ui.horizontal(|ui| {
                         ui.add(egui::Slider::new(&mut self.qnh_inhg, 28.50..=31.00).text("QNH (inHg)"));
                         ui.monospace(format!("{:.1} hPa", xpl_config::qnh_inhg_to_hpa(self.qnh_inhg)));
                     });
                     ui.add(egui::Slider::new(&mut self.sea_level_temp_c, -15.0..=40.0).text("Sea-Level Temp (°C)"));
+                    let rwy_cond = if self.precip_rate > 0.6 {
+                        "WET (Standing Water)"
+                    } else if self.precip_rate > 0.15 {
+                        "DAMP"
+                    } else {
+                        "DRY"
+                    };
                     ui.monospace(format!(
-                        "METAR KSEA 1653Z 21008KT 10SM SCT045 BKN140 {:.0}/08 A{:.0}",
+                        "Winds: SFC 210/08KT | FL100 240/22KT | FL300 265/58KT | RWY: {rwy_cond}"
+                    ));
+                    ui.monospace(format!(
+                        "METAR KSEA 1653Z 21008KT {:.1}SM SCT045 BKN140 {:.0}/08 A{:.0}",
+                        self.visibility_sm,
                         self.sea_level_temp_c,
                         self.qnh_inhg * 100.0
                     ));
@@ -13727,6 +13847,145 @@ fn capture_showcase_v106(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// v10.8.0 Showcase: 1:1 Classic X-Plane 10 System Dialogs (`Weather`, `Weight & Balance and Fuel` with CG Envelope,
+/// 4-Tab `Equipment Failures` with MTBF & `Fix All Systems`, and 24-frame live dialog workflow GIF).
+fn capture_showcase_v108(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v108 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v10.8 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v108"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 28_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let c90_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/KingAir C90B/KingAirC90B.acf");
+    if c90_path.is_file() {
+        if let Ok(c90_acf) = AcfAircraft::from_file(&c90_path) {
+            let c90_dir = c90_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c90_acf, &c90_dir);
+            app.acf = c90_acf;
+        }
+    }
+    let mut dr = DataRefStore::new();
+    dr.set("sim/graphics/view/view_is_external", 1.0);
+    dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+    dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+    let ac_p = Vec3::new(-980.0, 320.0, -480.0);
+    let ac_r = Quat::from_rotation_y(0.45) * Quat::from_rotation_z(-0.12) * Quat::from_rotation_x(0.05);
+    let cam = ac_p + Vec3::new(16.0, 4.5, 16.0);
+    let tgt = ac_p + Vec3::new(-4.0, -1.0, -4.0);
+
+    // 1. ui_v108_xp10_weather_dialog_1to1.png
+    app.show_weather_dialog = true;
+    app.show_weight_balance = false;
+    app.show_failures = false;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam, tgt, ac_p, ac_r, &dr, 15.6, &[], &jobs, &delta,
+            &out_dir.join("ui_v108_xp10_weather_dialog_1to1.png"),
+        )
+        .expect("save ui_v108_xp10_weather_dialog_1to1.png");
+    log::info!("Saved ui_v108_xp10_weather_dialog_1to1.png");
+
+    // 2. ui_v108_xp10_weight_balance_1to1.png
+    app.show_weather_dialog = false;
+    app.show_weight_balance = true;
+    app.xp10_wb.cg_offset_in = 1.8;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam, tgt, ac_p, ac_r, &dr, 15.6, &[], &jobs, &delta,
+            &out_dir.join("ui_v108_xp10_weight_balance_1to1.png"),
+        )
+        .expect("save ui_v108_xp10_weight_balance_1to1.png");
+    log::info!("Saved ui_v108_xp10_weight_balance_1to1.png");
+
+    // 3. ui_v108_xp10_equipment_failures_1to1.png
+    app.show_weight_balance = false;
+    app.show_failures = true;
+    app.xp10_failures.active_tab = 0;
+    app.xp10_failures.set_mode("eng_1_fire", xpl_config::Xp10FailureMode::Failed);
+    app.xp10_failures.set_mode("eng_2_fail", xpl_config::Xp10FailureMode::FailAtSpeed(120.0));
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam, tgt, ac_p, ac_r, &dr, 15.6, &[], &jobs, &delta,
+            &out_dir.join("ui_v108_xp10_equipment_failures_1to1.png"),
+        )
+        .expect("save ui_v108_xp10_equipment_failures_1to1.png");
+    log::info!("Saved ui_v108_xp10_equipment_failures_1to1.png");
+
+    // 4. ui_v108_xp10_dialogs_live_workflow.gif (24 frames cycling Weather -> Weight & Balance -> 4-Tab Equipment Failures!)
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        app.show_weather_dialog = f < 8;
+        app.show_weight_balance = (8..14).contains(&f);
+        app.show_failures = f >= 14;
+        if f < 8 {
+            app.visibility_sm = 22.0 - (f as f32) * 2.4;
+            app.precip_rate = (f as f32 / 7.0) * 0.85;
+            renderer.visibility_m = (app.visibility_sm * 1609.0).max(2000.0);
+        } else if f < 14 {
+            app.xp10_wb.cg_offset_in = -5.0 + ((f - 8) as f32) * 2.2;
+            renderer.visibility_m = 28_000.0;
+        } else {
+            app.xp10_failures.active_tab = ((f - 14) / 3).min(3);
+            renderer.visibility_m = 28_000.0;
+        }
+        let ac_f = ac_p + Vec3::new(t * 140.0, t * 20.0, -t * 200.0);
+        let cam_f = ac_f + Vec3::new(16.0, 4.5, 16.0);
+        let tgt_f = ac_f + Vec3::new(-4.0, -1.0, -4.0);
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let rgba = renderer
+            .render_to_rgba_with_ui(cam_f, tgt_f, ac_f, ac_r, &dr, 15.6, &[], &jobs, &delta)
+            .expect("render ui_v108_xp10_dialogs_live_workflow frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        140,
+        &out_dir.join("ui_v108_xp10_dialogs_live_workflow.gif"),
+    )
+    .expect("save ui_v108_xp10_dialogs_live_workflow.gif");
+    log::info!("Saved ui_v108_xp10_dialogs_live_workflow.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -13763,7 +14022,12 @@ fn main() {
     let showcase_v102_dir = cli.capture_showcase_v102.clone();
     let showcase_v104_dir = cli.capture_showcase_v104.clone();
     let showcase_v106_dir = cli.capture_showcase_v106.clone();
+    let showcase_v108_dir = cli.capture_showcase_v108.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v108_dir {
+        capture_showcase_v108(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v106_dir {
         capture_showcase_v106(app, &dir);
         return;

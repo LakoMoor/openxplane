@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [10.8.0] - 2026-12-08 (1:1 Classic X-Plane 10 System Dialogs: 4-Tab `Equipment Failures`, Visual CG `Weight & Balance and Fuel`, and 3-Layer `Weather` — 166/166 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 10 `Xp10FailureMatrix` & `Xp10WeightBalanceState` (`xpl-config/src/lib.rs`)**:
+  - Added `Xp10FailureMode` (`AlwaysWorking`, `Failed`, `FailAtSpeed(f32)`, `FailAtTime(f32)`), 4-tab `Xp10FailureMatrix` (`Engines`, `Instruments`, `Systems`, `World`, `MTBF`, `evaluate()`, `fix_all()`), and `Xp10WeightBalanceState` (CG envelope `cg_norm()`, per-tank fuel, lateral imbalance, MTOW check) (+2 unit tests `xp10_failure_matrix_triggers_and_fix_all` & `xp10_weight_balance_cg_envelope_math` — **166/166 workspace tests passing!**).
+- **1:1 Classic X-Plane 10 Dialogs (`xpl-app/src/main.rs`)**:
+  - Upgraded `Equipment Failures` to the 4-tab X-Plane 10 matrix with color-coded statuses, `MTBF` slider, and emerald `Fix All Systems` button wired directly to `xpl-fdm`.
+  - Upgraded `Weight & Balance and Fuel` with a visual **CG Envelope** (`FWD (-12") .. AFT (+12")`), per-tank wing fuel sliders, and **Total Weight / MTOW** progress bar.
+  - Upgraded `Weather` with `CAVOK / Scattered / Low IFR / Thunderstorm` presets, Visibility (`SM`), Precipitation/Storminess, Runway Condition (`DRY / DAMP / WET`), and 3-layer winds.
+- **Metal GPU Classic Dialogs Showcase (`--capture-showcase-v108`)**:
+  - Captured and published `ui_v108_xp10_weather_dialog_1to1.png`, `ui_v108_xp10_weight_balance_1to1.png`, `ui_v108_xp10_equipment_failures_1to1.png`, and `ui_v108_xp10_dialogs_live_workflow.gif`.
+
 ## [10.6.0] - 2026-12-08 (1:1 X-Plane 10 `*_cockpit_INN.obj` vs `*_cockpit_OUT.obj` Visibility Split, Universal Digit-Strip Filter & Saab JA-37 Viggen 3D Cockpit — 164/164 Tests)
 
 ### Added & Fixed

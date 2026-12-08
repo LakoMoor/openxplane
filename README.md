@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-164%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-166%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| 1:1 X-Plane 10 `Equipment Failures` 4-Tab Matrix (`v10.8.0`) | 1:1 X-Plane 10 Dialogs Live Workflow (GIF, `v10.8.0`) |
+| :---: | :---: |
+| ![1:1 XP10 Equipment Failures](docs/assets/screenshots/ui_v108_xp10_equipment_failures_1to1.png) | ![1:1 XP10 Dialogs Live Workflow GIF](docs/assets/screenshots/ui_v108_xp10_dialogs_live_workflow.gif) |
+| *`Engines / Instruments / Systems / World`, `Fail at Speed/Time`, `MTBF` & `Fix All Systems`* | *24-frame live workflow cycling `Weather` (CAVOK→Storm) → `Weight & Balance` → 4-Tab `Failures`* |
+
+| 1:1 X-Plane 10 `Weight & Balance and Fuel` (`v10.8.0`) | 1:1 X-Plane 10 `Weather` (3-Layer Clouds & Winds, `v10.8.0`) |
+| :---: | :---: |
+| ![1:1 XP10 Weight & Balance](docs/assets/screenshots/ui_v108_xp10_weight_balance_1to1.png) | ![1:1 XP10 Weather Dialog](docs/assets/screenshots/ui_v108_xp10_weather_dialog_1to1.png) |
+| *Visual CG Envelope (`FWD/AFT`), Per-Tank Wing Fuel & Total Weight vs MTOW bar* | *3-layer clouds, `0°C` freezing level, `CAVOK/IFR/Storm` presets, 3-layer winds & METAR* |
 
 | Saab JA-37 Viggen — True `*_cockpit_INN.obj` (`v10.6.0`) | Bell 206B `INN` Cockpit → `OUT` Chase (GIF, `v10.6.0`) |
 | :---: | :---: |

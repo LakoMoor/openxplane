@@ -1087,6 +1087,169 @@ impl Xp10GarminUnitState {
     }
 }
 
+/// 1:1 X-Plane 10 Equipment Failure mode per subsystem.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Xp10FailureMode {
+    AlwaysWorking,
+    Failed,
+    FailAtSpeed(f32),
+    FailAtTime(f32),
+}
+
+impl Xp10FailureMode {
+    pub fn label(&self) -> String {
+        match *self {
+            Self::AlwaysWorking => "Always Working".to_string(),
+            Self::Failed => "INOP / Failed".to_string(),
+            Self::FailAtSpeed(kts) => format!("Fail at {:.0} kt", kts),
+            Self::FailAtTime(sec) => format!("Fail at {:.0} s", sec),
+        }
+    }
+
+    pub fn cycle_next(&self) -> Self {
+        match *self {
+            Self::AlwaysWorking => Self::Failed,
+            Self::Failed => Self::FailAtSpeed(85.0),
+            Self::FailAtSpeed(_) => Self::FailAtTime(30.0),
+            Self::FailAtTime(_) => Self::AlwaysWorking,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Xp10FailureItem {
+    pub id: &'static str,
+    pub tab: usize, // 0=Engines, 1=Instruments, 2=Systems, 3=World
+    pub label: &'static str,
+    pub mode: Xp10FailureMode,
+}
+
+/// Complete 1:1 X-Plane 10 Tabbed Equipment Failures Matrix (`Engines / Instruments / Systems / World`).
+#[derive(Debug, Clone)]
+pub struct Xp10FailureMatrix {
+    pub active_tab: usize,
+    pub mtbf_hours: f32,
+    pub global_random_enabled: bool,
+    pub items: Vec<Xp10FailureItem>,
+}
+
+impl Default for Xp10FailureMatrix {
+    fn default() -> Self {
+        Self {
+            active_tab: 0,
+            mtbf_hours: 1000.0,
+            global_random_enabled: false,
+            items: vec![
+                Xp10FailureItem { id: "eng_1_fail", tab: 0, label: "Engine 1 Failure (Total Loss)", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "eng_1_fire", tab: 0, label: "Engine 1 Fire / Overheat", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "eng_2_fail", tab: 0, label: "Engine 2 Failure (Asymmetric)", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "bird_strike", tab: 0, label: "Bird Strike (Intake / Windshield)", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "vac_pump", tab: 1, label: "Vacuum Pump Failure (AI / DG)", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "pitot_block", tab: 1, label: "Pitot Tube Blockage / Icing", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "static_block", tab: 1, label: "Static Port Blockage", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "g430_fail", tab: 1, label: "GPS / Garmin 430-530 Failure", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "elec_bus", tab: 2, label: "Electrical Bus 1 / Alternator", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "gear_jam", tab: 2, label: "Landing Gear Actuator Jam", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "flap_jam", tab: 2, label: "Flap Actuator Asymmetric Jam", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "hyd_leak", tab: 2, label: "Hydraulic System Pressure Loss", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "microburst", tab: 3, label: "Microburst / Windshear Event", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "airframe_ice", tab: 3, label: "Severe Airframe / Wing Icing", mode: Xp10FailureMode::AlwaysWorking },
+                Xp10FailureItem { id: "tire_blow", tab: 3, label: "Main Landing Gear Tire Blowout", mode: Xp10FailureMode::AlwaysWorking },
+            ],
+        }
+    }
+}
+
+impl Xp10FailureMatrix {
+    pub const TAB_NAMES: [&'static str; 4] = ["Engines", "Instruments", "Systems", "World"];
+
+    pub fn evaluate(&mut self, ias_kts: f32, elapsed_sec: f32) {
+        for item in &mut self.items {
+            match item.mode {
+                Xp10FailureMode::FailAtSpeed(v) if ias_kts >= v => item.mode = Xp10FailureMode::Failed,
+                Xp10FailureMode::FailAtTime(t) if elapsed_sec >= t => item.mode = Xp10FailureMode::Failed,
+                _ => {}
+            }
+        }
+    }
+
+    pub fn is_failed(&self, id: &str) -> bool {
+        self.items
+            .iter()
+            .find(|i| i.id == id)
+            .map(|i| matches!(i.mode, Xp10FailureMode::Failed))
+            .unwrap_or(false)
+    }
+
+    pub fn set_mode(&mut self, id: &str, mode: Xp10FailureMode) {
+        if let Some(it) = self.items.iter_mut().find(|i| i.id == id) {
+            it.mode = mode;
+        }
+    }
+
+    pub fn count_failed(&self) -> usize {
+        self.items.iter().filter(|i| matches!(i.mode, Xp10FailureMode::Failed)).count()
+    }
+
+    pub fn fix_all(&mut self) {
+        for item in &mut self.items {
+            item.mode = Xp10FailureMode::AlwaysWorking;
+        }
+    }
+}
+
+/// 1:1 X-Plane 10 Weight & Balance and Fuel state (CG envelope in inches, per-tank fuel & MTOW check).
+#[derive(Debug, Clone)]
+pub struct Xp10WeightBalanceState {
+    pub empty_kg: f32,
+    pub mtow_kg: f32,
+    pub payload_kg: f32,
+    pub cg_offset_in: f32, // -12.0 (FWD) .. +12.0 (AFT)
+    pub fuel_left_kg: f32,
+    pub fuel_right_kg: f32,
+    pub fuel_center_kg: f32,
+    pub tank_cap_kg: f32,
+}
+
+impl Default for Xp10WeightBalanceState {
+    fn default() -> Self {
+        Self {
+            empty_kg: 760.0,
+            mtow_kg: 1157.0,
+            payload_kg: 165.0,
+            cg_offset_in: 0.4,
+            fuel_left_kg: 68.0,
+            fuel_right_kg: 68.0,
+            fuel_center_kg: 0.0,
+            tank_cap_kg: 90.0,
+        }
+    }
+}
+
+impl Xp10WeightBalanceState {
+    pub fn total_fuel_kg(&self) -> f32 {
+        self.fuel_left_kg + self.fuel_right_kg + self.fuel_center_kg
+    }
+
+    pub fn total_weight_kg(&self) -> f32 {
+        self.empty_kg + self.payload_kg + self.total_fuel_kg()
+    }
+
+    pub fn is_overweight(&self) -> bool {
+        self.total_weight_kg() > self.mtow_kg
+    }
+
+    /// Normalized CG position `0.0` (full FWD `-12 in`) .. `1.0` (full AFT `+12 in`).
+    pub fn cg_norm(&self) -> f32 {
+        ((self.cg_offset_in + 12.0) / 24.0).clamp(0.0, 1.0)
+    }
+
+    /// Lateral fuel imbalance in kg (`> 0` right-heavy, `< 0` left-heavy).
+    pub fn lateral_imbalance_kg(&self) -> f32 {
+        self.fuel_right_kg - self.fuel_left_kg
+    }
+}
+
 /// Execute an authentic X-Plane 10 3D cockpit Garmin GNS 430/530 or Radio Stack manipulator command
 /// (e.g. `sim/GPS/g430n1_com_ff`, `sim/GPS/g430n1_nav_ff`, `sim/GPS/g430n1_cdi`, `sim/GPS/g430n1_zoom_in`,
 /// `sim/GPS/g430n1_page_up`, `sim/GPS/g430n1_fpl`, `sim/radios/stby_com1_coarse_up`, etc.).
@@ -1822,5 +1985,32 @@ mod tests {
         assert_eq!(n2.page, 6);
         assert!(n2.execute_command(2, "sim/GPS/g430n2_msg", &wpts));
         assert_eq!(n2.page, 7);
+    }
+
+    #[test]
+    fn xp10_failure_matrix_triggers_and_fix_all() {
+        let mut fm = Xp10FailureMatrix::default();
+        assert_eq!(fm.count_failed(), 0);
+        fm.set_mode("eng_1_fire", Xp10FailureMode::FailAtSpeed(80.0));
+        fm.set_mode("vac_pump", Xp10FailureMode::FailAtTime(15.0));
+        fm.evaluate(60.0, 10.0);
+        assert!(!fm.is_failed("eng_1_fire") && !fm.is_failed("vac_pump"));
+        fm.evaluate(85.0, 18.0);
+        assert!(fm.is_failed("eng_1_fire") && fm.is_failed("vac_pump"));
+        assert_eq!(fm.count_failed(), 2);
+        fm.fix_all();
+        assert_eq!(fm.count_failed(), 0);
+    }
+
+    #[test]
+    fn xp10_weight_balance_cg_envelope_math() {
+        let mut wb = Xp10WeightBalanceState::default();
+        assert!(!wb.is_overweight());
+        assert!((wb.cg_norm() - (12.4 / 24.0)).abs() < 1e-3);
+        wb.fuel_left_kg = 90.0;
+        wb.fuel_right_kg = 40.0;
+        assert!((wb.lateral_imbalance_kg() - (-50.0)).abs() < 1e-3);
+        wb.payload_kg = 350.0;
+        assert!(wb.is_overweight());
     }
 }

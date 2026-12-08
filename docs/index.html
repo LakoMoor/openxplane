@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v10.6.0 &middot; RUST &middot; WGPU &middot; 164/164 TESTS PASSING</div>
+          <div class="pill">v10.8.0 &middot; RUST &middot; WGPU &middot; 166/166 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v108_xp10_equipment_failures_1to1.png" alt="1:1 Classic X-Plane 10 4-Tab Equipment Failures dialog showing Engines, Instruments, Systems, World tabs, color-coded failure states, MTBF slider and emerald Fix All Systems button" data-lightbox="1:1 X-Plane 10 Equipment Failures Matrix (v10.8.0) — 4 tabs (Engines / Instruments / Systems / World), Always Working / INOP / Fail-at-Speed / Fail-at-Time modes, MTBF & Fix All Systems." />
+            <figcaption>
+              <strong>1:1 XP10 Equipment Failures (v10.8.0)</strong>
+              <span>4-tab matrix (<code>Engines..World</code>), <code>Fail at Speed/Time</code> &amp; <code>MTBF</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v108_xp10_dialogs_live_workflow.gif" alt="24-frame animated GIF cycling 1:1 classic X-Plane 10 Weather, Weight and Balance CG Envelope and 4-Tab Equipment Failures over King Air C90B" data-lightbox="1:1 X-Plane 10 System Dialogs Live Workflow (24-frame Metal GPU capture) — Cycling Weather (CAVOK → Storm visibility), Weight & Balance CG Envelope, and all 4 Equipment Failures tabs." />
+            <figcaption>
+              <strong>1:1 XP10 Dialogs Workflow (GIF, v10.8.0)</strong>
+              <span>24-frame flow: <code>Weather</code> &rarr; <code>Weight &amp; Balance</code> &rarr; 4-tab <code>Failures</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v108_xp10_weight_balance_1to1.png" alt="1:1 Classic X-Plane 10 Weight and Balance and Fuel dialog with visual CG Envelope bar, per-tank wing fuel sliders and Total Weight vs MTOW bar" data-lightbox="1:1 X-Plane 10 Weight & Balance and Fuel (v10.8.0) — Visual CG Envelope (FWD/AFT safe band), Per-Tank Wing Fuel sliders & Total Weight vs MTOW bar." />
+            <figcaption>
+              <strong>1:1 XP10 Weight &amp; Balance (v10.8.0)</strong>
+              <span>Visual CG Envelope (<code>FWD/AFT</code>), per-tank fuel &amp; MTOW bar.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v108_xp10_weather_dialog_1to1.png" alt="1:1 Classic X-Plane 10 Weather dialog with 3-layer cloud altitude profile, freezing level, CAVOK to Thunderstorm presets, visibility, precipitation, QNH and 3-layer winds" data-lightbox="1:1 X-Plane 10 Weather & Atmosphere (v10.8.0) — 3-layer clouds, 0°C freezing level, CAVOK/Scattered/Low IFR/Thunderstorm presets, Visibility SM, Precip, 3-layer winds & live METAR." />
+            <figcaption>
+              <strong>1:1 XP10 Weather &amp; Clouds (v10.8.0)</strong>
+              <span>3-layer clouds &amp; winds, <code>CAVOK/IFR/Storm</code> presets &amp; live METAR.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/gfx_v106_viggen_ja37_cockpit_inn.png" alt="Saab JA-37 Viggen Swedish Air Force true interior 3D cockpit with canopy mirrors, HUD, Swedish checklist placard, tactical radar and side consoles" data-lightbox="Saab JA-37 Viggen — True *_cockpit_INN.obj (v10.6.0) — High-detail VIGGEN37_cockpit_INN.obj interior rendered cleanly via 1:1 view_is_external visibility split." />
             <figcaption>
