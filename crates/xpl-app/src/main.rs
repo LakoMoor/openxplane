@@ -175,6 +175,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v100: Option<PathBuf>,
 
+    /// Render the v10.2.0 100% ATTR_manip_* 3D Cockpit Spec & Multi-Aircraft Verification (Cirrus TheJet, Columbia 400, Stinson L-5)
+    #[arg(long)]
+    capture_showcase_v102: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -1884,7 +1888,13 @@ impl OpenXPlaneApp {
                 | Obj8Manipulator::Push { .. }
                 | Obj8Manipulator::Radio { .. }
                 | Obj8Manipulator::Command { .. } => "Click",
-                Obj8Manipulator::DragAxis { .. } | Obj8Manipulator::DragXy { .. } => "Drag / Scroll",
+                Obj8Manipulator::CommandKnob { .. }
+                | Obj8Manipulator::CommandSwitch { .. } => "Click / Scroll",
+                Obj8Manipulator::DragAxis { .. }
+                | Obj8Manipulator::DragXy { .. }
+                | Obj8Manipulator::AxisKnob { .. }
+                | Obj8Manipulator::DragAxisPix { .. }
+                | Obj8Manipulator::DragRotate { .. } => "Drag / Scroll",
                 Obj8Manipulator::None => "",
             };
             let ppp = self.egui_ctx.pixels_per_point().max(1.0);
@@ -1949,9 +1959,19 @@ impl OpenXPlaneApp {
                                         updates.push((dataref.clone(), if on { *v_on } else { *v_off }));
                                     }
                                 }
-                                Obj8Manipulator::DragAxis { v1, v2, dataref, .. } => {
+                                Obj8Manipulator::DragAxis { v1, v2, dataref, .. }
+                                | Obj8Manipulator::DragAxisPix { v1, v2, dataref, .. }
+                                | Obj8Manipulator::DragRotate { v1, v2, dataref, .. } => {
                                     let lo = v1.min(*v2);
                                     let hi = v1.max(*v2);
+                                    let mut val = self.datarefs.get(dataref).clamp(lo, hi);
+                                    if ui.add(egui::Slider::new(&mut val, lo..=hi).text(m.display_label())).changed() {
+                                        updates.push((dataref.clone(), val));
+                                    }
+                                }
+                                Obj8Manipulator::AxisKnob { v_min, v_max, dataref, .. } => {
+                                    let lo = v_min.min(*v_max);
+                                    let hi = v_min.max(*v_max);
                                     let mut val = self.datarefs.get(dataref).clamp(lo, hi);
                                     if ui.add(egui::Slider::new(&mut val, lo..=hi).text(m.display_label())).changed() {
                                         updates.push((dataref.clone(), val));
@@ -4875,11 +4895,42 @@ impl ApplicationHandler for OpenXPlaneApp {
                     match manip {
                         Obj8Manipulator::DragAxis {
                             v1, v2, dataref, ..
+                        }
+                        | Obj8Manipulator::DragRotate {
+                            v1, v2, dataref, ..
                         } => {
                             let lo = v1.min(*v2);
                             let hi = v1.max(*v2);
                             let span = (hi - lo).max(1e-4);
                             let delta = (total_dy + total_dx * 0.5) / 140.0 * span;
+                            let val = (start_v1 + delta).clamp(lo, hi);
+                            self.set_cockpit_dataref(dataref, val);
+                        }
+                        Obj8Manipulator::DragAxisPix {
+                            dx_pix,
+                            v1,
+                            v2,
+                            dataref,
+                            ..
+                        } => {
+                            let lo = v1.min(*v2);
+                            let hi = v1.max(*v2);
+                            let span = (hi - lo).max(1e-4);
+                            let denom = dx_pix.abs().max(20.0);
+                            let delta = (total_dx + total_dy * 0.5) / denom * span;
+                            let val = (start_v1 + delta).clamp(lo, hi);
+                            self.set_cockpit_dataref(dataref, val);
+                        }
+                        Obj8Manipulator::AxisKnob {
+                            v_min,
+                            v_max,
+                            dataref,
+                            ..
+                        } => {
+                            let lo = v_min.min(*v_max);
+                            let hi = v_min.max(*v_max);
+                            let span = (hi - lo).max(1e-4);
+                            let delta = (total_dx + total_dy * 0.5) / 160.0 * span;
                             let val = (start_v1 + delta).clamp(lo, hi);
                             self.set_cockpit_dataref(dataref, val);
                         }
@@ -4966,7 +5017,9 @@ impl ApplicationHandler for OpenXPlaneApp {
                                             v_down
                                         );
                                     }
-                                    Obj8Manipulator::Command { command, .. } => {
+                                    Obj8Manipulator::Command { command, .. }
+                                    | Obj8Manipulator::CommandKnob { cmd_pos: command, .. }
+                                    | Obj8Manipulator::CommandSwitch { cmd_pos: command, .. } => {
                                         if let Some(audio) = self.audio.as_mut() {
                                             audio.play_switch_click();
                                         }
@@ -5095,7 +5148,10 @@ impl ApplicationHandler for OpenXPlaneApp {
                                         }
                                         self.status_msg = format!("Command: {}", manip.display_label());
                                     }
-                                    Obj8Manipulator::DragAxis { dataref, .. } => {
+                                    Obj8Manipulator::DragAxis { dataref, .. }
+                                    | Obj8Manipulator::AxisKnob { dataref, .. }
+                                    | Obj8Manipulator::DragAxisPix { dataref, .. }
+                                    | Obj8Manipulator::DragRotate { dataref, .. } => {
                                         let v0 = self.datarefs.get(dataref);
                                         self.active_drag_manip =
                                             Some((manip, self.cursor_pos_px, v0, 0.0));
@@ -5133,12 +5189,71 @@ impl ApplicationHandler for OpenXPlaneApp {
                         match manip {
                             Obj8Manipulator::DragAxis {
                                 v1, v2, dataref, ..
+                            }
+                            | Obj8Manipulator::DragRotate {
+                                v1, v2, dataref, ..
                             } => {
                                 let lo = v1.min(v2);
                                 let hi = v1.max(v2);
                                 let step = (hi - lo).max(1e-4) * 0.05 * scroll_y.signum();
                                 let next = (self.datarefs.get(&dataref) + step).clamp(lo, hi);
                                 self.set_cockpit_dataref(&dataref, next);
+                            }
+                            Obj8Manipulator::DragAxisPix {
+                                step,
+                                v1,
+                                v2,
+                                dataref,
+                                ..
+                            } => {
+                                let lo = v1.min(v2);
+                                let hi = v1.max(v2);
+                                let inc = if step > 0.0 { step } else { (hi - lo).max(1e-4) * 0.05 };
+                                let next = (self.datarefs.get(&dataref) + inc * scroll_y.signum()).clamp(lo, hi);
+                                self.set_cockpit_dataref(&dataref, next);
+                            }
+                            Obj8Manipulator::AxisKnob {
+                                v_min,
+                                v_max,
+                                click_delta,
+                                dataref,
+                                ..
+                            } => {
+                                let lo = v_min.min(v_max);
+                                let hi = v_min.max(v_max);
+                                let inc = if click_delta.abs() > 1e-5 {
+                                    click_delta.abs()
+                                } else {
+                                    (hi - lo).max(1e-4) * 0.05
+                                };
+                                let next = (self.datarefs.get(&dataref) + inc * scroll_y.signum()).clamp(lo, hi);
+                                self.set_cockpit_dataref(&dataref, next);
+                            }
+                            Obj8Manipulator::CommandKnob {
+                                cmd_pos, cmd_neg, ..
+                            }
+                            | Obj8Manipulator::CommandSwitch {
+                                cmd_pos, cmd_neg, ..
+                            } => {
+                                let cmd = if scroll_y > 0.0 { &cmd_pos } else { &cmd_neg };
+                                let wpt_refs = ["KSEA", "SEA", "PAE", "KPAE"];
+                                if self.garmin_n1.execute_command(1, cmd, &wpt_refs) {
+                                    self.datarefs.set("openxplane/g430n1/active", 1.0);
+                                    self.datarefs.set("openxplane/g430n1/page", self.garmin_n1.page as f32);
+                                    self.datarefs.set("openxplane/g430n1/range_nm", self.garmin_n1.range_nm);
+                                    self.datarefs.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", self.garmin_n1.com_stby_10khz as f32);
+                                    self.datarefs.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", self.garmin_n1.nav_stby_10khz as f32);
+                                } else if self.garmin_n2.execute_command(2, cmd, &wpt_refs) {
+                                    self.datarefs.set("openxplane/g430n2/active", 1.0);
+                                    self.datarefs.set("openxplane/g430n2/page", self.garmin_n2.page as f32);
+                                    self.datarefs.set("openxplane/g430n2/range_nm", self.garmin_n2.range_nm);
+                                    self.datarefs.set("sim/cockpit2/radios/actuators/com2_standby_frequency_hz", self.garmin_n2.com_stby_10khz as f32);
+                                    self.datarefs.set("sim/cockpit2/radios/actuators/nav2_standby_frequency_hz", self.garmin_n2.nav_stby_10khz as f32);
+                                } else {
+                                    xpl_config::execute_xp10_autopilot_xpdr_command(cmd, &mut self.ap_xpdr);
+                                    xpl_config::execute_xp10_universal_command(cmd, &mut self.sys_switches);
+                                    self.xlua.invoke_command(cmd, &mut self.datarefs);
+                                }
                             }
                             Obj8Manipulator::Toggle {
                                 v_on,
@@ -5955,12 +6070,17 @@ fn manip_to_egui_cursor(manip: &Obj8Manipulator, is_dragging: bool) -> egui::Cur
         s if s.starts_with("rotate") => egui::CursorIcon::Grab,
         "hand" | "button" => egui::CursorIcon::PointingHand,
         _ => match manip {
-            Obj8Manipulator::DragAxis { .. } => egui::CursorIcon::Grab,
+            Obj8Manipulator::DragAxis { .. }
+            | Obj8Manipulator::DragAxisPix { .. }
+            | Obj8Manipulator::DragRotate { .. }
+            | Obj8Manipulator::AxisKnob { .. }
+            | Obj8Manipulator::CommandKnob { .. } => egui::CursorIcon::Grab,
             Obj8Manipulator::DragXy { .. } => egui::CursorIcon::AllScroll,
             Obj8Manipulator::Toggle { .. }
             | Obj8Manipulator::Push { .. }
             | Obj8Manipulator::Radio { .. }
-            | Obj8Manipulator::Command { .. } => egui::CursorIcon::PointingHand,
+            | Obj8Manipulator::Command { .. }
+            | Obj8Manipulator::CommandSwitch { .. } => egui::CursorIcon::PointingHand,
             Obj8Manipulator::None => egui::CursorIcon::Default,
         },
     }
@@ -13005,6 +13125,199 @@ fn capture_showcase_v100(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// v10.2.0 Showcase: Universal 1:1 Data-Driven 3D Cockpit Verification across 3 brand-new X-Plane 10 aircraft
+/// (Cirrus TheJet, Columbia 400, Stinson L-5 Sentinel) + 24-frame Cirrus TheJet live glass-cockpit flight GIF.
+fn capture_showcase_v102(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v102 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v10.2 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v102"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    renderer.set_nd_overlay(NdOverlay {
+        route_pts_nm: vec![
+            (0.0, 0.0, "KSEA".to_string()),
+            (1.4, 3.8, "SEA".to_string()),
+            (-1.2, 8.6, "PAE".to_string()),
+            (2.2, 14.5, "KPAE".to_string()),
+        ],
+        traffic_nm: vec![(-3.2, 5.4, 12), (4.1, 7.8, -5)],
+        range_nm: 10.0,
+    });
+    app.use_xp10_classic_theme = true;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, rpm: f32, page: u8| {
+        let mut dr = DataRefStore::new();
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/cockpit2/engine/indicators/engine_speed_rpm[0]", rpm);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/weather/temperature_ambient_c", 15.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_frequency_hz", 11990.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_standby_frequency_hz", 12170.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", 11030.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_standby_frequency_hz", 11680.0);
+        dr.set("sim/cockpit2/radios/actuators/HSI_source_select_pilot", 2.0);
+        dr.set("sim/cockpit/radios/transponder_code", 1200.0);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr.set("openxplane/g430n1/active", 1.0);
+        dr.set("openxplane/g430n1/page", page as f32);
+        dr.set("openxplane/g430n1/range_nm", 10.0);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1250.0, 460.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.08) * Quat::from_rotation_x(0.04);
+
+    // 1. gfx_v102_cirrus_thejet_3d_cockpit.png + 4. ui_v102_cockpit_manipulators_1to1_live.gif (Cirrus TheJet!)
+    let c4_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cirrus TheJet/c4.acf");
+    if c4_path.is_file() {
+        if let Ok(c4_acf) = AcfAircraft::from_file(&c4_path) {
+            let c4_eye = c4_acf.pilot_eye_m - c4_acf.cg_m;
+            let c4_dir = c4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c4_acf, &c4_dir);
+            let dr_c4 = make_dr(205.0, 215.0, 4500.0, 3.0, -10.0, 0.0, 1);
+            let cam_c4 = ac_p + ac_r * (c4_eye + Vec3::new(0.18, -0.04, 0.14));
+            let tgt_c4 = ac_p + ac_r * (c4_eye + Vec3::new(0.24, -0.22, -1.15));
+            renderer
+                .render_to_png(
+                    cam_c4,
+                    tgt_c4,
+                    ac_p,
+                    ac_r,
+                    &dr_c4,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v102_cirrus_thejet_3d_cockpit.png"),
+                )
+                .expect("save gfx_v102_cirrus_thejet_3d_cockpit.png");
+            log::info!("Saved gfx_v102_cirrus_thejet_3d_cockpit.png");
+
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                let ias = 185.0 + t * 55.0;
+                let roll = -14.0 + 28.0 * (t * std::f32::consts::TAU).sin();
+                let hdg = (195.0 + t * 36.0).rem_euclid(360.0);
+                let ac_f = ac_p + Vec3::new(t * 180.0, t * 30.0, -t * 320.0);
+                let r_f = Quat::from_rotation_y(0.42 - t * 0.16)
+                    * Quat::from_rotation_z(roll.to_radians())
+                    * Quat::from_rotation_x(0.04);
+                let cam_f = ac_f + r_f * (c4_eye + Vec3::new(0.18, -0.04, 0.14));
+                let tgt_f = ac_f + r_f * (c4_eye + Vec3::new(0.24, -0.22, -1.15));
+                let dr_f = make_dr(hdg, ias, 4200.0 + t * 600.0, 3.0, roll, 0.0, (f / 4) as u8);
+                let rgba = renderer
+                    .render_to_rgba(cam_f, tgt_f, ac_f, r_f, &dr_f, 15.6, &[])
+                    .expect("render ui_v102_cockpit_manipulators_1to1_live frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                110,
+                &out_dir.join("ui_v102_cockpit_manipulators_1to1_live.gif"),
+            )
+            .expect("save ui_v102_cockpit_manipulators_1to1_live.gif");
+            log::info!("Saved ui_v102_cockpit_manipulators_1to1_live.gif (24 frames)");
+        }
+    }
+
+    // 2. gfx_v102_columbia400_3d_cockpit.png (Columbia 400!)
+    let c400_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Columbia-400/c400.acf");
+    if c400_path.is_file() {
+        if let Ok(c400_acf) = AcfAircraft::from_file(&c400_path) {
+            let c400_eye = c400_acf.pilot_eye_m - c400_acf.cg_m;
+            let c400_dir = c400_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c400_acf, &c400_dir);
+            let dr_c400 = make_dr(210.0, 172.0, 3400.0, 2.5, -8.0, 2500.0, 1);
+            let cam_c400 = ac_p + ac_r * (c400_eye + Vec3::new(0.18, -0.05, 0.12));
+            let tgt_c400 = ac_p + ac_r * (c400_eye + Vec3::new(0.24, -0.22, -1.15));
+            renderer
+                .render_to_png(
+                    cam_c400,
+                    tgt_c400,
+                    ac_p,
+                    ac_r,
+                    &dr_c400,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v102_columbia400_3d_cockpit.png"),
+                )
+                .expect("save gfx_v102_columbia400_3d_cockpit.png");
+            log::info!("Saved gfx_v102_columbia400_3d_cockpit.png");
+        }
+    }
+
+    // 3. gfx_v102_stinson_l5_vintage_cockpit.png (Stinson L-5 Sentinel vintage 3D cockpit!)
+    let l5_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/StinsonL5/L5.acf");
+    if l5_path.is_file() {
+        if let Ok(l5_acf) = AcfAircraft::from_file(&l5_path) {
+            let l5_eye = l5_acf.pilot_eye_m - l5_acf.cg_m;
+            let l5_dir = l5_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&l5_acf, &l5_dir);
+            let dr_l5 = make_dr(200.0, 88.0, 1500.0, 2.0, -6.0, 2150.0, 1);
+            let cam_l5 = ac_p + ac_r * (l5_eye + Vec3::new(0.0, -0.04, 0.10));
+            let tgt_l5 = ac_p + ac_r * (l5_eye + Vec3::new(0.0, -0.22, -1.10));
+            renderer
+                .render_to_png(
+                    cam_l5,
+                    tgt_l5,
+                    ac_p,
+                    ac_r,
+                    &dr_l5,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v102_stinson_l5_vintage_cockpit.png"),
+                )
+                .expect("save gfx_v102_stinson_l5_vintage_cockpit.png");
+            log::info!("Saved gfx_v102_stinson_l5_vintage_cockpit.png");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -13038,7 +13351,12 @@ fn main() {
     let showcase_v96_dir = cli.capture_showcase_v96.clone();
     let showcase_v98_dir = cli.capture_showcase_v98.clone();
     let showcase_v100_dir = cli.capture_showcase_v100.clone();
+    let showcase_v102_dir = cli.capture_showcase_v102.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v102_dir {
+        capture_showcase_v102(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v100_dir {
         capture_showcase_v100(app, &dir);
         return;

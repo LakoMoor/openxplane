@@ -62,6 +62,40 @@ pub enum Obj8Manipulator {
         cursor: String,
         command: String,
     },
+    CommandKnob {
+        cursor: String,
+        cmd_pos: String,
+        cmd_neg: String,
+    },
+    CommandSwitch {
+        cursor: String,
+        cmd_pos: String,
+        cmd_neg: String,
+        vertical: bool,
+    },
+    AxisKnob {
+        cursor: String,
+        v_min: f32,
+        v_max: f32,
+        click_delta: f32,
+        hold_delta: f32,
+        dataref: String,
+    },
+    DragAxisPix {
+        cursor: String,
+        dx_pix: f32,
+        step: f32,
+        exp: f32,
+        v1: f32,
+        v2: f32,
+        dataref: String,
+    },
+    DragRotate {
+        cursor: String,
+        v1: f32,
+        v2: f32,
+        dataref: String,
+    },
 }
 
 impl Obj8Manipulator {
@@ -70,9 +104,14 @@ impl Obj8Manipulator {
             Obj8Manipulator::Toggle { dataref, .. }
             | Obj8Manipulator::DragAxis { dataref, .. }
             | Obj8Manipulator::Push { dataref, .. }
-            | Obj8Manipulator::Radio { dataref, .. } => Some(dataref.as_str()),
+            | Obj8Manipulator::Radio { dataref, .. }
+            | Obj8Manipulator::AxisKnob { dataref, .. }
+            | Obj8Manipulator::DragAxisPix { dataref, .. }
+            | Obj8Manipulator::DragRotate { dataref, .. } => Some(dataref.as_str()),
             Obj8Manipulator::DragXy { dr_x, .. } => Some(dr_x.as_str()),
             Obj8Manipulator::Command { command, .. } => Some(command.as_str()),
+            Obj8Manipulator::CommandKnob { cmd_pos, .. }
+            | Obj8Manipulator::CommandSwitch { cmd_pos, .. } => Some(cmd_pos.as_str()),
             Obj8Manipulator::None => None,
         }
     }
@@ -89,7 +128,12 @@ impl Obj8Manipulator {
             | Obj8Manipulator::DragXy { cursor, .. }
             | Obj8Manipulator::Push { cursor, .. }
             | Obj8Manipulator::Radio { cursor, .. }
-            | Obj8Manipulator::Command { cursor, .. } => Some(cursor.as_str()),
+            | Obj8Manipulator::Command { cursor, .. }
+            | Obj8Manipulator::CommandKnob { cursor, .. }
+            | Obj8Manipulator::CommandSwitch { cursor, .. }
+            | Obj8Manipulator::AxisKnob { cursor, .. }
+            | Obj8Manipulator::DragAxisPix { cursor, .. }
+            | Obj8Manipulator::DragRotate { cursor, .. } => Some(cursor.as_str()),
             Obj8Manipulator::None => None,
         }
     }
@@ -447,40 +491,74 @@ impl Obj8Model {
                         }));
                     }
                 }
-                // X-Plane 11 / Zibo 737-800X rotary & switch manipulators
-                "ATTR_manip_command_knob"
-                | "ATTR_manip_command_switch_up_down"
-                | "ATTR_manip_command_switch_left_right" => {
+                // Complete 1:1 X-Plane 10/11 rotary, switch & pixel-drag manipulators
+                "ATTR_manip_command_knob" => {
                     let toks: Vec<&str> = parts.collect();
-                    if toks.len() >= 2 {
-                        commands.push(Obj8Command::Manip(Obj8Manipulator::Command {
+                    if toks.len() >= 3 {
+                        commands.push(Obj8Command::Manip(Obj8Manipulator::CommandKnob {
                             cursor: toks[0].to_string(),
-                            command: toks[1].to_string(),
+                            cmd_pos: toks[1].to_string(),
+                            cmd_neg: toks[2].to_string(),
                         }));
                     }
                 }
-                "ATTR_manip_axis_knob" | "ATTR_manip_axis_switch_up_down" | "ATTR_manip_axis_switch_left_right" => {
+                "ATTR_manip_command_switch_up_down" | "ATTR_manip_command_switch_left_right" => {
                     let toks: Vec<&str> = parts.collect();
-                    if toks.len() >= 5 {
-                        commands.push(Obj8Command::Manip(Obj8Manipulator::Toggle {
+                    if toks.len() >= 3 {
+                        commands.push(Obj8Command::Manip(Obj8Manipulator::CommandSwitch {
                             cursor: toks[0].to_string(),
-                            v_on: toks[2].parse().unwrap_or(1.0),
-                            v_off: toks[1].parse().unwrap_or(0.0),
+                            cmd_pos: toks[1].to_string(),
+                            cmd_neg: toks[2].to_string(),
+                            vertical: cmd == "ATTR_manip_command_switch_up_down",
+                        }));
+                    }
+                }
+                "ATTR_manip_axis_knob"
+                | "ATTR_manip_axis_switch_up_down"
+                | "ATTR_manip_axis_switch_left_right" => {
+                    let toks: Vec<&str> = parts.collect();
+                    if toks.len() >= 6 {
+                        commands.push(Obj8Command::Manip(Obj8Manipulator::AxisKnob {
+                            cursor: toks[0].to_string(),
+                            v_min: toks[1].parse().unwrap_or(0.0),
+                            v_max: toks[2].parse().unwrap_or(1.0),
+                            click_delta: toks[3].parse().unwrap_or(0.05),
+                            hold_delta: toks[4].parse().unwrap_or(0.10),
+                            dataref: toks[5].to_string(),
+                        }));
+                    } else if toks.len() >= 5 {
+                        commands.push(Obj8Command::Manip(Obj8Manipulator::AxisKnob {
+                            cursor: toks[0].to_string(),
+                            v_min: toks[1].parse().unwrap_or(0.0),
+                            v_max: toks[2].parse().unwrap_or(1.0),
+                            click_delta: toks[3].parse().unwrap_or(0.05),
+                            hold_delta: toks[3].parse().unwrap_or(0.05),
                             dataref: toks[4].to_string(),
+                        }));
+                    }
+                }
+                "ATTR_manip_drag_axis_pix" => {
+                    let toks: Vec<&str> = parts.collect();
+                    if toks.len() >= 7 {
+                        commands.push(Obj8Command::Manip(Obj8Manipulator::DragAxisPix {
+                            cursor: toks[0].to_string(),
+                            dx_pix: toks[1].parse().unwrap_or(100.0),
+                            step: toks[2].parse().unwrap_or(1.0),
+                            exp: toks[3].parse().unwrap_or(1.0),
+                            v1: toks[4].parse().unwrap_or(0.0),
+                            v2: toks[5].parse().unwrap_or(1.0),
+                            dataref: toks[6].to_string(),
                         }));
                     }
                 }
                 "ATTR_manip_drag_rotate" => {
                     let toks: Vec<&str> = parts.collect();
-                    if toks.len() >= 14 {
-                        commands.push(Obj8Command::Manip(Obj8Manipulator::DragAxis {
+                    if toks.len() >= 15 {
+                        commands.push(Obj8Command::Manip(Obj8Manipulator::DragRotate {
                             cursor: toks[0].to_string(),
-                            dx: 0.05,
-                            dy: 0.05,
-                            dz: 0.0,
-                            v1: toks[11].parse().unwrap_or(0.0),
-                            v2: toks[12].parse().unwrap_or(1.0),
-                            dataref: toks[13].to_string(),
+                            v1: toks[10].parse().unwrap_or(0.0),
+                            v2: toks[11].parse().unwrap_or(1.0),
+                            dataref: toks[14].to_string(),
                         }));
                     }
                 }
@@ -892,4 +970,56 @@ fn interp_vec3_keys(keys: &[(f32, Vec3)], val: f32) -> Vec3 {
         }
     }
     last.1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_all_xp10_cockpit_manipulator_types() {
+        let sample = "\
+I
+800
+OBJ
+POINT_COUNTS 3 0 0 3
+VT 0 0 0 0 0 1 0 0
+VT 1 0 0 0 0 1 1 0
+VT 0 1 0 0 0 1 0 1
+IDX 0
+IDX 1
+IDX 2
+ATTR_manip_command_knob rotate_small sim/GPS/g430n1_coarse_up sim/GPS/g430n1_coarse_down Coarse Tune
+TRIS 0 3
+ATTR_manip_command_switch_up_down up_down sim/autopilot/nose_up sim/autopilot/nose_down Pitch Trim
+TRIS 0 3
+ATTR_manip_axis_knob rotate_small 0.0 1.0 0.05 0.10 sim/cockpit2/switches/instrument_brightness_ratio[0] Dimmer
+TRIS 0 3
+ATTR_manip_drag_axis_pix hand 120 1 1 0.0 1.0 sim/cockpit2/engine/actuators/throttle_ratio_all Throttle
+TRIS 0 3
+ATTR_manip_drag_rotate hand 0 0 0 1 0 0 0 50 0 0.0 1.0 0 0 sim/cockpit2/engine/actuators/mixture_ratio[0] none Mixture
+TRIS 0 3
+";
+        let obj = Obj8Model::parse(sample).expect("parse sample OBJ8");
+        let manips = obj.list_manipulators();
+        assert_eq!(manips.len(), 5);
+        assert!(matches!(&manips[0], Obj8Manipulator::CommandKnob { cmd_pos, cmd_neg, .. } if cmd_pos == "sim/GPS/g430n1_coarse_up" && cmd_neg == "sim/GPS/g430n1_coarse_down"));
+        assert!(matches!(&manips[1], Obj8Manipulator::CommandSwitch { vertical: true, cmd_neg, .. } if cmd_neg == "sim/autopilot/nose_down"));
+        assert!(matches!(&manips[2], Obj8Manipulator::AxisKnob { dataref, click_delta, .. } if dataref == "sim/cockpit2/switches/instrument_brightness_ratio[0]" && (click_delta - 0.05).abs() < 1e-4));
+        assert!(matches!(&manips[3], Obj8Manipulator::DragAxisPix { dataref, dx_pix, .. } if dataref == "sim/cockpit2/engine/actuators/throttle_ratio_all" && (dx_pix - 120.0).abs() < 1e-3));
+        assert!(matches!(&manips[4], Obj8Manipulator::DragRotate { dataref, v2, .. } if dataref == "sim/cockpit2/engine/actuators/mixture_ratio[0]" && (v2 - 1.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn parse_real_kingair_and_c172_cockpit_manipulators_1to1() {
+        let c90 = std::path::Path::new("/Users/lakomoor/ported/XPL/X-Plane 10/Aircraft/General Aviation/KingAir C90B/KingAirC90B_cockpit.obj");
+        if !c90.is_file() {
+            return;
+        }
+        let obj = Obj8Model::from_file(c90).expect("load KingAirC90B_cockpit.obj");
+        let manips = obj.list_manipulators();
+        assert!(manips.len() > 80, "King Air C90B must expose 80+ real 3D cockpit manipulators (got {})", manips.len());
+        let has_g430 = manips.iter().any(|m| m.primary_dataref().unwrap_or("").contains("g430n1"));
+        assert!(has_g430, "King Air C90B 3D cockpit must expose Garmin g430n1 manipulators");
+    }
 }

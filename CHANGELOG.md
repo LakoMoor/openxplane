@@ -2,6 +2,16 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [10.2.0] - 2026-12-08 (100% X-Plane 10 `ATTR_manip_*` 3D Cockpit Manipulator Specification + Multi-Aircraft Verification: Columbia 400 G1000, Cirrus TheJet & Stinson L-5 — 160/160 Tests)
+
+### Added & Fixed
+- **100% Complete X-Plane 10 `ATTR_manip_*` OBJ8 Parser (`xpl-formats/src/obj8.rs`)**:
+  - Added full 1:1 variants and exact token-index parsing for `CommandKnob` (`ATTR_manip_command_knob` with both `cmd_pos` and `cmd_neg`), `CommandSwitch` (`ATTR_manip_command_switch_up_down` / `left_right`), `AxisKnob` (`ATTR_manip_axis_knob` / `axis_switch_*` with exact `toks[5]` dataref & `click_delta`/`hold_delta`), `DragAxisPix` (`ATTR_manip_drag_axis_pix`), and `DragRotate` (`ATTR_manip_drag_rotate` with exact `toks[10..11]` range & `toks[14]` dataref) (+2 unit tests `parse_all_xp10_cockpit_manipulator_types` & `parse_real_kingair_and_c172_cockpit_manipulators_1to1` — **160/160 workspace tests passing!**).
+- **Universal Click, Drag & Mouse-Wheel Execution (`xpl-app/src/main.rs`)**:
+  - Wired all 5 new manipulator types into hover cursor icons (`manip_to_egui_cursor`), hover tooltips, `Cockpit Switches 1:1`, Left-Click, Drag (`CursorMoved`), and **Mouse-Wheel scroll tuning** (`WindowEvent::MouseWheel` driving `garmin_n1`/`garmin_n2` rotary knobs, `AxisKnob`, `DragAxisPix`, `DragRotate`, and 3-way switches on ANY stock or third-party aircraft!).
+- **Multi-Aircraft Universal 3D Cockpit Showcase (`--capture-showcase-v102`)**:
+  - Verified zero-hardcoding 3D cockpits on **Columbia 400** (live dual Garmin G1000 PFD/MFD!), **Cirrus TheJet**, and **Stinson L-5 Sentinel** (`gfx_v102_columbia400_3d_cockpit.png`, `gfx_v102_cirrus_thejet_3d_cockpit.png`, `gfx_v102_stinson_l5_vintage_cockpit.png`, and `ui_v102_cockpit_manipulators_1to1_live.gif`).
+
 ## [10.0.0] - 2026-12-08 (Landmark Release: 1:1 Dual-Unit Interactive 3D Garmin GNS 530 & GNS 430 — All 48 `g430n1_*`/`g430n2_*` Commands, `D->` Direct-To, `PROC`, `VNAV`, `OBS` & `MSG` — 158/158 Tests)
 
 ### Added & Improved

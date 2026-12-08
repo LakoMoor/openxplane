@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-158%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-160%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -34,6 +34,16 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 ## 📸 Live GPU Captures (Metal `wgpu`)
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
+
+| Columbia 400 — 100% Data-Driven G1000 3D Cockpit (`v10.2.0`) | Cirrus TheJet Live 3D Glass Cockpit (GIF, `v10.2.0`) |
+| :---: | :---: |
+| ![Columbia 400 3D G1000 Cockpit](docs/assets/screenshots/gfx_v102_columbia400_3d_cockpit.png) | ![Cirrus TheJet Live 3D Cockpit GIF](docs/assets/screenshots/ui_v102_cockpit_manipulators_1to1_live.gif) |
+| *Zero per-aircraft hardcoding: Columbia 400's dual G1000 PFD/MFD, tapes, HSI & engine arcs alive!* | *24-frame Cirrus TheJet VLJ 3D glass cockpit in banking flight + 100% `ATTR_manip_*` spec* |
+
+| Stinson L-5 Sentinel — Vintage 3D Cockpit (`v10.2.0`) | Cirrus TheJet — Panoramic VLJ 3D Cockpit (`v10.2.0`) |
+| :---: | :---: |
+| ![Stinson L-5 Vintage 3D Cockpit](docs/assets/screenshots/gfx_v102_stinson_l5_vintage_cockpit.png) | ![Cirrus TheJet 3D Cockpit](docs/assets/screenshots/gfx_v102_cirrus_thejet_3d_cockpit.png) |
+| *WWII Stinson L-5 tubular-steel cabin, crinkle panel, fuel selector & live vintage dials* | *Cirrus TheJet panoramic glass flight deck with `CIRRUS` rudder pedals & dual sidesticks* |
 
 | King Air C90B — Dual Independent Garmin 530+430 (`v10.0.0`) | King Air C90B Dual Garmin Workflow (GIF, `v10.0.0`) |
 | :---: | :---: |

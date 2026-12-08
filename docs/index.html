@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v10.0.0 &middot; RUST &middot; WGPU &middot; 158/158 TESTS PASSING</div>
+          <div class="pill">v10.2.0 &middot; RUST &middot; WGPU &middot; 160/160 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v102_columbia400_3d_cockpit.png" alt="Columbia 400 3D cockpit showing live dual Garmin G1000 PFD and MFD glass displays with banking horizon, Flight Director, airspeed altitude tapes and engine arcs rendered purely from X-Plane 10 data" data-lightbox="Columbia 400 — 100% Data-Driven G1000 3D Cockpit (v10.2.0) — Zero per-aircraft hardcoding: dual G1000 PFD/MFD, banking horizon, Flight Director, IAS/ALT tapes, HSI & engine arcs rendered straight from X-Plane 10 .acf & .obj specs." />
+            <figcaption>
+              <strong>Columbia 400 G1000 3D Cockpit (v10.2.0)</strong>
+              <span>Zero hardcoding: dual G1000 PFD/MFD, tapes, HSI &amp; engine arcs alive!</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v102_cockpit_manipulators_1to1_live.gif" alt="24-frame animated GIF inside Cirrus TheJet 3D glass cockpit banking over Puget Sound with 100 percent X-Plane 10 ATTR_manip_* support" data-lightbox="Cirrus TheJet Live 3D Glass Cockpit (24-frame Metal GPU capture) — Banking VLJ glass flight deck backed by 100% X-Plane 10 ATTR_manip_* manipulator specification (CommandKnob, AxisKnob, CommandSwitch, DragAxisPix, DragRotate)." />
+            <figcaption>
+              <strong>Cirrus TheJet 3D Cockpit (GIF, v10.2.0)</strong>
+              <span>24-frame VLJ glass flight deck + 100% <code>ATTR_manip_*</code> spec.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v102_stinson_l5_vintage_cockpit.png" alt="Stinson L-5 Sentinel vintage WWII 3D cockpit with weathered black crinkle instrument panel, red fuel selector, live analog dials and tubular steel canopy" data-lightbox="Stinson L-5 Sentinel — Vintage 3D Cockpit (v10.2.0) — Authentic WWII tubular-steel canopy, weathered crinkle-finish panel, red fuel tank selector & live analog instruments." />
+            <figcaption>
+              <strong>Stinson L-5 Vintage 3D Cockpit (v10.2.0)</strong>
+              <span>WWII tubular-steel cabin, fuel selector &amp; live vintage analog dials.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v102_cirrus_thejet_3d_cockpit.png" alt="Cirrus TheJet very light jet panoramic 3D cockpit with wide glass panel, dual side sticks and CIRRUS rudder pedals" data-lightbox="Cirrus TheJet — Panoramic VLJ 3D Cockpit (v10.2.0) — Panoramic VLJ glass flight deck, CIRRUS rudder pedals & dual side-sticks rendered on Apple M4 Metal GPU." />
+            <figcaption>
+              <strong>Cirrus TheJet VLJ 3D Cockpit (v10.2.0)</strong>
+              <span>Panoramic VLJ glass flight deck, <code>CIRRUS</code> pedals &amp; dual sidesticks.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/gfx_v100_kingair_dual_independent_garmin.png" alt="Beechcraft King Air C90B 3D cockpit with top Garmin GNS 530 on Moving Map and bottom Garmin GNS 430 simultaneously on DIRECT-TO with VLOC cyan highlight and clean Glass EHSI" data-lightbox="King Air C90B — Dual Independent Garmin GNS 530 + GNS 430 (v10.0.0) — Top unit (g430n1) on Color Moving Map while bottom unit (g430n2) simultaneously displays DIRECT-TO (D->) with VLOC cyan tuning highlight & clean Glass EHSI." />
             <figcaption>
