@@ -2,6 +2,17 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [11.2.0] - 2026-12-20 (Real World `apt.dat` Global Search, 3° ILS Final Spawner, 1:1 `Date & Time`, 1:1 5-Channel `Sound` Mixer & Full Top Menu Bar Wiring — 170/170 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 10 `Date & Time` & 5-Channel `Sound Settings` (`xpl-config/src/lib.rs`, `xpl-app/src/main.rs`)**:
+  - Added `Xp10DateTimeState` (Month/Day, Local/UTC GMT conversion, live sun-phase labels `Dawn / Daylight / Golden Hour / Twilight / Night (LIT Active)`, `Track Real Date & Time`) and `Xp10SoundSettings` (5 independent channel gains `Master / Engine / Avionics / Wind / ATC` + `Verbal ATC` / `Text ATC`) (+2 unit tests `xp10_date_time_utc_conversion_and_sun_phases` & `xp10_sound_mixer_effective_gain_1to1` — **170/170 workspace tests passing!**).
+- **Real Worldwide `apt.dat` Search & Stabilized 3° ILS Final Spawner (`xpl-fdm/src/lib.rs`, `xpl-app/src/main.rs`)**:
+  - Wired `Select Global Airport (apt.dat)` directly to `xpl_formats::search_airports` scanning the unmodified global `apt.dat` (30,000+ worldwide airports) and added `BladeElementFdm::reset_on_final_approach` spawning any aircraft stabilized on a 3° ILS glideslope (`3 nm` / `10 nm Final`) or at a `Ramp Start` gate.
+  - Wired all top menu bar items (`Aircraft → Open Aircraft`, `Location → Select Global Airport`, `Environment → Weather`, `Environment → Date & Time`, `Settings → Sound`, `Sound → Sound Settings & Mixer`).
+- **Metal GPU Showcase (`--capture-showcase-v112`)**:
+  - Captured and published `ui_v112_xp10_world_apt_dat_search_1to1.png`, `ui_v112_xp10_date_time_golden_hour_1to1.png`, `ui_v112_xp10_sound_mixer_1to1.png`, and `ui_v112_xp10_day_to_night_datetime_live.gif`.
+
 ## [11.0.0] - 2026-12-08 (Landmark Release: 1:1 Classic X-Plane 10 `Select Global Airport`, `Open Aircraft (.acf Browser)` & 5-Tab `Joystick & Equipment` — 168/168 Tests)
 
 ### Added & Improved

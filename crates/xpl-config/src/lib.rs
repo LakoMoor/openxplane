@@ -1390,6 +1390,110 @@ pub fn xp10_nullzone_curve(raw: f32, nullzone: f32, nonlinearity: f32) -> f32 {
     shaped.copysign(raw)
 }
 
+/// 1:1 X-Plane 10 `Environment -> Date & Time` dialog state (Month, Day, Local/GMT & Sun Phase).
+#[derive(Debug, Clone)]
+pub struct Xp10DateTimeState {
+    pub month: u8,          // 1..=12
+    pub day: u8,            // 1..=31
+    pub local_hours: f32,   // 0.0..24.0
+    pub gmt_offset_hrs: f32, // e.g. -8.0 for KSEA PST
+    pub track_real_time: bool,
+}
+
+impl Default for Xp10DateTimeState {
+    fn default() -> Self {
+        Self {
+            month: 7,
+            day: 15,
+            local_hours: 15.6,
+            gmt_offset_hrs: -8.0,
+            track_real_time: false,
+        }
+    }
+}
+
+impl Xp10DateTimeState {
+    pub const MONTH_NAMES: [&'static str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+
+    pub fn month_name(&self) -> &'static str {
+        let idx = (self.month.clamp(1, 12) - 1) as usize;
+        Self::MONTH_NAMES[idx]
+    }
+
+    pub fn utc_hours(&self) -> f32 {
+        (self.local_hours - self.gmt_offset_hrs).rem_euclid(24.0)
+    }
+
+    pub fn format_hhmm(hours: f32) -> String {
+        let h_norm = hours.rem_euclid(24.0);
+        let hh = h_norm.floor() as u32 % 24;
+        let mm = ((h_norm - h_norm.floor()) * 60.0).round() as u32 % 60;
+        format!("{hh:02}:{mm:02}")
+    }
+
+    pub fn formatted_local(&self) -> String {
+        Self::format_hhmm(self.local_hours)
+    }
+
+    pub fn formatted_utc(&self) -> String {
+        format!("{}Z", Self::format_hhmm(self.utc_hours()))
+    }
+
+    pub fn sun_phase_label(&self) -> &'static str {
+        let h = self.local_hours.rem_euclid(24.0);
+        if (5.5..7.5).contains(&h) {
+            "Dawn / Sunrise"
+        } else if (7.5..17.2).contains(&h) {
+            "Daylight"
+        } else if (17.2..19.5).contains(&h) {
+            "Golden Hour / Sunset"
+        } else if (19.5..21.0).contains(&h) {
+            "Twilight / Dusk"
+        } else {
+            "Night (LIT Active)"
+        }
+    }
+}
+
+/// 1:1 X-Plane 10 `Settings -> Sound` 5-channel audio mixer & ATC speech settings.
+#[derive(Debug, Clone)]
+pub struct Xp10SoundSettings {
+    pub enabled: bool,
+    pub master: f32,
+    pub engine_prop: f32,
+    pub avionics_interior: f32,
+    pub weather_wind: f32,
+    pub atc_radios: f32,
+    pub verbal_atc: bool,
+    pub text_atc: bool,
+}
+
+impl Default for Xp10SoundSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            master: 0.85,
+            engine_prop: 0.90,
+            avionics_interior: 0.75,
+            weather_wind: 0.65,
+            atc_radios: 0.80,
+            verbal_atc: true,
+            text_atc: true,
+        }
+    }
+}
+
+impl Xp10SoundSettings {
+    pub fn effective_gain(&self, channel: f32) -> f32 {
+        if !self.enabled {
+            return 0.0;
+        }
+        (self.master.clamp(0.0, 1.0) * channel.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+    }
+}
+
 /// Execute an authentic X-Plane 10 3D cockpit Garmin GNS 430/530 or Radio Stack manipulator command
 /// (e.g. `sim/GPS/g430n1_com_ff`, `sim/GPS/g430n1_nav_ff`, `sim/GPS/g430n1_cdi`, `sim/GPS/g430n1_zoom_in`,
 /// `sim/GPS/g430n1_page_up`, `sim/GPS/g430n1_fpl`, `sim/radios/stby_com1_coarse_up`, etc.).
@@ -2178,5 +2282,29 @@ mod tests {
         let mid_curve = xp10_nullzone_curve(0.5, 0.0, 0.8);
         assert!(mid_curve < mid_lin, "Non-linear curve must soften center sensitivity");
         assert_eq!(XP10_JOYSTICK_TABS.len(), 5);
+    }
+
+    #[test]
+    fn xp10_date_time_utc_conversion_and_sun_phases() {
+        let mut dt = Xp10DateTimeState::default();
+        dt.local_hours = 18.75; // 18:45 PST (-8) -> 02:45Z
+        dt.gmt_offset_hrs = -8.0;
+        assert_eq!(dt.formatted_local(), "18:45");
+        assert_eq!(dt.formatted_utc(), "02:45Z");
+        assert_eq!(dt.sun_phase_label(), "Golden Hour / Sunset");
+        dt.local_hours = 22.5;
+        assert_eq!(dt.sun_phase_label(), "Night (LIT Active)");
+        dt.local_hours = 6.25;
+        assert_eq!(dt.sun_phase_label(), "Dawn / Sunrise");
+    }
+
+    #[test]
+    fn xp10_sound_mixer_effective_gain_1to1() {
+        let mut snd = Xp10SoundSettings::default();
+        snd.master = 0.8;
+        snd.engine_prop = 0.5;
+        assert!((snd.effective_gain(snd.engine_prop) - 0.4).abs() < 1e-4);
+        snd.enabled = false;
+        assert_eq!(snd.effective_gain(snd.engine_prop), 0.0);
     }
 }

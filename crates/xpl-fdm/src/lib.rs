@@ -1309,6 +1309,29 @@ impl BladeElementFdm {
         self.update_telemetry(0.0);
     }
 
+    /// Position the aircraft stabilized on a 3° ILS final approach at `ias_kts` (3 nm or 10 nm Final).
+    pub fn reset_on_final_approach(
+        &mut self,
+        spawn_pos: Vec3,
+        heading_rad: f32,
+        ground_elev_m: f32,
+        ias_kts: f32,
+    ) {
+        self.state.position_m = spawn_pos;
+        self.state.orientation = Quat::from_rotation_y(-heading_rad);
+        let speed_mps = ias_kts.clamp(55.0, 220.0) * 0.514444;
+        let fwd = self.state.orientation * Vec3::NEG_Z;
+        let flat_fwd = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+        let vs_mps = -speed_mps * 3.0_f32.to_radians().sin();
+        self.state.velocity_world = flat_fwd * speed_mps + Vec3::Y * vs_mps;
+        self.state.omega_body = Vec3::ZERO;
+        self.state.prop_rpm = (self.design_prop_rpm * 0.72).max(1650.0);
+        self.state.on_ground = false;
+        self.state.on_water = false;
+        self.state.ground_elev_m = ground_elev_m;
+        self.update_telemetry(0.0);
+    }
+
     /// Launch a glider via ground winch to 300m AGL at 34 m/s (~66 KIAS) in smooth soaring trim.
     pub fn winch_launch(&mut self) {
         self.state.position_m.y = self.state.ground_elev_m + 300.0;

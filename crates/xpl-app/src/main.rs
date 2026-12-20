@@ -26,7 +26,8 @@ use xpl_fdm::{
 use xpl_formats::{
     discover_aircraft, discover_aircraft_snd, discover_fms_plans, find_airport, find_airway_route,
     find_nearby_fixes, find_nearby_navaids, find_terrain_dsf, parse_fms_plan, parse_snd_file,
-    AcfAircraft, DiscoveredAircraft, NavFix, Navaid, Obj8Manipulator, SceneryLibrary, SndFile,
+    search_airports, AcfAircraft, DiscoveredAircraft, NavFix, Navaid, Obj8Manipulator,
+    SceneryLibrary, SndFile,
 };
 use xpl_net::{MultiplayerClient, VatsimClient, VatsimFlightPlan, XplaneUdpBridge};
 use xpl_render::{
@@ -195,6 +196,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v110: Option<PathBuf>,
 
+    /// Render the v11.2.0 Real World apt.dat Search, 3nm/10nm Final Spawner, 1:1 Date & Time (Day->Sunset->Night) & 1:1 Sound Mixer
+    #[arg(long)]
+    capture_showcase_v112: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -290,6 +295,12 @@ struct OpenXPlaneApp {
     xp10_airport_state: xpl_config::Xp10GlobalAirportState,
     xp10_joy_tab: usize,
     xp10_aircraft_cat: usize,
+    show_datetime_dialog: bool,
+    show_sound_dialog: bool,
+    xp10_datetime: xpl_config::Xp10DateTimeState,
+    xp10_sound: xpl_config::Xp10SoundSettings,
+    last_world_apt_query: String,
+    world_apt_source_label: String,
     sys_switches: xpl_config::Xp10SystemsSwitches,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
@@ -638,6 +649,12 @@ impl OpenXPlaneApp {
             xp10_airport_state: xpl_config::Xp10GlobalAirportState::default(),
             xp10_joy_tab: 0,
             xp10_aircraft_cat: 0,
+            show_datetime_dialog: false,
+            show_sound_dialog: false,
+            xp10_datetime: xpl_config::Xp10DateTimeState::default(),
+            xp10_sound: xpl_config::Xp10SoundSettings::default(),
+            last_world_apt_query: String::new(),
+            world_apt_source_label: "Quick List (Click Search World apt.dat for 30,000+ airports)".to_string(),
             sys_switches: xpl_config::Xp10SystemsSwitches::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
@@ -923,6 +940,51 @@ impl OpenXPlaneApp {
         }
     }
 
+    fn search_world_apt_dat(&mut self, query: &str) {
+        let apt_path = self
+            .xplane_dir
+            .join("Resources/default scenery/default apt dat/Earth nav data/apt.dat");
+        if !apt_path.is_file() {
+            return;
+        }
+        let q = query.trim();
+        if let Ok(found) = search_airports(&apt_path, q, 24) {
+            if !found.is_empty() {
+                self.xp10_airport_state.airports = found
+                    .into_iter()
+                    .map(|ap| {
+                        let mut rwys = Vec::new();
+                        for r in &ap.runways {
+                            if !r.end1_name.is_empty() {
+                                rwys.push(r.end1_name.clone());
+                            }
+                            if !r.end2_name.is_empty() {
+                                rwys.push(r.end2_name.clone());
+                            }
+                        }
+                        if rwys.is_empty() {
+                            rwys.push("09".to_string());
+                        }
+                        xpl_config::Xp10AirportEntry {
+                            icao: ap.icao,
+                            name: ap.name,
+                            runways: rwys,
+                            elevation_ft: ap.elevation_ft,
+                        }
+                    })
+                    .collect();
+                self.xp10_airport_state.selected_airport_idx = 0;
+                self.xp10_airport_state.selected_runway_idx = 0;
+                self.last_world_apt_query = q.to_string();
+                self.world_apt_source_label = format!(
+                    "World apt.dat ({} matches for \"{}\")",
+                    self.xp10_airport_state.airports.len(),
+                    if q.is_empty() { "*" } else { q }
+                );
+            }
+        }
+    }
+
     fn teleport_to_airport(&mut self, icao: &str) {
         let apt_path = self
             .xplane_dir
@@ -954,13 +1016,43 @@ impl OpenXPlaneApp {
                     );
                 }
                 let (spawn_xz, heading_rad) = self.runway_scene.primary_spawn();
-                self.fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
-                self.controls.throttle = 0.0;
-                self.controls.brakes = 0.5;
+                match self.xp10_airport_state.start_location {
+                    xpl_config::Xp10StartLocation::RampStart => {
+                        if let Some(gate) = self.runway_scene.gates.first() {
+                            let gy = self
+                                .runway_scene
+                                .sample_ground_y_local(gate.position.x, gate.position.z);
+                            self.fdm.reset_on_runway(gate.position, gate.heading_rad, gy);
+                        } else {
+                            self.fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+                        }
+                        self.controls.throttle = 0.0;
+                        self.controls.brakes = 1.0;
+                    }
+                    loc @ (xpl_config::Xp10StartLocation::FinalApproach3Nm
+                    | xpl_config::Xp10StartLocation::FinalApproach10Nm) => {
+                        let (dx, alt_agl_m, dz) =
+                            loc.compute_final_spawn_offset_m(heading_rad.to_degrees());
+                        let final_pos = Vec3::new(spawn_xz.x + dx, alt_agl_m, spawn_xz.z + dz);
+                        let approach_ias = (self.acf.vso_kts.max(52.0) * 1.35).clamp(72.0, 148.0);
+                        self.fdm
+                            .reset_on_final_approach(final_pos, heading_rad, 0.0, approach_ias);
+                        self.controls.throttle = 0.48;
+                        self.controls.flaps = 0.5;
+                        self.controls.gear_down = true;
+                        self.controls.brakes = 0.0;
+                    }
+                    xpl_config::Xp10StartLocation::RunwayThreshold => {
+                        self.fdm.reset_on_runway(spawn_xz, heading_rad, 0.0);
+                        self.controls.throttle = 0.0;
+                        self.controls.brakes = 0.5;
+                    }
+                }
                 self.status_msg = format!(
-                    "Moved to {} — {} (elev {:.0} ft, {} rwy, DSF={})",
+                    "Moved to {} — {} ({}, elev {:.0} ft, {} rwy, DSF={})",
                     ap.icao,
                     ap.name,
+                    self.xp10_airport_state.start_location.label(),
                     ap.elevation_ft,
                     ap.runways.len(),
                     if has_dsf { "ON" } else { "FLAT" }
@@ -1640,7 +1732,12 @@ impl OpenXPlaneApp {
                     }
                 });
                 ui.menu_button("Aircraft", |ui| {
-                    ui.label("Switch Aircraft:");
+                    if ui.button("Open Aircraft (.acf Browser)...").clicked() {
+                        self.show_open_aircraft = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    ui.label("Quick Switch Aircraft:");
                     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                         for (i, entry) in self.aircraft_catalog.iter().enumerate() {
                             if ui
@@ -1688,6 +1785,10 @@ impl OpenXPlaneApp {
                     ui.checkbox(&mut self.show_airfoil_inspector, "Airfoil Polar Inspector (.afl)");
                 });
                 ui.menu_button("Location", |ui| {
+                    if ui.button("Select Global Airport (apt.dat)...").clicked() {
+                        self.show_global_airport = true;
+                        ui.close_menu();
+                    }
                     ui.checkbox(&mut self.show_local_map, "Local Map (M)");
                     ui.separator();
                     for code in ["KSEA", "KJFK", "KSFO", "EGLL", "LOWI", "0B7"] {
@@ -1736,6 +1837,9 @@ impl OpenXPlaneApp {
                     }
                 });
                 ui.menu_button("Environment", |ui| {
+                    ui.checkbox(&mut self.show_weather_dialog, "Weather (Clouds / Winds / METAR)...");
+                    ui.checkbox(&mut self.show_datetime_dialog, "Date & Time...");
+                    ui.separator();
                     ui.checkbox(&mut self.show_systems_panel, "Weather / Autopilot / Nav");
                     ui.checkbox(&mut self.show_radio_atc, "Radio Stack / ATC / ILS");
                 });
@@ -1839,6 +1943,7 @@ impl OpenXPlaneApp {
                 ui.menu_button("Settings", |ui| {
                     ui.checkbox(&mut self.show_rendering_options, "Rendering Options...");
                     ui.checkbox(&mut self.show_joystick_dialog, "Joystick & Equipment...");
+                    ui.checkbox(&mut self.show_sound_dialog, "Sound...");
                     ui.checkbox(&mut self.show_keyboard_ref, "Keyboard Reference (1:1 X-Plane)...");
                     ui.checkbox(&mut self.profile.auto_hide_menubar, "Auto-Hide Top Menu Bar");
                     ui.checkbox(&mut self.mouse_yoke_enabled, "Mouse-Yoke Crosshair Box");
@@ -1868,6 +1973,7 @@ impl OpenXPlaneApp {
                     ui.checkbox(&mut self.show_click_regions, "Show Instrument Click Regions");
                 });
                 ui.menu_button("Sound", |ui| {
+                    ui.checkbox(&mut self.show_sound_dialog, "Sound Settings & Mixer...");
                     if let Some(audio) = self.audio.as_mut() {
                         let label = if audio.muted { "Unmute Engine Audio (M)" } else { "Mute Engine Audio (M)" };
                         if ui.button(label).clicked() {
@@ -3348,35 +3454,44 @@ impl OpenXPlaneApp {
             self.show_joystick_dialog = open;
         }
 
-        // 1:1 X-Plane 10 Location -> Select Global Airport Dialog (apt.dat Search + Runway / Ramp / 3nm & 10nm Final)
+        // 1:1 X-Plane 10 Location -> Select Global Airport Dialog (Real World apt.dat Search + Runway / Ramp / 3nm & 10nm Final)
         if self.show_global_airport {
             let mut open = self.show_global_airport;
             let mut close_now = false;
+            let mut run_world_search: Option<String> = None;
             egui::Window::new("Select Global Airport (apt.dat)")
                 .open(&mut open)
                 .default_pos([28.0, 110.0])
-                .default_width(520.0)
+                .default_width(570.0)
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Search ICAO / Name:");
-                        ui.text_edit_singleline(&mut self.xp10_airport_state.search_query);
+                        ui.label("Search ICAO / City:");
+                        let resp = ui.text_edit_singleline(&mut self.xp10_airport_state.search_query);
+                        if ui.button("Search World apt.dat").clicked()
+                            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        {
+                            run_world_search = Some(self.xp10_airport_state.search_query.clone());
+                        }
                     });
+                    ui.small(&self.world_apt_source_label);
                     ui.separator();
                     let filtered = self.xp10_airport_state.filtered_indices();
                     ui.columns(2, |cols| {
                         cols[0].label(egui::RichText::new("AIRPORTS (apt.dat)").small().strong());
-                        for idx in filtered {
-                            let apt = &self.xp10_airport_state.airports[idx];
-                            let selected = self.xp10_airport_state.selected_airport_idx == idx;
-                            if cols[0]
-                                .selectable_label(selected, format!("{}  {} ({:.0} ft)", apt.icao, apt.name, apt.elevation_ft))
-                                .clicked()
-                            {
-                                self.xp10_airport_state.selected_airport_idx = idx;
-                                self.xp10_airport_state.selected_runway_idx = 0;
+                        egui::ScrollArea::vertical().max_height(210.0).show(&mut cols[0], |ui| {
+                            for idx in filtered {
+                                let apt = &self.xp10_airport_state.airports[idx];
+                                let selected = self.xp10_airport_state.selected_airport_idx == idx;
+                                if ui
+                                    .selectable_label(selected, format!("{}  {} ({:.0} ft)", apt.icao, apt.name, apt.elevation_ft))
+                                    .clicked()
+                                {
+                                    self.xp10_airport_state.selected_airport_idx = idx;
+                                    self.xp10_airport_state.selected_runway_idx = 0;
+                                }
                             }
-                        }
+                        });
                         cols[1].label(egui::RichText::new("RUNWAYS & START LOCATION").small().strong());
                         let sel_idx = self.xp10_airport_state.selected_airport_idx.min(self.xp10_airport_state.airports.len().saturating_sub(1));
                         let rwy_list = self.xp10_airport_state.airports[sel_idx].runways.clone();
@@ -3425,7 +3540,108 @@ impl OpenXPlaneApp {
                         }
                     });
                 });
+            if let Some(q) = run_world_search {
+                self.search_world_apt_dat(&q);
+            }
             self.show_global_airport = open && !close_now;
+        }
+
+        // 1:1 X-Plane 10 Environment -> Date & Time Dialog (Month/Day, Local & UTC, Live Sun Phase & LIT Switch)
+        if self.show_datetime_dialog {
+            let mut open = self.show_datetime_dialog;
+            egui::Window::new("Date & Time")
+                .open(&mut open)
+                .default_pos([28.0, 110.0])
+                .default_width(430.0)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    let month_lbl = self.xp10_datetime.month_name();
+                    ui.horizontal(|ui| {
+                        ui.label("Date:");
+                        ui.add(egui::Slider::new(&mut self.xp10_datetime.month, 1..=12).text(month_lbl));
+                        ui.add(egui::Slider::new(&mut self.xp10_datetime.day, 1..=31).text("Day"));
+                    });
+                    ui.separator();
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut self.xp10_datetime.local_hours, 0.0..=23.95)
+                                .text("Local Time (hrs)"),
+                        )
+                        .changed()
+                    {
+                        self.fdm.weather.time_of_day_hours = self.xp10_datetime.local_hours;
+                    }
+                    ui.add(
+                        egui::Slider::new(&mut self.xp10_datetime.gmt_offset_hrs, -12.0..=12.0)
+                            .step_by(1.0)
+                            .text("GMT Offset (hrs)"),
+                    );
+                    ui.horizontal(|ui| {
+                        for (lbl, hrs) in [
+                            ("Dawn 06:30", 6.5_f32),
+                            ("Noon 12:30", 12.5),
+                            ("Sunset 18:45", 18.75),
+                            ("Night 22:30", 22.5),
+                        ] {
+                            if ui.button(lbl).clicked() {
+                                self.xp10_datetime.local_hours = hrs;
+                                self.fdm.weather.time_of_day_hours = hrs;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.monospace(format!(
+                            "{} {:02} | Local {} | GMT {}",
+                            self.xp10_datetime.month_name(),
+                            self.xp10_datetime.day,
+                            self.xp10_datetime.formatted_local(),
+                            self.xp10_datetime.formatted_utc(),
+                        ));
+                    });
+                    ui.colored_label(
+                        egui::Color32::from_rgb(130, 230, 165),
+                        format!("Lighting Phase: {}", self.xp10_datetime.sun_phase_label()),
+                    );
+                    ui.checkbox(&mut self.xp10_datetime.track_real_time, "Always track real-world date & time");
+                });
+            self.show_datetime_dialog = open;
+        }
+
+        // 1:1 X-Plane 10 Settings -> Sound Mixer Dialog (5 Independent Channels + Verbal/Text ATC)
+        if self.show_sound_dialog {
+            let mut open = self.show_sound_dialog;
+            egui::Window::new("Sound Settings")
+                .open(&mut open)
+                .default_pos([28.0, 110.0])
+                .default_width(430.0)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    if ui.checkbox(&mut self.xp10_sound.enabled, "Enable Sound (Master Audio)").changed() {
+                        if let Some(audio) = self.audio.as_mut() {
+                            audio.muted = !self.xp10_sound.enabled;
+                        }
+                    }
+                    ui.separator();
+                    ui.add(egui::Slider::new(&mut self.xp10_sound.master, 0.0..=1.0).text("Master Volume"));
+                    ui.add(egui::Slider::new(&mut self.xp10_sound.engine_prop, 0.0..=1.0).text("Engine / Prop / Jet"));
+                    ui.add(egui::Slider::new(&mut self.xp10_sound.avionics_interior, 0.0..=1.0).text("Cockpit / Avionics / Warnings"));
+                    ui.add(egui::Slider::new(&mut self.xp10_sound.weather_wind, 0.0..=1.0).text("Weather / Wind / Rain"));
+                    ui.add(egui::Slider::new(&mut self.xp10_sound.atc_radios, 0.0..=1.0).text("ATC / COM Radios"));
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.xp10_sound.verbal_atc, "Verbal ATC Speech");
+                        ui.checkbox(&mut self.xp10_sound.text_atc, "Text ATC Display");
+                    });
+                    ui.monospace(format!(
+                        "Active Gains — Eng: {:3.0}% | Avion: {:3.0}% | Wind: {:3.0}% | ATC: {:3.0}%",
+                        self.xp10_sound.effective_gain(self.xp10_sound.engine_prop) * 100.0,
+                        self.xp10_sound.effective_gain(self.xp10_sound.avionics_interior) * 100.0,
+                        self.xp10_sound.effective_gain(self.xp10_sound.weather_wind) * 100.0,
+                        self.xp10_sound.effective_gain(self.xp10_sound.atc_radios) * 100.0,
+                    ));
+                });
+            self.show_sound_dialog = open;
         }
 
         // 1:1 X-Plane 10 File -> Open Aircraft Browser (All stock & third-party .acf files by category)
@@ -14316,6 +14532,135 @@ fn capture_showcase_v110(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v110_xp10_airport_aircraft_joystick_live.gif (24 frames)");
 }
 
+/// v11.2.0 Showcase: Real World `apt.dat` Search (30,000+ airports), 1:1 X-Plane 10 `Date & Time`
+/// (Day -> Golden Hour Sunset -> Night LIT transition on Boeing 747-400), and 1:1 `Sound Settings` 5-Channel Mixer.
+fn capture_showcase_v112(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v112 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v11.2 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v112"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 30_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let b747_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B747-400 United/747-400 United.acf");
+    if b747_path.is_file() {
+        if let Ok(b747_acf) = AcfAircraft::from_file(&b747_path) {
+            let b747_dir = b747_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&b747_acf, &b747_dir);
+            app.acf = b747_acf;
+        }
+    }
+    let mut dr = DataRefStore::new();
+    dr.set("sim/graphics/view/view_is_external", 1.0);
+    let ac_p = Vec3::new(-980.0, 420.0, -560.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.10) * Quat::from_rotation_x(0.05);
+    let cam = ac_p + Vec3::new(42.0, 11.0, 44.0);
+    let tgt = ac_p + Vec3::new(-10.0, -2.0, -10.0);
+
+    // 1. ui_v112_xp10_world_apt_dat_search_1to1.png (Real live search in global apt.dat!)
+    app.xp10_airport_state.search_query = "Seattle".to_string();
+    app.search_world_apt_dat("Seattle");
+    app.xp10_airport_state.start_location = xpl_config::Xp10StartLocation::FinalApproach3Nm;
+    app.show_global_airport = true;
+    app.show_datetime_dialog = false;
+    app.show_sound_dialog = false;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam, tgt, ac_p, ac_r, &dr, 15.2, &[], &jobs, &delta,
+            &out_dir.join("ui_v112_xp10_world_apt_dat_search_1to1.png"),
+        )
+        .expect("save ui_v112_xp10_world_apt_dat_search_1to1.png");
+    log::info!("Saved ui_v112_xp10_world_apt_dat_search_1to1.png");
+
+    // 2. ui_v112_xp10_date_time_golden_hour_1to1.png (Golden Hour Sunset 18:45 Local / 02:45Z!)
+    app.show_global_airport = false;
+    app.show_datetime_dialog = true;
+    app.xp10_datetime.local_hours = 18.75;
+    app.fdm.weather.time_of_day_hours = 18.75;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam, tgt, ac_p, ac_r, &dr, 18.75, &[], &jobs, &delta,
+            &out_dir.join("ui_v112_xp10_date_time_golden_hour_1to1.png"),
+        )
+        .expect("save ui_v112_xp10_date_time_golden_hour_1to1.png");
+    log::info!("Saved ui_v112_xp10_date_time_golden_hour_1to1.png");
+
+    // 3. ui_v112_xp10_sound_mixer_1to1.png (1:1 X-Plane 10 5-Channel Sound Mixer)
+    app.show_datetime_dialog = false;
+    app.show_sound_dialog = true;
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            cam, tgt, ac_p, ac_r, &dr, 15.5, &[], &jobs, &delta,
+            &out_dir.join("ui_v112_xp10_sound_mixer_1to1.png"),
+        )
+        .expect("save ui_v112_xp10_sound_mixer_1to1.png");
+    log::info!("Saved ui_v112_xp10_sound_mixer_1to1.png");
+
+    // 4. ui_v112_xp10_day_to_night_datetime_live.gif (24 frames: Date & Time 07:00 -> 18:45 Sunset -> 22:30 Night LIT!)
+    app.show_sound_dialog = false;
+    app.show_datetime_dialog = true;
+    let mut frames = Vec::with_capacity(24);
+    for f in 0..24 {
+        let t = f as f32 / 23.0;
+        let hrs = 7.0 + t * 15.5; // 07:00 -> 22:30
+        app.xp10_datetime.local_hours = hrs;
+        app.fdm.weather.time_of_day_hours = hrs;
+        let ac_f = ac_p + Vec3::new(t * 220.0, t * 28.0, -t * 320.0);
+        let cam_f = ac_f + Vec3::new(42.0, 11.0, 44.0);
+        let tgt_f = ac_f + Vec3::new(-10.0, -2.0, -10.0);
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let rgba = renderer
+            .render_to_rgba_with_ui(cam_f, tgt_f, ac_f, ac_r, &dr, hrs, &[], &jobs, &delta)
+            .expect("render ui_v112_xp10_day_to_night_datetime_live frame");
+        frames.push(rgba);
+    }
+    save_animated_gif(
+        &frames,
+        1600,
+        900,
+        720,
+        405,
+        130,
+        &out_dir.join("ui_v112_xp10_day_to_night_datetime_live.gif"),
+    )
+    .expect("save ui_v112_xp10_day_to_night_datetime_live.gif");
+    log::info!("Saved ui_v112_xp10_day_to_night_datetime_live.gif (24 frames)");
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -14354,7 +14699,12 @@ fn main() {
     let showcase_v106_dir = cli.capture_showcase_v106.clone();
     let showcase_v108_dir = cli.capture_showcase_v108.clone();
     let showcase_v110_dir = cli.capture_showcase_v110.clone();
+    let showcase_v112_dir = cli.capture_showcase_v112.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v112_dir {
+        capture_showcase_v112(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v110_dir {
         capture_showcase_v110(app, &dir);
         return;

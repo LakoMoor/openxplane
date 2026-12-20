@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v11.0.0 &middot; RUST &middot; WGPU &middot; 168/168 TESTS PASSING</div>
+          <div class="pill">v11.2.0 &middot; RUST &middot; WGPU &middot; 170/170 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v112_xp10_date_time_golden_hour_1to1.png" alt="1:1 Classic X-Plane 10 Date and Time dialog at Golden Hour Sunset 18:45 Local 02:45Z illuminating Boeing 747-400 United LIT tail logo and cabin windows" data-lightbox="1:1 X-Plane 10 Date & Time — Golden Hour Sunset (v11.2.0) — Live Local/GMT time, sun phase indicator & B747-400 United *_LIT tail logo + cabin lights at twilight." />
+            <figcaption>
+              <strong>1:1 XP10 Date &amp; Time Sunset (v11.2.0)</strong>
+              <span><code>Local 18:45 / 02:45Z</code> lighting B747-400 <code>*_LIT</code> tail &amp; cabin.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v112_xp10_day_to_night_datetime_live.gif" alt="24-frame animated GIF sweeping X-Plane 10 Date and Time from morning 07:00 through golden sunset to starry night 22:30 with glowing Boeing 747-400 LIT lights" data-lightbox="1:1 X-Plane 10 Date & Time Day → Sunset → Night LIT (24-frame Metal GPU capture) — Smooth live transition from 07:00 morning through golden hour to 22:30 starry night on B747-400." />
+            <figcaption>
+              <strong>Date &amp; Time Day &rarr; Night LIT (GIF, v11.2.0)</strong>
+              <span>24-frame sweep <code>07:00 &rarr; 18:45 &rarr; 22:30</code> igniting B747-400 <code>*_LIT</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v112_xp10_world_apt_dat_search_1to1.png" alt="1:1 Classic X-Plane 10 Select Global Airport dialog searching real worldwide apt.dat database with KSEA runways and 3 nm Final Approach ILS spawner" data-lightbox="Real World apt.dat Search + 3/10 nm Final Spawner (v11.2.0) — Live search across 30,000+ real X-Plane 10 apt.dat airports, real runways & stabilized 3° ILS glideslope spawn." />
+            <figcaption>
+              <strong>World <code>apt.dat</code> Search + ILS Spawn (v11.2.0)</strong>
+              <span>30,000+ real <code>apt.dat</code> airports &amp; stabilized <code>3/10 nm Final</code> spawn.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v112_xp10_sound_mixer_1to1.png" alt="1:1 Classic X-Plane 10 5-Channel Sound Settings mixer with Master, Engine Prop Jet, Cockpit Avionics, Weather Wind and ATC Radios sliders plus Verbal and Text ATC" data-lightbox="1:1 X-Plane 10 Sound Settings Mixer (v11.2.0) — 5 independent audio channels (Master, Engine/Prop/Jet, Avionics, Wind, ATC) + Verbal & Text ATC toggles." />
+            <figcaption>
+              <strong>1:1 XP10 5-Channel Sound Mixer (v11.2.0)</strong>
+              <span><code>Master / Engine / Avionics / Wind / ATC</code> gains + Verbal/Text ATC.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v110_xp10_select_global_airport_1to1.png" alt="1:1 Classic X-Plane 10 Select Global Airport dialog showing apt.dat ICAO search, runway selector, 3 nm and 10 nm Final Approach ILS spawner and green Go to this Airport button" data-lightbox="1:1 X-Plane 10 Select Global Airport (v11.0.0) — apt.dat ICAO/name search, Runway selector (16L..34R), Ramp Start, 3 nm / 10 nm Final ILS glideslope spawner & Go to this Airport." />
             <figcaption>
