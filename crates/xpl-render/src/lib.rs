@@ -2194,7 +2194,13 @@ impl SceneRenderer {
         livery: Option<&str>,
     ) {
         let mut parts = Vec::new();
-        let objects_dir = aircraft_dir.join("objects");
+        let objects_dir = if aircraft_dir.join("objects").is_dir() {
+            aircraft_dir.join("objects")
+        } else if aircraft_dir.join("Objects").is_dir() {
+            aircraft_dir.join("Objects")
+        } else {
+            aircraft_dir.join("objects")
+        };
         let livery_dir = livery
             .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("default"))
             .map(|l| aircraft_dir.join("liveries").join(l));

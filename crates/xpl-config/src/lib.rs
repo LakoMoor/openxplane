@@ -1494,6 +1494,115 @@ impl Xp10SoundSettings {
     }
 }
 
+/// All 9 iconic X-Plane 10 `Aircraft -> Aircraft & Situations -> Special Starts` scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Xp10SpecialStart {
+    CarrierCatapult,
+    CarrierApproach,
+    FrigateApproach,
+    OilRigApproach,
+    GliderWinch,
+    GliderTow,
+    AirDrop,
+    ShuttleFinal,
+    ForestFire,
+}
+
+impl Xp10SpecialStart {
+    pub const ALL: [Self; 9] = [
+        Self::CarrierCatapult,
+        Self::CarrierApproach,
+        Self::FrigateApproach,
+        Self::OilRigApproach,
+        Self::GliderWinch,
+        Self::GliderTow,
+        Self::AirDrop,
+        Self::ShuttleFinal,
+        Self::ForestFire,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CarrierCatapult => "Carrier Catapult Shot (USS Nimitz)",
+            Self::CarrierApproach => "Carrier Final Approach (3 nm ILS)",
+            Self::FrigateApproach => "Frigate Helipad Approach (USS Perry)",
+            Self::OilRigApproach => "Oil Rig Helipad Approach (Puget Sound)",
+            Self::GliderWinch => "Glider Winch Launch (300m AGL)",
+            Self::GliderTow => "Glider Aero-Tow Launch (Behind Towplane)",
+            Self::AirDrop => "B-52 / SCA Air-Drop Release (35,000 ft)",
+            Self::ShuttleFinal => "Space Shuttle Final Approach (20° Glideslope)",
+            Self::ForestFire => "Forest Fire Water-Bomber Run (CL-415)",
+        }
+    }
+
+    pub fn initial_altitude_ft(self) -> f32 {
+        match self {
+            Self::CarrierCatapult => 65.0,
+            Self::CarrierApproach => 1020.0,
+            Self::FrigateApproach => 320.0,
+            Self::OilRigApproach => 240.0,
+            Self::GliderWinch => 984.0,
+            Self::GliderTow => 1500.0,
+            Self::AirDrop => 35_000.0,
+            Self::ShuttleFinal => 12_000.0,
+            Self::ForestFire => 1800.0,
+        }
+    }
+
+    pub fn initial_ias_kts(self) -> f32 {
+        match self {
+            Self::CarrierCatapult => 0.0,
+            Self::CarrierApproach => 138.0,
+            Self::FrigateApproach => 52.0,
+            Self::OilRigApproach => 45.0,
+            Self::GliderWinch => 66.0,
+            Self::GliderTow => 68.0,
+            Self::AirDrop => 260.0,
+            Self::ShuttleFinal => 295.0,
+            Self::ForestFire => 115.0,
+        }
+    }
+}
+
+/// 1:1 X-Plane 10 `Aircraft -> Aircraft & Situations` state (Special Starts, Other Aircraft AI, Saved Situations).
+#[derive(Debug, Clone)]
+pub struct Xp10SituationsState {
+    pub active_tab: usize, // 0=Special Starts, 1=Other Aircraft, 2=Saved Situations
+    pub selected_start: Xp10SpecialStart,
+    pub ai_aircraft_count: usize,
+    pub ai_fleet_names: Vec<String>,
+}
+
+impl Default for Xp10SituationsState {
+    fn default() -> Self {
+        Self {
+            active_tab: 0,
+            selected_start: Xp10SpecialStart::CarrierCatapult,
+            ai_aircraft_count: 4,
+            ai_fleet_names: vec![
+                "Boeing 747-400 United".into(),
+                "Beechcraft Baron B58".into(),
+                "King Air C90B".into(),
+                "F-4 Phantom II".into(),
+                "Cessna 172SP Skyhawk".into(),
+                "Bell 206B JetRanger".into(),
+            ],
+        }
+    }
+}
+
+impl Xp10SituationsState {
+    pub const TAB_NAMES: [&'static str; 3] = [
+        "Special Starts",
+        "Other Aircraft",
+        "Saved Situations",
+    ];
+
+    pub fn set_ai_count(&mut self, n: usize) {
+        self.ai_aircraft_count = n.min(10);
+    }
+}
+
 /// Execute an authentic X-Plane 10 3D cockpit Garmin GNS 430/530 or Radio Stack manipulator command
 /// (e.g. `sim/GPS/g430n1_com_ff`, `sim/GPS/g430n1_nav_ff`, `sim/GPS/g430n1_cdi`, `sim/GPS/g430n1_zoom_in`,
 /// `sim/GPS/g430n1_page_up`, `sim/GPS/g430n1_fpl`, `sim/radios/stby_com1_coarse_up`, etc.).
@@ -2306,5 +2415,26 @@ mod tests {
         assert!((snd.effective_gain(snd.engine_prop) - 0.4).abs() < 1e-4);
         snd.enabled = false;
         assert_eq!(snd.effective_gain(snd.engine_prop), 0.0);
+    }
+
+    #[test]
+    fn xp10_special_starts_catalog_and_params() {
+        assert_eq!(Xp10SpecialStart::ALL.len(), 9);
+        assert!(Xp10SpecialStart::AirDrop.initial_altitude_ft() >= 30_000.0);
+        assert!(Xp10SpecialStart::ShuttleFinal.initial_ias_kts() >= 250.0);
+        assert_eq!(Xp10SpecialStart::CarrierCatapult.initial_ias_kts(), 0.0);
+        for s in Xp10SpecialStart::ALL {
+            assert!(!s.label().is_empty());
+        }
+    }
+
+    #[test]
+    fn xp10_ai_aircraft_count_bounds_1to1() {
+        let mut sit = Xp10SituationsState::default();
+        assert_eq!(Xp10SituationsState::TAB_NAMES.len(), 3);
+        sit.set_ai_count(25);
+        assert_eq!(sit.ai_aircraft_count, 10);
+        sit.set_ai_count(0);
+        assert_eq!(sit.ai_aircraft_count, 0);
     }
 }

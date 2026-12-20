@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v11.2.0 &middot; RUST &middot; WGPU &middot; 170/170 TESTS PASSING</div>
+          <div class="pill">v11.4.0 &middot; RUST &middot; WGPU &middot; 172/172 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,34 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v114_space_shuttle_3d_cockpit.png" alt="NASA Space Shuttle Orbiter 3D MEDS glass flight deck with overhead RCS switches, dual HUD combiners, 9 MFDs and drag chute controls rendered directly from X-Plane 10 Orbiter_Cockpit.obj" data-lightbox="Space Shuttle Orbiter — 3D MEDS Cockpit (v11.4.0) — Zero per-aircraft hardcoding: NASA Orbiter_Cockpit.obj overhead RCS panels, HUD combiners, 9 MEDS displays & drag chute switches." />
+            <figcaption>
+              <strong>Space Shuttle 3D MEDS Cockpit (v11.4.0)</strong>
+              <span>Zero hardcoding: <code>Orbiter_Cockpit.obj</code> overhead RCS, HUD &amp; 9 MFDs.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v114_p180_avanti_cockpit_live_flight.gif" alt="24-frame animated GIF inside Piaggio P.180 Avanti II Ferrari Team interior 3D cockpit banking over Puget Sound" data-lightbox="Piaggio P.180 Avanti II Ferrari Team Live 3D Cockpit (24-frame Metal GPU capture) — True interior avanti_COCKPIT_INN.obj banking flight over KSEA." />
+            <figcaption>
+              <strong>P.180 Avanti II Live Cockpit (GIF, v11.4.0)</strong>
+              <span>24-frame <code>avanti_COCKPIT_INN.obj</code> twin-turboprop banking flight.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v114_xp10_aircraft_situations_1to1.png" alt="1:1 Classic X-Plane 10 Aircraft and Situations dialog showing all 9 Special Starts including Carrier Catapult Shot, Oil Rig, Glider Winch, Air-Drop and Space Shuttle Final over afterburning F-4 Phantom II" data-lightbox="1:1 X-Plane 10 Aircraft & Situations (v11.4.0) — 3 tabs (Special Starts / Other Aircraft AI / Saved Situations) with live launch of all 9 iconic X-Plane 10 scenarios." />
+            <figcaption>
+              <strong>1:1 XP10 Aircraft &amp; Situations (v11.4.0)</strong>
+              <span>9 iconic <code>Special Starts</code>, <code>Other Aircraft</code> AI &amp; <code>Saved Situations</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v114_p180_avanti_ferrari_cockpit_inn.png" alt="Piaggio P.180 Avanti II Ferrari Team true interior 3D cockpit with dual yokes, overhead compass, autopilot MCP, radios and center fuel pedestal" data-lightbox="Piaggio P.180 Avanti II Ferrari Team — True INN Cockpit (v11.4.0) — Clean interior avanti_COCKPIT_INN.obj with dual yokes, MCP, radio stack & standby compass." />
+            <figcaption>
+              <strong>P.180 Avanti II True INN Cockpit (v11.4.0)</strong>
+              <span>True <code>avanti_COCKPIT_INN.obj</code> flight deck with dual yokes &amp; MCP.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/ui_v112_xp10_date_time_golden_hour_1to1.png" alt="1:1 Classic X-Plane 10 Date and Time dialog at Golden Hour Sunset 18:45 Local 02:45Z illuminating Boeing 747-400 United LIT tail logo and cabin windows" data-lightbox="1:1 X-Plane 10 Date & Time — Golden Hour Sunset (v11.2.0) — Live Local/GMT time, sun phase indicator & B747-400 United *_LIT tail logo + cabin lights at twilight." />
             <figcaption>

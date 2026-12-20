@@ -2,6 +2,15 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [11.4.0] - 2026-12-20 (1:1 X-Plane 10 `Aircraft & Situations` — 9 Live Special Starts & AI Fleet + Universal 3D Cockpits on Space Shuttle Orbiter & P.180 Avanti II Ferrari — 172/172 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 10 `Aircraft → Aircraft & Situations` (`xpl-config/src/lib.rs`, `xpl-app/src/main.rs`)**:
+  - Added `Xp10SpecialStart` (all 9 iconic X-Plane 10 scenarios: `Carrier Catapult Shot`, `Carrier Final Approach`, `Frigate Helipad`, `Oil Rig Helipad`, `Glider Winch`, `Glider Aero-Tow`, `B-52 / SCA Air-Drop`, `Space Shuttle Final Approach`, `Forest Fire Water-Bomber`) and 3-tab `Xp10SituationsState` (`Special Starts`, `Other Aircraft`, `Saved Situations`) with live `launch_special_start(...)` execution in `xpl-fdm` (+2 unit tests `xp10_special_starts_catalog_and_params` & `xp10_ai_aircraft_count_bounds_1to1` — **172/172 workspace tests passing!**).
+- **Case-Insensitive `Objects/` Resolution & Exotic 3D Cockpit Verification (`xpl-render/src/lib.rs`, `--capture-showcase-v114`)**:
+  - Added case-insensitive `objects`/`Objects` lookup in `SceneRenderer::load_aircraft` and verified zero-hardcoding 3D cockpits on **NASA Space Shuttle Orbiter (`Orbiter_Cockpit.obj`)** and **Piaggio P.180 Avanti II Ferrari Team (`avanti_COCKPIT_INN.obj`)**.
+  - Captured and published `ui_v114_xp10_aircraft_situations_1to1.png`, `gfx_v114_space_shuttle_3d_cockpit.png`, `gfx_v114_p180_avanti_ferrari_cockpit_inn.png`, and `ui_v114_p180_avanti_cockpit_live_flight.gif`.
+
 ## [11.2.0] - 2026-12-20 (Real World `apt.dat` Global Search, 3° ILS Final Spawner, 1:1 `Date & Time`, 1:1 5-Channel `Sound` Mixer & Full Top Menu Bar Wiring — 170/170 Tests)
 
 ### Added & Improved

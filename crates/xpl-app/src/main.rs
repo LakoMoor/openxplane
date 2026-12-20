@@ -200,6 +200,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v112: Option<PathBuf>,
 
+    /// Render the v11.4.0 1:1 Aircraft & Situations (Special Starts / AI) + Space Shuttle & P.180 Avanti II Ferrari 3D Cockpits
+    #[arg(long)]
+    capture_showcase_v114: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -301,6 +305,8 @@ struct OpenXPlaneApp {
     xp10_sound: xpl_config::Xp10SoundSettings,
     last_world_apt_query: String,
     world_apt_source_label: String,
+    show_aircraft_situations: bool,
+    xp10_situations: xpl_config::Xp10SituationsState,
     sys_switches: xpl_config::Xp10SystemsSwitches,
     qnh_inhg: f32,
     sea_level_temp_c: f32,
@@ -655,6 +661,8 @@ impl OpenXPlaneApp {
             xp10_sound: xpl_config::Xp10SoundSettings::default(),
             last_world_apt_query: String::new(),
             world_apt_source_label: "Quick List (Click Search World apt.dat for 30,000+ airports)".to_string(),
+            show_aircraft_situations: false,
+            xp10_situations: xpl_config::Xp10SituationsState::default(),
             sys_switches: xpl_config::Xp10SystemsSwitches::default(),
             qnh_inhg: 29.92,
             sea_level_temp_c: 15.0,
@@ -938,6 +946,74 @@ impl OpenXPlaneApp {
                 (Vec3::new(tower_xz.x, ground + 42.0, tower_xz.z), pos)
             }
         }
+    }
+
+    fn launch_special_start(&mut self, start: xpl_config::Xp10SpecialStart) {
+        use xpl_config::Xp10SpecialStart::*;
+        match start {
+            CarrierCatapult => {
+                let deck_spawn = CARRIER_DECK_POS + Vec3::new(-4.0, 0.0, 95.0);
+                self.fdm.reset_on_runway(deck_spawn, 0.0, CARRIER_DECK_POS.y);
+                self.controls.throttle = 1.0;
+                self.controls.brakes = 0.0;
+                self.fdm.trigger_catapult_launch();
+            }
+            CarrierApproach => {
+                let app_pos = CARRIER_DECK_POS + Vec3::new(0.0, 290.0, 4800.0);
+                self.fdm.reset_on_final_approach(app_pos, 0.0, 0.0, 138.0);
+                self.controls.tailhook_down = true;
+                self.controls.gear_down = true;
+                self.controls.flaps = 0.75;
+            }
+            FrigateApproach => {
+                let app_pos = CARRIER_DECK_POS + Vec3::new(620.0, 95.0, 1250.0);
+                self.fdm.reset_on_final_approach(app_pos, 0.0, 0.0, 52.0);
+            }
+            OilRigApproach => {
+                let app_pos = OIL_RIG_POS + Vec3::new(0.0, 75.0, 900.0);
+                self.fdm.reset_on_final_approach(app_pos, 0.0, 0.0, 45.0);
+            }
+            GliderWinch => {
+                self.fdm.winch_launch();
+            }
+            GliderTow => {
+                let (spawn_xz, heading_rad) = self.runway_scene.primary_spawn();
+                self.fdm.reset_on_final_approach(
+                    Vec3::new(spawn_xz.x, 450.0, spawn_xz.z - 800.0),
+                    heading_rad,
+                    0.0,
+                    68.0,
+                );
+            }
+            AirDrop => {
+                let (spawn_xz, heading_rad) = self.runway_scene.primary_spawn();
+                self.fdm.reset_on_final_approach(
+                    Vec3::new(spawn_xz.x, 10_668.0, spawn_xz.z - 2500.0),
+                    heading_rad,
+                    0.0,
+                    260.0,
+                );
+            }
+            ShuttleFinal => {
+                let (spawn_xz, heading_rad) = self.runway_scene.primary_spawn();
+                self.fdm.reset_on_final_approach(
+                    Vec3::new(spawn_xz.x, 3650.0, spawn_xz.z + 9500.0),
+                    heading_rad,
+                    0.0,
+                    295.0,
+                );
+            }
+            ForestFire => {
+                let (spawn_xz, heading_rad) = self.runway_scene.primary_spawn();
+                self.fdm.reset_on_final_approach(
+                    Vec3::new(spawn_xz.x - 1400.0, 550.0, spawn_xz.z - 1200.0),
+                    heading_rad,
+                    0.0,
+                    115.0,
+                );
+            }
+        }
+        self.status_msg = format!("Special Start: {}", start.label());
     }
 
     fn search_world_apt_dat(&mut self, query: &str) {
@@ -1734,6 +1810,10 @@ impl OpenXPlaneApp {
                 ui.menu_button("Aircraft", |ui| {
                     if ui.button("Open Aircraft (.acf Browser)...").clicked() {
                         self.show_open_aircraft = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Aircraft & Situations (Special Starts / AI)...").clicked() {
+                        self.show_aircraft_situations = true;
                         ui.close_menu();
                     }
                     ui.separator();
@@ -3642,6 +3722,83 @@ impl OpenXPlaneApp {
                     ));
                 });
             self.show_sound_dialog = open;
+        }
+
+        // 1:1 X-Plane 10 Aircraft -> Aircraft & Situations Dialog (Special Starts / Other Aircraft AI / Saved Situations)
+        if self.show_aircraft_situations {
+            let mut open = self.show_aircraft_situations;
+            let mut close_now = false;
+            let mut launch_req: Option<xpl_config::Xp10SpecialStart> = None;
+            egui::Window::new("Aircraft & Situations")
+                .open(&mut open)
+                .default_pos([28.0, 110.0])
+                .default_width(520.0)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        for (idx, tname) in xpl_config::Xp10SituationsState::TAB_NAMES.iter().enumerate() {
+                            if ui.selectable_label(self.xp10_situations.active_tab == idx, *tname).clicked() {
+                                self.xp10_situations.active_tab = idx;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    match self.xp10_situations.active_tab {
+                        0 => {
+                            ui.label(egui::RichText::new("ICONIC X-PLANE 10 SPECIAL STARTS").small().strong());
+                            for start in xpl_config::Xp10SpecialStart::ALL {
+                                let sel = self.xp10_situations.selected_start == start;
+                                if ui
+                                    .selectable_label(
+                                        sel,
+                                        format!(
+                                            "{:<44} ({:.0} ft / {:.0} kt)",
+                                            start.label(),
+                                            start.initial_altitude_ft(),
+                                            start.initial_ias_kts()
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    self.xp10_situations.selected_start = start;
+                                }
+                            }
+                            ui.separator();
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("Launch Special Start Now")
+                                            .color(egui::Color32::WHITE)
+                                            .strong(),
+                                    )
+                                    .fill(egui::Color32::from_rgb(45, 138, 66)),
+                                )
+                                .clicked()
+                            {
+                                launch_req = Some(self.xp10_situations.selected_start);
+                                close_now = true;
+                            }
+                        }
+                        1 => {
+                            let mut n = self.xp10_situations.ai_aircraft_count;
+                            ui.add(egui::Slider::new(&mut n, 0..=10).text("Number of AI Aircraft"));
+                            self.xp10_situations.set_ai_count(n);
+                            ui.separator();
+                            for (idx, name) in self.xp10_situations.ai_fleet_names.iter().take(n.max(1)).enumerate() {
+                                ui.monospace(format!("AI #{:02}: {}", idx + 1, name));
+                            }
+                        }
+                        _ => {
+                            ui.label("Save or reload full flight state snapshots (.sit):");
+                            ui.monospace(format!("Active Aircraft: {} | Airport: {}", self.acf.name, self.runway_scene.airport_graph.icao));
+                            ui.small("Use File -> Save / Load Situation Snapshot (.sit) to persist full 6-DOF state.");
+                        }
+                    }
+                });
+            if let Some(st) = launch_req {
+                self.launch_special_start(st);
+            }
+            self.show_aircraft_situations = open && !close_now;
         }
 
         // 1:1 X-Plane 10 File -> Open Aircraft Browser (All stock & third-party .acf files by category)
@@ -14661,6 +14818,194 @@ fn capture_showcase_v112(mut app: OpenXPlaneApp, out_dir: &Path) {
     log::info!("Saved ui_v112_xp10_day_to_night_datetime_live.gif (24 frames)");
 }
 
+/// v11.4.0 Showcase: 1:1 X-Plane 10 `Aircraft & Situations` (9 Iconic Special Starts + AI Fleet),
+/// Space Shuttle Orbiter (`Orbiter_Cockpit.obj`) and Piaggio P.180 Avanti II Ferrari Team (`avanti_COCKPIT_INN.obj`).
+fn capture_showcase_v114(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v114 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v11.4 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v114"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, is_ext: bool| {
+        let mut dr = DataRefStore::new();
+        let ctrl = FlightControls {
+            throttle: 0.80,
+            prop_ratio: 1.0,
+            gear_down: false,
+            ..FlightControls::default()
+        };
+        ctrl.publish_cockpit_actuators(&mut dr);
+        dr.set("sim/graphics/view/view_is_external", if is_ext { 1.0 } else { 0.0 });
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+        dr.set("sim/cockpit2/radios/actuators/com1_frequency_hz", 11990.0);
+        dr.set("sim/cockpit2/radios/actuators/nav1_frequency_hz", 11030.0);
+        dr.set("sim/cockpit/radios/transponder_code", 1200.0);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr
+    };
+
+    // 1. ui_v114_xp10_aircraft_situations_1to1.png (Aircraft & Situations Special Starts over F-4 Phantom II!)
+    let f4_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/F-4 Phantom/F-4.acf");
+    if f4_path.is_file() {
+        if let Ok(f4_acf) = AcfAircraft::from_file(&f4_path) {
+            let f4_dir = f4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f4_acf, &f4_dir);
+            app.acf = f4_acf;
+        }
+    }
+    let ac_p = Vec3::new(-1100.0, 420.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.10) * Quat::from_rotation_x(0.05);
+    app.show_aircraft_situations = true;
+    app.xp10_situations.active_tab = 0;
+    app.xp10_situations.selected_start = xpl_config::Xp10SpecialStart::CarrierCatapult;
+    let dr_ext = make_dr(205.0, 340.0, 1800.0, 4.0, -10.0, true);
+    let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+    renderer
+        .render_to_png_with_ui(
+            ac_p + Vec3::new(16.0, 4.2, 16.0),
+            ac_p + Vec3::new(-4.0, -1.0, -4.0),
+            ac_p,
+            ac_r,
+            &dr_ext,
+            15.6,
+            &[],
+            &jobs,
+            &delta,
+            &out_dir.join("ui_v114_xp10_aircraft_situations_1to1.png"),
+        )
+        .expect("save ui_v114_xp10_aircraft_situations_1to1.png");
+    log::info!("Saved ui_v114_xp10_aircraft_situations_1to1.png");
+    app.show_aircraft_situations = false;
+
+    // 2. gfx_v114_space_shuttle_3d_cockpit.png (Space Shuttle Orbiter 3D MEDS Glass Cockpit!)
+    let shuttle_path = app
+        .xplane_dir
+        .join("Aircraft/Space Ships/Space Shuttle/Orbiter.acf");
+    if shuttle_path.is_file() {
+        if let Ok(sh_acf) = AcfAircraft::from_file(&shuttle_path) {
+            let sh_eye = sh_acf.pilot_eye_m - sh_acf.cg_m;
+            let sh_dir = shuttle_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&sh_acf, &sh_dir);
+            let dr_sh = make_dr(160.0, 295.0, 12_000.0, -14.0, -4.0, false);
+            let cam_sh = ac_p + ac_r * (sh_eye + Vec3::new(0.28, 0.02, 0.25));
+            let tgt_sh = ac_p + ac_r * (sh_eye + Vec3::new(0.32, -0.24, -1.15));
+            renderer
+                .render_to_png(
+                    cam_sh,
+                    tgt_sh,
+                    ac_p,
+                    ac_r,
+                    &dr_sh,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v114_space_shuttle_3d_cockpit.png"),
+                )
+                .expect("save gfx_v114_space_shuttle_3d_cockpit.png");
+            log::info!("Saved gfx_v114_space_shuttle_3d_cockpit.png");
+        }
+    }
+
+    // 3. gfx_v114_p180_avanti_ferrari_cockpit_inn.png + 4. ui_v114_p180_avanti_cockpit_live_flight.gif
+    let p180_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/P180 Avanti Ferrari Team/avanti.acf");
+    if p180_path.is_file() {
+        if let Ok(p180_acf) = AcfAircraft::from_file(&p180_path) {
+            let p180_eye = p180_acf.pilot_eye_m - p180_acf.cg_m;
+            let p180_dir = p180_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&p180_acf, &p180_dir);
+            let dr_p180 = make_dr(208.0, 265.0, 8500.0, 2.5, -8.0, false);
+            let cam_p180 = ac_p + ac_r * (p180_eye + Vec3::new(0.22, -0.02, 0.14));
+            let tgt_p180 = ac_p + ac_r * (p180_eye + Vec3::new(0.28, -0.24, -1.15));
+            renderer
+                .render_to_png(
+                    cam_p180,
+                    tgt_p180,
+                    ac_p,
+                    ac_r,
+                    &dr_p180,
+                    15.6,
+                    &[],
+                    &out_dir.join("gfx_v114_p180_avanti_ferrari_cockpit_inn.png"),
+                )
+                .expect("save gfx_v114_p180_avanti_ferrari_cockpit_inn.png");
+            log::info!("Saved gfx_v114_p180_avanti_ferrari_cockpit_inn.png");
+
+            let mut frames = Vec::with_capacity(24);
+            for f in 0..24 {
+                let t = f as f32 / 23.0;
+                let roll = -12.0 + 24.0 * (t * std::f32::consts::TAU).sin();
+                let hdg = (198.0 + t * 40.0).rem_euclid(360.0);
+                let ac_f = ac_p + Vec3::new(t * 180.0, t * 24.0, -t * 280.0);
+                let r_f = Quat::from_rotation_y(0.42 - t * 0.16)
+                    * Quat::from_rotation_z(roll.to_radians())
+                    * Quat::from_rotation_x(0.03);
+                let cam_f = ac_f + r_f * (p180_eye + Vec3::new(0.22, -0.02, 0.14));
+                let tgt_f = ac_f + r_f * (p180_eye + Vec3::new(0.28, -0.24, -1.15));
+                let dr_f = make_dr(hdg, 240.0 + t * 45.0, 8200.0 + t * 500.0, 2.5, roll, false);
+                let rgba = renderer
+                    .render_to_rgba(cam_f, tgt_f, ac_f, r_f, &dr_f, 15.6, &[])
+                    .expect("render ui_v114_p180_avanti_cockpit_live_flight frame");
+                frames.push(rgba);
+            }
+            save_animated_gif(
+                &frames,
+                1600,
+                900,
+                720,
+                405,
+                110,
+                &out_dir.join("ui_v114_p180_avanti_cockpit_live_flight.gif"),
+            )
+            .expect("save ui_v114_p180_avanti_cockpit_live_flight.gif");
+            log::info!("Saved ui_v114_p180_avanti_cockpit_live_flight.gif (24 frames)");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -14700,7 +15045,12 @@ fn main() {
     let showcase_v108_dir = cli.capture_showcase_v108.clone();
     let showcase_v110_dir = cli.capture_showcase_v110.clone();
     let showcase_v112_dir = cli.capture_showcase_v112.clone();
+    let showcase_v114_dir = cli.capture_showcase_v114.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v114_dir {
+        capture_showcase_v114(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v112_dir {
         capture_showcase_v112(app, &dir);
         return;
