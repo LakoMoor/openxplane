@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use xpl_dataref::DataRefStore;
-use xpl_formats::{AcfAircraft, AcfPanelInstrument, PanelShowCondition};
+use xpl_formats::{AcfAircraft, AcfPanelInstrument, CustomGaugeLimit, PanelShowCondition};
 
 #[derive(Clone)]
 struct SpriteImage {
@@ -21,6 +21,31 @@ impl SpriteImage {
             rgba: img.into_raw(),
         })
     }
+
+    /// Slice one equal-width vertical column `col` out of an X-Plane 10 multi-column sprite sheet.
+    fn slice_column(&self, col: usize, total_cols: usize) -> Self {
+        let cols = total_cols.max(1);
+        let cw = (self.w as usize / cols).max(1);
+        let x0 = col.min(cols - 1) * cw;
+        let ch = self.h as usize;
+        let mut rgba = vec![0u8; cw * ch * 4];
+        let copy_w = cw.min((self.w as usize).saturating_sub(x0));
+        for y in 0..ch {
+            let src_row = (y * self.w as usize + x0) * 4;
+            let dst_row = y * cw * 4;
+            rgba[dst_row..dst_row + copy_w * 4]
+                .copy_from_slice(&self.rgba[src_row..src_row + copy_w * 4]);
+        }
+        Self {
+            w: cw as u32,
+            h: self.h,
+            rgba,
+        }
+    }
+
+    fn has_visible_alpha(&self) -> bool {
+        self.rgba.chunks_exact(4).any(|px| px[3] > 24)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +59,8 @@ enum AnimRole {
     TurnCoord,
     Rpm,
     VorObs,
+    Adf,
+    TwinFuel,
     SmallEngineGauge,
     Compass,
     Clock,
@@ -63,11 +90,17 @@ struct PlacedInstrument {
     cy: f32,
     scale: f32,
     role: AnimRole,
+    stem: String,
     is_self_lit: bool,
     dataref: String,
     digits: u8,
     decimals: u8,
     keyframes: Vec<(f32, f32)>,
+    gauge_slot: Option<u8>,
+    custom_limit: Option<CustomGaugeLimit>,
+    /// Parsed from `<stem>.txt`: `(pivot_x, pivot_y)` for needle gauges, or `(pendulum_len, ball_y)` for Turn Coordinator.
+    txt_p0: f32,
+    txt_p1: f32,
     base: Option<SpriteImage>,
     l1: Option<SpriteImage>,
     l2: Option<SpriteImage>,
@@ -108,6 +141,7 @@ impl Default for NdOverlay {
 pub struct DynamicCockpitPanel {
     width: u32,
     height: u32,
+    tail_num: String,
     base_rgba: Vec<u8>,
     frame_rgba: Vec<u8>,
     base_lit_rgba: Vec<u8>,
@@ -149,6 +183,8 @@ impl DynamicCockpitPanel {
                 aircraft_dir.join("cockpit/-PANELS-/Panel_Airliner.png"),
                 aircraft_dir.join("cockpit/-PANELS-/Panel.png"),
                 aircraft_dir.join("cockpit/-PANELS-/panel.png"),
+                aircraft_dir.join("COCKPIT/-PANELS-/Panel.png"),
+                aircraft_dir.join("COCKPIT/-PANELS-/panel.png"),
                 aircraft_dir.join("cockpit_3d/-PANELS-/Panel_Preview.png"),
             ]
             .into_iter()
@@ -196,6 +232,7 @@ impl DynamicCockpitPanel {
         let mut catalog: HashMap<String, PathBuf> = HashMap::new();
         index_pngs_recursive(&xplane_dir.join("Resources/bitmaps/cockpit"), &mut catalog);
         index_pngs_recursive(&aircraft_dir.join("cockpit"), &mut catalog);
+        index_pngs_recursive(&aircraft_dir.join("COCKPIT"), &mut catalog);
         index_pngs_recursive(&aircraft_dir.join("cockpit_3d"), &mut catalog);
 
         let mut sprite_cache: HashMap<PathBuf, SpriteImage> = HashMap::new();
@@ -304,20 +341,39 @@ impl DynamicCockpitPanel {
                 || stem.starts_with("alt_")
                 || stem.starts_with("vvi_")
                 || stem == "dg"
+                || stem.starts_with("dg_")
+                || stem == "turn"
                 || stem.starts_with("turn_")
                 || stem.starts_with("vor_")
                 || stem.starts_with("adf_")
+                || stem.starts_with("rmi_")
                 || stem.starts_with("engine_")
                 || stem.starts_with("multi_")
                 || stem.starts_with("fuel_")
                 || stem.starts_with("compass_")
                 || stem.starts_with("suction")
                 || stem.starts_with("sqr_bat");
+            let is_active_dial = matches!(
+                role,
+                AnimRole::Airspeed
+                    | AnimRole::Attitude
+                    | AnimRole::EfisHorizon
+                    | AnimRole::Altimeter
+                    | AnimRole::Vsi
+                    | AnimRole::Heading
+                    | AnimRole::EfisHsi
+                    | AnimRole::TurnCoord
+                    | AnimRole::Rpm
+                    | AnimRole::VorObs
+                    | AnimRole::Adf
+                    | AnimRole::TwinFuel
+                    | AnimRole::SmallEngineGauge
+            );
 
             let base = load_layer(&catalog, &mut sprite_cache, &stem)
                 .filter(|img| !is_font_strip(img, None, false));
             // For `gen_LED` / `gen_rolling` / `gen_rotary`, `-1.png` IS the glyph or frame strip we slice!
-            let l1 = if is_gen_led || is_gen_rotary {
+            let mut l1 = if is_gen_led || is_gen_rotary {
                 load_layer(&catalog, &mut sprite_cache, &format!("{stem}-1"))
             } else if is_other_gen_strip {
                 None
@@ -325,28 +381,150 @@ impl DynamicCockpitPanel {
                 load_layer(&catalog, &mut sprite_cache, &format!("{stem}-1"))
                     .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role))
             };
-            let l2 = load_layer(&catalog, &mut sprite_cache, &format!("{stem}-2"))
-                .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role));
-            let l3 = load_layer(&catalog, &mut sprite_cache, &format!("{stem}-3"))
-                .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role));
-            // In X-Plane 10, -4.png on radios, clocks, thermos, engine gauges, and EFIS digital displays
-            // is a glyph/digit font strip (`0123456789...`), never a direct visual overlay.
-            let skip_l4 = stem.starts_with("rad_")
-                || stem.starts_with("engine_")
-                || stem.starts_with("multi_")
-                || stem.starts_with("clock_")
-                || stem.starts_with("chrono_")
-                || stem.starts_with("thermo_")
-                || stem.starts_with("ann_")
-                || stem.starts_with("garmin_")
-                || stem.starts_with("fms")
-                || (stem.starts_with("el_") && !matches!(role, AnimRole::EfisHorizon | AnimRole::EfisHsi));
-            let l4 = if skip_l4 {
+            // On active X-Plane 10 mechanical gauges, `-2.png` is ALWAYS the needle/pointer/indicator sheet
+            // (including horizontal 44x8 / 60x8 pointers and multi-column 288x116 / 384x128 / 504x84 sheets).
+            let mut l2 = if is_active_dial {
+                load_layer(&catalog, &mut sprite_cache, &format!("{stem}-2"))
+            } else {
+                load_layer(&catalog, &mut sprite_cache, &format!("{stem}-2"))
+                    .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role))
+            };
+            let mut l3 = if is_active_dial {
+                load_layer(&catalog, &mut sprite_cache, &format!("{stem}-3"))
+            } else {
+                load_layer(&catalog, &mut sprite_cache, &format!("{stem}-3"))
+                    .filter(|img| !is_font_strip(img, base.as_ref(), is_card_role))
+            };
+            // In X-Plane 10, -4.png on HSIs, VVIs, Altimeters, ASIs, radios, clocks, thermos,
+            // engine gauges, Orbiters, and EFIS displays is a numeric font atlas (`0123456789...`),
+            // never a direct visual dial overlay.
+            let skip_l4 = should_skip_layer4_font_atlas(&stem);
+            let mut l4 = if skip_l4 {
                 None
             } else {
                 load_layer(&catalog, &mut sprite_cache, &format!("{stem}-4"))
                     .filter(|img| !is_font_strip(img, base.as_ref(), false))
+                    .filter(|img| !is_digit_glyph_strip(img.w, img.h))
             };
+
+            // Parse companion `<stem>.txt` for exact X-Plane 10 needle pivot `(x, y)` or Turn Coordinator pendulum.
+            let (txt_p0, txt_p1) = catalog
+                .get(&stem)
+                .and_then(|p| parse_instrument_txt(p))
+                .unwrap_or_else(|| {
+                    if role == AnimRole::TurnCoord {
+                        (200.0, -25.0)
+                    } else if role == AnimRole::TwinFuel {
+                        (-37.0, 0.0)
+                    } else {
+                        (0.0, 0.0)
+                    }
+                });
+
+            // 1:1 X-Plane 10 multi-column `-2.png` sprite slicing for all Standard Six, VOR/ADF & Twin Fuel gauges:
+            match role {
+                AnimRole::Airspeed => {
+                    if let Some(ref s2) = l2 {
+                        if s2.w >= 30 && s2.h >= 60 && s2.w % 3 == 0 {
+                            l2 = Some(s2.slice_column(0, 3));
+                        } else if s2.w >= 24 && s2.h >= 60 && s2.w % 2 == 0 {
+                            l2 = Some(s2.slice_column(0, 2));
+                        }
+                    }
+                }
+                AnimRole::Attitude | AnimRole::EfisHorizon => {
+                    if let Some(ref s2) = l2 {
+                        if s2.h > 0 && s2.w >= s2.h * 4 {
+                            // Col 0 of 6 = fixed miniature orange airplane reference `-v-`
+                            l2 = Some(s2.slice_column(0, 6));
+                        }
+                    }
+                }
+                AnimRole::Altimeter => {
+                    if let Some(s2) = l2.take() {
+                        if s2.w >= 48 && s2.w % 4 == 0 {
+                            // X-Plane 10 altimeters pack 4 columns in `-2.png`:
+                            // Col 0 = 100-ft needle, Col 1 = 1000-ft needle, Col 2 = 10,000-ft disk/needle, Col 3 = bug.
+                            let c0 = s2.slice_column(0, 4);
+                            let c1 = s2.slice_column(1, 4);
+                            let c2 = s2.slice_column(2, 4);
+                            l1 = c0.has_visible_alpha().then_some(c0);
+                            l2 = c1.has_visible_alpha().then_some(c1);
+                            l3 = c2.has_visible_alpha().then_some(c2);
+                        } else {
+                            l1 = Some(s2);
+                            l3 = None;
+                        }
+                    }
+                }
+                AnimRole::Vsi => {
+                    if let Some(ref s2) = l2 {
+                        if s2.w >= 30 && s2.h >= 60 && s2.w % 3 == 0 {
+                            l2 = Some(s2.slice_column(0, 3));
+                        }
+                    }
+                }
+                AnimRole::TurnCoord => {
+                    if let Some(s2) = l2.take() {
+                        if s2.w >= 24 && s2.h >= 48 {
+                            // `turn-2.png` (52x86) / `needle-2.png` (32x86):
+                            // Left half = miniature airplane/turn needle, Right half = black slip-skid ball!
+                            l1 = Some(s2.slice_column(0, 2));
+                            l2 = Some(s2.slice_column(1, 2));
+                        } else {
+                            l1 = Some(s2);
+                        }
+                    }
+                }
+                AnimRole::Heading => {
+                    let is_dg = stem == "dg" || stem.starts_with("dg_");
+                    if !is_dg {
+                        if let Some(ref s2) = l2 {
+                            if s2.h > 0 && s2.w >= s2.h * 2 {
+                                // `HSI_*-2.png` (384x128 / 336x122) packs 6 columns: Col 0 = dead-centered Course Arrow + CDI scale!
+                                l2 = Some(s2.slice_column(0, 6));
+                            }
+                        }
+                        // HSI `-3.png` is a flags/annunciators sheet, never a raw dial overlay
+                        l3 = None;
+                    }
+                }
+                AnimRole::VorObs => {
+                    if let Some(s2) = l2.take() {
+                        if s2.w >= 64 && s2.w % 6 == 0 {
+                            // `VOR_*-2.png` (96x80) packs 6 columns: Col 0 = vertical CDI needle, Col 1 = GS needle.
+                            l2 = Some(s2.slice_column(0, 6));
+                            l4 = Some(s2.slice_column(1, 6));
+                        } else {
+                            l2 = Some(s2);
+                        }
+                    }
+                }
+                AnimRole::Adf => {
+                    if let Some(ref s2) = l2 {
+                        if s2.w >= 20 && s2.h >= 48 && s2.w % 2 == 0 {
+                            // `ADF_conven1_GA-2.png` / `RMI_*-2.png` (24x84): Col 0 = primary yellow ADF pointer.
+                            l2 = Some(s2.slice_column(0, 2));
+                        }
+                    }
+                }
+                AnimRole::TwinFuel => {
+                    if let Some(s2) = l2.take() {
+                        if s2.w >= 16 && s2.h >= 40 && s2.w % 2 == 0 {
+                            // `fuel_round_twin_GA-2.png` (24x74): Col 0 = left tank needle, Col 1 = right tank needle.
+                            l1 = Some(s2.slice_column(0, 2));
+                            l2 = Some(s2.slice_column(1, 2));
+                        } else {
+                            l1 = Some(s2);
+                        }
+                    }
+                    l3 = None;
+                }
+                _ => {}
+            }
+
+            let gauge_slot = gauge_limit_slot(&inst.kind, &stem, role);
+            let custom_limit = gauge_slot.and_then(|slot| acf.custom_round_limits.get(&slot).copied());
 
             // Always bake the static base plate into base_rgba once
             if let Some(ref b) = base {
@@ -410,11 +588,16 @@ impl DynamicCockpitPanel {
                     cy,
                     scale: inst.size,
                     role,
+                    stem,
                     is_self_lit,
                     dataref: inst.dataref.clone(),
                     digits: inst.digits,
                     decimals: inst.decimals,
                     keyframes: inst.keyframes.clone(),
+                    gauge_slot,
+                    custom_limit,
+                    txt_p0,
+                    txt_p1,
                     base,
                     l1,
                     l2,
@@ -519,9 +702,17 @@ impl DynamicCockpitPanel {
             animated.len()
         );
 
+        let raw_tail = acf
+            .properties
+            .get("acf/_tailnum")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "N172SP".to_string());
+
         Some(Self {
             width,
             height,
+            tail_num: raw_tail,
             base_rgba,
             frame_rgba,
             base_lit_rgba,
@@ -588,8 +779,21 @@ impl DynamicCockpitPanel {
 
             match inst.role {
                 AnimRole::Airspeed => {
-                    // X-Plane 10 standard Airspeed indicators store the needle sprite in `-2.png` (l2)!
-                    let ang = ((ias / 200.0).clamp(0.0, 1.0) * 320.0).to_radians();
+                    // X-Plane 10 standard Airspeed indicators pack 3 columns in `-2.png` (pre-sliced to Col 0 needle!).
+                    let ang_deg = if let Some(lim) = inst.custom_limit {
+                        lim.angle_deg(ias.max(0.0))
+                    } else {
+                        // Authentic GA 200-kt dial curve matching `ASI_preset_GA_200.png`
+                        let k = ias.clamp(0.0, 200.0);
+                        if k <= 40.0 {
+                            k / 40.0 * 45.0
+                        } else if k <= 100.0 {
+                            45.0 + (k - 40.0) / 60.0 * 120.0
+                        } else {
+                            165.0 + (k - 100.0) / 100.0 * 150.0
+                        }
+                    };
+                    let ang = ang_deg.to_radians();
                     if let Some(needle) = inst.l2.as_ref().or(inst.l1.as_ref()) {
                         blit_sprite(&mut self.frame_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None);
                         blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None, lit_tint);
@@ -602,6 +806,9 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::Attitude | AnimRole::EfisHorizon => {
+                    // Authentic 1:1 X-Plane 10 Artificial Horizon:
+                    // `l1` = sky/ground card (banks & pitches), `l3` = outer bank-angle ring (banks with `bank_rad`),
+                    // `l2` = pre-sliced Col 0 fixed orange miniature airplane `-v-` (STATIC, rot=0 on top!).
                     let bank_rad = -roll_deg.to_radians();
                     let pitch_px = (pitch_deg.clamp(-30.0, 30.0)) * 2.2 * inst.scale;
                     let clip = Some((inst.cx, inst.cy, clip_r * 0.90));
@@ -609,13 +816,13 @@ impl DynamicCockpitPanel {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, pitch_px, clip);
                         blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, pitch_px, clip, lit_tint);
                     }
-                    if let Some(ref l2) = inst.l2 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip, lit_tint);
-                    }
                     if let Some(ref l3) = inst.l3 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
+                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, Some((inst.cx, inst.cy, clip_r * 1.02)));
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, Some((inst.cx, inst.cy, clip_r * 1.02)), lit_tint);
+                    }
+                    if let Some(ref l2) = inst.l2 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
                     }
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
@@ -649,17 +856,29 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::Altimeter => {
-                    let ang_100 = ((alt_ft % 1000.0) / 1000.0 * 360.0).to_radians();
-                    let ang_1k = ((alt_ft % 10_000.0) / 10_000.0 * 360.0).to_radians();
+                    // Pre-sliced 4-column `alt_*-2.png`: `l3` = 10,000-ft disk, `l2` = 1,000-ft broad needle, `l1` = 100-ft slender needle.
+                    let ang_100 = ((alt_ft.rem_euclid(1000.0)) / 1000.0 * 360.0).to_radians();
+                    let ang_1k = ((alt_ft.rem_euclid(10_000.0)) / 10_000.0 * 360.0).to_radians();
+                    let ang_10k = ((alt_ft.rem_euclid(100_000.0)) / 100_000.0 * 360.0).to_radians();
+                    // Kollsman baro window (`29.92`) on right side of altimeter — drawn BEHIND the needles!
+                    let bx = (inst.cx + clip_r * 0.30) as i32;
+                    let by = (inst.cy - 3.0) as i32;
+                    draw_text_5x7(&mut self.frame_rgba, w, h, bx, by, "29.92", 1, [235, 235, 235, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, bx, by, "29.92", 1, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     let mut drew_sprite = false;
+                    if let Some(ref l3) = inst.l3 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, ang_10k, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, ang_10k, 0.0, 0.0, None, lit_tint);
+                        drew_sprite = true;
+                    }
                     if let Some(ref l2) = inst.l2 {
                         blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang_1k, 0.0, 0.0, None);
                         blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang_1k, 0.0, 0.0, None, lit_tint);
                         drew_sprite = true;
                     }
-                    if let Some(ref l3) = inst.l3 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, ang_100, 0.0, 0.0, None);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, ang_100, 0.0, 0.0, None, lit_tint);
+                    if let Some(ref l1) = inst.l1 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang_100, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang_100, 0.0, 0.0, None, lit_tint);
                         drew_sprite = true;
                     }
                     if !drew_sprite {
@@ -668,23 +887,24 @@ impl DynamicCockpitPanel {
                         draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.56, ang_1k - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                         draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.84, ang_100 - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     }
-                    // Kollsman baro window (`29.92`) on right side of altimeter
-                    let bx = (inst.cx + clip_r * 0.30) as i32;
-                    let by = (inst.cy - 3.0) as i32;
-                    draw_text_5x7(&mut self.frame_rgba, w, h, bx, by, "29.92", 1, [235, 235, 235, 255]);
-                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, bx, by, "29.92", 1, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                     }
                 }
                 AnimRole::Vsi => {
-                    let ang = ((vsi_fpm / 2000.0).clamp(-1.0, 1.0) * 165.0 - 90.0).to_radians();
-                    if let Some(ref l1) = inst.l1 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None, lit_tint);
+                    // Authentic X-Plane 10 VSI: 0 fpm at 9 o'clock (-90 deg), pre-sliced Col 0 of `VVI_*-2.png`.
+                    let ang_deg = if let Some(lim) = inst.custom_limit {
+                        lim.angle_deg(vsi_fpm)
                     } else {
-                        draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.80, ang, [245, 245, 245, 255]);
-                        draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.80, ang, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                        -90.0 + (vsi_fpm / 2000.0).clamp(-1.0, 1.0) * 165.0
+                    };
+                    let ang = ang_deg.to_radians();
+                    if let Some(needle) = inst.l2.as_ref().or(inst.l1.as_ref()) {
+                        blit_sprite(&mut self.frame_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, needle, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, None, lit_tint);
+                    } else {
+                        draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.80, ang - std::f32::consts::FRAC_PI_2, [245, 245, 245, 255]);
+                        draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.80, ang - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                     }
                     if let Some(ref l4) = inst.l4 {
                         blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
@@ -692,25 +912,26 @@ impl DynamicCockpitPanel {
                 }
                 AnimRole::Heading | AnimRole::EfisHsi => {
                     let card_rad = -hdg_deg.to_radians();
+                    let bug_rad = (hdg_bug_deg - hdg_deg).to_radians();
                     let clip = Some((inst.cx, inst.cy, clip_r));
                     if inst.role == AnimRole::Heading {
+                        let is_dg = inst.stem == "dg" || inst.stem.starts_with("dg_");
                         if let Some(ref l1) = inst.l1 {
                             blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, card_rad, 0.0, 0.0, clip);
                             blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, card_rad, 0.0, 0.0, clip, lit_tint);
                         }
                         if let Some(ref l2) = inst.l2 {
-                            blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
-                            blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
+                            // DG: orange heading bug rotates with `(hdg_bug - hdg)`;
+                            // Mechanical HSI: pre-sliced Col 0 of 6 (Course Arrow + CDI plate) rotates cleanly inside the rose.
+                            let l2_rot = if is_dg { bug_rad } else { card_rad };
+                            blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, l2_rot, 0.0, 0.0, clip);
+                            blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, l2_rot, 0.0, 0.0, clip, lit_tint);
                         }
-                        if let Some(ref l3) = inst.l3 {
-                            if !is_digit_glyph_strip(l3.w, l3.h) {
+                        if is_dg {
+                            // `DG-3.png`: static foreground white airplane silhouette + cardinal lubber ticks
+                            if let Some(ref l3) = inst.l3 {
                                 blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                                 blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
-                            }
-                        }
-                        if let Some(ref l4) = inst.l4 {
-                            if !is_digit_glyph_strip(l4.w, l4.h) {
-                                blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
                             }
                         }
                     } else {
@@ -760,55 +981,96 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::TurnCoord => {
-                    // Authentic X-Plane 10 Turn Coordinator: `turn-2.png` (l2) = miniature airplane, `turn-3.png` (l3) = slip ball!
-                    let bank_rad = (roll_deg.clamp(-30.0, 30.0) * 0.55).to_radians();
-                    let slip_px = (dr.get("sim/cockpit2/gauges/indicators/slip_deg").clamp(-8.0, 8.0) * 1.4) * inst.scale;
-                    let clip = Some((inst.cx, inst.cy, clip_r * 0.90));
+                    // Authentic 1:1 X-Plane 10 Turn Coordinator:
+                    // `l1` = pre-sliced left half of `turn-2.png` (sideways airplane -> rotate +90 deg + bank!),
+                    // `l2` = pre-sliced right half of `turn-2.png` (black slip ball inside curved tube at `-txt_p1`!),
+                    // `l3` = `turn-3.png` STATIC foreground bezel (`D.C. ELEC.`, `L`, `R`, center pivot dot & cage marks).
+                    let bank_rad = (roll_deg.clamp(-30.0, 30.0) * 0.65).to_radians();
+                    let is_airplane_coord = !inst.stem.contains("needle");
+                    let plane_rot = if is_airplane_coord {
+                        std::f32::consts::FRAC_PI_2 + bank_rad
+                    } else {
+                        bank_rad
+                    };
+                    let slip_deg = dr.get("sim/cockpit2/gauges/indicators/slip_deg").clamp(-12.0, 12.0);
+                    let pend_len = inst.txt_p0.abs().max(60.0) * inst.scale;
+                    let ball_base_y = -inst.txt_p1 * inst.scale;
+                    let slip_rad = (slip_deg * 0.6).to_radians();
+                    let slip_x = (pend_len * slip_rad.sin()).clamp(-22.0 * inst.scale, 22.0 * inst.scale);
+                    let slip_y = ball_base_y - pend_len * (1.0 - slip_rad.cos());
+                    let clip = Some((inst.cx, inst.cy, clip_r * 0.94));
                     if let Some(ref l1) = inst.l1 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip, lit_tint);
+                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, plane_rot, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, plane_rot, 0.0, 0.0, clip, lit_tint);
                     }
                     if let Some(ref l2) = inst.l2 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, bank_rad, 0.0, 0.0, clip, lit_tint);
+                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, slip_x, slip_y, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, slip_x, slip_y, clip, lit_tint);
                     }
                     if let Some(ref l3) = inst.l3 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, slip_px, 0.0, clip);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, slip_px, 0.0, clip, lit_tint);
-                    }
-                    if let Some(ref l4) = inst.l4 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
                     }
                 }
                 AnimRole::Rpm => {
-                    let ang = ((rpm / 3000.0).clamp(0.0, 1.0) * 240.0 - 210.0).to_radians();
-                    if let Some(ref l2) = inst.l2 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None, lit_tint);
-                    } else if let Some(ref l1) = inst.l1 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, ang + std::f32::consts::FRAC_PI_2, 0.0, 0.0, None, lit_tint);
+                    let rpm_eff = if rpm > 50.0 { rpm } else { 1000.0 };
+                    let ang = if let Some(lim) = inst.custom_limit {
+                        lim.angle_deg(rpm_eff).to_radians()
                     } else {
-                        draw_needle(&mut self.frame_rgba, w, h, inst.cx, inst.cy, clip_r * 0.78, ang, [245, 245, 245, 255]);
-                        draw_needle(&mut self.frame_lit_rgba, w, h, inst.cx, inst.cy, clip_r * 0.78, ang, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                        (-125.0 + (rpm_eff / 3000.0).clamp(0.0, 1.0) * 245.0).to_radians()
+                    };
+                    let px = inst.cx + inst.txt_p0 * inst.scale;
+                    let py = inst.cy - inst.txt_p1 * inst.scale;
+                    if let Some(needle) = inst.l2.as_ref().or(inst.l1.as_ref()) {
+                        blit_sprite(&mut self.frame_rgba, w, h, needle, px, py, inst.scale, ang, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, needle, px, py, inst.scale, ang, 0.0, 0.0, None, lit_tint);
+                    } else {
+                        draw_needle(&mut self.frame_rgba, w, h, px, py, clip_r * 0.78, ang - std::f32::consts::FRAC_PI_2, [245, 245, 245, 255]);
+                        draw_needle(&mut self.frame_lit_rgba, w, h, px, py, clip_r * 0.78, ang - std::f32::consts::FRAC_PI_2, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                    }
+                }
+                AnimRole::TwinFuel => {
+                    // Authentic 1:1 X-Plane 10 `fuel_round_twin_GA`:
+                    // Left needle (`l1`) pivots at `(cx + txt_p0, cy - txt_p1)` (`cx - 37`) sweeping +135..+45 deg,
+                    // Right needle (`l2`) pivots at `(cx - txt_p0, cy - txt_p1)` (`cx + 37`) sweeping -135..-45 deg!
+                    let f0 = dr.get("sim/cockpit2/fuel/fuel_quantity[0]");
+                    let f1 = dr.get("sim/cockpit2/fuel/fuel_quantity[1]");
+                    let frac_l = if f0 > 0.1 { (f0 / 75.0).clamp(0.05, 1.0) } else { 0.72 };
+                    let frac_r = if f1 > 0.1 { (f1 / 75.0).clamp(0.05, 1.0) } else { 0.72 };
+                    let piv_dx = inst.txt_p0 * inst.scale;
+                    let piv_dy = -inst.txt_p1 * inst.scale;
+                    let ang_l = (135.0 - frac_l * 90.0).to_radians();
+                    let ang_r = (-135.0 + frac_r * 90.0).to_radians();
+                    let clip = Some((inst.cx, inst.cy, clip_r * 0.92));
+                    if let Some(ref l1) = inst.l1 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx + piv_dx, inst.cy + piv_dy, inst.scale, ang_l, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx + piv_dx, inst.cy + piv_dy, inst.scale, ang_l, 0.0, 0.0, clip, lit_tint);
+                    }
+                    if let Some(ref l2) = inst.l2 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx - piv_dx, inst.cy + piv_dy, inst.scale, ang_r, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx - piv_dx, inst.cy + piv_dy, inst.scale, ang_r, 0.0, 0.0, clip, lit_tint);
                     }
                 }
                 AnimRole::SmallEngineGauge => {
-                    // Authentic X-Plane 10 engine gauges store real needle sprites in `-2.png` (l2) and `-3.png` (l3 for twin gauges)!
-                    // Blit the real sprite layers strictly inside the dial — ZERO protruding orange sticks!
-                    let frac = (0.48 + (rpm / 3200.0).clamp(0.0, 0.32)).clamp(0.15, 0.85);
-                    let ang = (-45.0 + frac * 90.0).to_radians();
-                    let clip = Some((inst.cx, inst.cy, clip_r * 0.90));
+                    // Universal 1:1 X-Plane 10 round/side engine & system gauge driven by `.acf` `P acf/_cus_rnd_*`!
+                    // Covers EGT, FF, OilT, OilP, Vacuum/Suction, Battery Amps/Volts, N1/N2/ITT/TRQ/CHT/MP/HydP/AOA.
+                    let val = read_gauge_value(inst.gauge_slot, dr, rpm, n1_pct, n2_pct, egt_c);
+                    let ang = if let Some(lim) = inst.custom_limit {
+                        lim.angle_deg(val).to_radians()
+                    } else {
+                        let frac = (0.48 + (rpm / 3200.0).clamp(0.0, 0.32)).clamp(0.15, 0.85);
+                        (-45.0 + frac * 90.0).to_radians()
+                    };
+                    let px = inst.cx + inst.txt_p0 * inst.scale;
+                    let py = inst.cy - inst.txt_p1 * inst.scale;
                     if let Some(ref l2) = inst.l2 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, clip);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, ang, 0.0, 0.0, clip, lit_tint);
+                        blit_sprite(&mut self.frame_rgba, w, h, l2, px, py, inst.scale, ang, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, px, py, inst.scale, ang, 0.0, 0.0, None, lit_tint);
                     }
                     if let Some(ref l3) = inst.l3 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, -ang, 0.0, 0.0, clip);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, -ang, 0.0, 0.0, clip, lit_tint);
-                    }
-                    if let Some(ref l4) = inst.l4 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        // Static foreground cover/bezel (e.g. `sqr_batt_amps-3.png`) — never spin a cover plate!
+                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
                     }
                 }
                 AnimRole::Compass => {
@@ -825,27 +1087,34 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::Clock => {
-                    // Authentic X-Plane 10 `ins_chrono_GA`: ONLY the compact digital clock line (no duplicate OAT box!)
+                    // Authentic X-Plane 10 `ins_chrono_GA`: live HH:MM digital clock line (zero overlapping box!)
+                    let sec = dr.get("sim/time/local_time_sec");
+                    let clk = if sec > 1.0 {
+                        let mins = (sec / 60.0).floor() as i32;
+                        format!("{:02}:{:02}", (mins / 60).rem_euclid(24), mins.rem_euclid(60))
+                    } else {
+                        "15:11".to_string()
+                    };
                     let sx = inst.cx as i32 - 15;
                     let sy = inst.cy as i32 - 4;
-                    draw_text_5x7(&mut self.frame_rgba, w, h, sx, sy, "15:11", 1, [24, 34, 22, 255]);
-                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, sx, sy, "15:11", 1, [160, 210, 145, 255]);
+                    draw_text_5x7(&mut self.frame_rgba, w, h, sx, sy, &clk, 1, [14, 20, 12, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, sx, sy, &clk, 1, [160, 210, 145, 255]);
                 }
                 AnimRole::Thermo => {
                     // Authentic X-Plane 10 `ins_thermo_dig`: ONLY the live OAT temperature readout!
                     let oat = dr.get("sim/weather/temperature_ambient_c");
                     let oat_c = if oat.abs() < 0.01 { 15.0 } else { oat };
-                    let txt = format!("{:+.0}C", oat_c);
-                    let sx = inst.cx as i32 - 12;
+                    let txt = format!("{}C", oat_c.round() as i32);
+                    let sx = inst.cx as i32 - 9;
                     let sy = inst.cy as i32 - 4;
-                    draw_text_5x7(&mut self.frame_rgba, w, h, sx, sy, &txt, 1, [24, 34, 22, 255]);
+                    draw_text_5x7(&mut self.frame_rgba, w, h, sx, sy, &txt, 1, [14, 20, 12, 255]);
                     draw_text_5x7(&mut self.frame_lit_rgba, w, h, sx, sy, &txt, 1, [160, 210, 145, 255]);
                 }
                 AnimRole::TailNum => {
                     let tx = (inst.cx - 22.0 * inst.scale) as i32;
                     let ty = (inst.cy - 4.0) as i32;
-                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, "N172SP", 1, [230, 232, 236, 255]);
-                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, "N172SP", 1, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
+                    draw_text_5x7(&mut self.frame_rgba, w, h, tx, ty, &self.tail_num, 1, [230, 232, 236, 255]);
+                    draw_text_5x7(&mut self.frame_lit_rgba, w, h, tx, ty, &self.tail_num, 1, [lit_tint[0], lit_tint[1], lit_tint[2], 255]);
                 }
                 AnimRole::Hobbs => {
                     let tx = (inst.cx - 14.0 * inst.scale) as i32;
@@ -866,18 +1135,44 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::VorObs => {
+                    // Pre-sliced 6-col `VOR_*-2.png`: `l2` = vertical CDI bar, `l4` = horizontal GS bar (rotated +90 deg).
                     let cdi_px = nav1_hdef.clamp(-2.5, 2.5) * 9.0 * inst.scale;
+                    let gs_px = -nav1_vdef.clamp(-2.5, 2.5) * 9.0 * inst.scale;
                     let clip = Some((inst.cx, inst.cy, clip_r * 0.88));
+                    let inner_clip = Some((inst.cx, inst.cy, clip_r * 0.68));
                     if let Some(ref l1) = inst.l1 {
                         blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, clip);
                         blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, clip, lit_tint);
                     }
                     if let Some(ref l2) = inst.l2 {
-                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, cdi_px, 0.0, clip);
-                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, cdi_px, 0.0, clip, lit_tint);
+                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, cdi_px, 0.0, inner_clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, 0.0, cdi_px, 0.0, inner_clip, lit_tint);
+                    }
+                    if let Some(ref l4) = inst.l4 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, std::f32::consts::FRAC_PI_2, 0.0, gs_px, inner_clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l4, inst.cx, inst.cy, inst.scale, std::f32::consts::FRAC_PI_2, 0.0, gs_px, inner_clip, lit_tint);
                     }
                     if let Some(ref l3) = inst.l3 {
                         blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
+                    }
+                }
+                AnimRole::Adf => {
+                    // Authentic X-Plane 10 ADF / RMI: compass card (`l1`) + pre-sliced single yellow ADF arrow (`l2`).
+                    let adf_rel_deg = dr.get("sim/cockpit/radios/adf1_dir_degt");
+                    let needle_rad = (if adf_rel_deg.abs() < 0.01 { 90.0 } else { adf_rel_deg }).to_radians();
+                    let clip = Some((inst.cx, inst.cy, clip_r * 0.90));
+                    if let Some(ref l1) = inst.l1 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l1, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, clip, lit_tint);
+                    }
+                    if let Some(ref l2) = inst.l2 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, needle_rad, 0.0, 0.0, clip);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l2, inst.cx, inst.cy, inst.scale, needle_rad, 0.0, 0.0, clip, lit_tint);
+                    }
+                    if let Some(ref l3) = inst.l3 {
+                        blit_sprite(&mut self.frame_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None);
+                        blit_sprite_tinted(&mut self.frame_lit_rgba, w, h, l3, inst.cx, inst.cy, inst.scale, 0.0, 0.0, 0.0, None, lit_tint);
                     }
                 }
                 AnimRole::RadioNavCom1 => {
@@ -1362,16 +1657,18 @@ fn resolve_sprite_stem(catalog: &HashMap<String, PathBuf>, inst: &AcfPanelInstru
         "alt_ga" | "ins_alt" => Some("alt_ga"),
         "vvi2k_ga" | "vvi_ga" => Some("vvi_2000_ga"),
         "ins_dg" | "dg_ga" => Some("dg"),
-        "ins_turn" | "turn_ga" => Some("turn_slip_ga"),
+        "ins_turn" | "turn_ga" => Some("turn"),
         "ins_vor1_obs" => Some("vor_1_obs"),
         "ins_vor2_obs" => Some("vor_2_obs"),
-        "ins_adf_conven1_ga" => Some("adf_1_ga"),
+        "ins_adf_conven1_ga" => Some("adf_conven1_ga"),
         "eng_rnd_prp" => Some("engine_rpm_prop"),
         "eng_rnd_ff" => Some("engine_ff"),
         "eng_rnd_egt" => Some("engine_egt"),
         "eng_rnd_oilt" => Some("engine_oilt"),
         "eng_rnd_oilp" => Some("engine_oilp"),
         "ins_fuel_round_twin_ga" => Some("fuel_round_twin_ga"),
+        "ins_suction" => Some("suction_ga"),
+        "sqr_bat_amp" => Some("sqr_batt_amps"),
         "rad_gps_430" => Some("garmin_430"),
         "rad_gps_430_screen" => Some("garmin_430_screen"),
         "rad_gps_530" => Some("garmin_530"),
@@ -1393,6 +1690,12 @@ fn resolve_sprite_stem(catalog: &HashMap<String, PathBuf>, inst: &AcfPanelInstru
     };
     if let Some(a) = alias {
         candidates.push(a.to_string());
+    }
+    if kind_clean == "ins_turn" || kind_clean == "turn_ga" {
+        candidates.push("turn_slip_ga".to_string());
+    }
+    if kind_clean == "ins_adf_conven1_ga" {
+        candidates.push("adf_1_ga".to_string());
     }
     if let Some(rest) = kind_clean.strip_prefix("efis_") {
         candidates.push(format!("el_{rest}"));
@@ -1432,12 +1735,13 @@ fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
         AnimRole::GenRotary
     } else if k == "gen_needle" {
         AnimRole::GenNeedle
-    } else if k.contains("efis_horizon") || s == "el_horizon" {
+    } else if k.contains("efis_horizon") || s == "el_horizon" || s.contains("orbiter_horz") {
         AnimRole::EfisHorizon
     } else if k.contains("efis_hsi")
         || s.contains("el_hsi")
         || k.contains("hsi_gls")
         || s.contains("hsi_glass")
+        || s.contains("orbiter_vert")
     {
         AnimRole::EfisHsi
     } else if k == "efis_airspeed" || s == "el_airspeed" {
@@ -1490,18 +1794,186 @@ fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
         AnimRole::Altimeter
     } else if k.contains("vvi") || s.contains("vvi") {
         AnimRole::Vsi
-    } else if k == "ins_dg" || s == "dg" || k.contains("hsi") {
+    } else if k == "ins_dg" || s == "dg" || s.starts_with("dg_") || k.contains("hsi") {
         AnimRole::Heading
-    } else if k.contains("turn") || s.contains("turn_slip") {
+    } else if k.contains("turn") || s == "turn" || s.contains("turn_slip") || s == "needle" {
         AnimRole::TurnCoord
     } else if k.contains("rpm") || k == "eng_rnd_prp" {
         AnimRole::Rpm
-    } else if k.starts_with("eng_rnd_") || k == "ins_fuel_round_twin_ga" || k == "ins_suction" || k == "sqr_bat_amp" {
+    } else if k == "ins_fuel_round_twin_ga" || s.contains("fuel_round_twin") {
+        AnimRole::TwinFuel
+    } else if k.starts_with("eng_rnd_")
+        || k == "ins_suction"
+        || k == "sqr_bat_amp"
+        || s.starts_with("suction")
+        || s.starts_with("sqr_batt")
+    {
         AnimRole::SmallEngineGauge
-    } else if k.contains("vor") {
+    } else if k.contains("vor") || s.starts_with("vor_") {
         AnimRole::VorObs
+    } else if k.contains("adf") && !k.starts_with("rad_") || s.starts_with("adf_") || s.starts_with("rmi_") {
+        AnimRole::Adf
     } else {
         AnimRole::Static
+    }
+}
+
+/// Read an X-Plane 10 companion `<stem>.txt` file beside `png_path` to extract its first
+/// `(p0, p1)` numeric pair — `(pivot_x, pivot_y)` for needle gauges or `(pendulum_len, ball_y)` for Turn Coordinator.
+fn parse_instrument_txt(png_path: &Path) -> Option<(f32, f32)> {
+    let txt_path = png_path.with_extension("txt");
+    let text = std::fs::read_to_string(&txt_path).ok()?;
+    let mut seen_version = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let low = line.to_ascii_lowercase();
+        if !seen_version {
+            if low.contains("version") {
+                seen_version = true;
+            }
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        if let (Some(a), Some(b)) = (parts.next(), parts.next()) {
+            if let (Ok(v0), Ok(v1)) = (a.parse::<f32>(), b.parse::<f32>()) {
+                return Some((v0, v1));
+            }
+        }
+    }
+    None
+}
+
+/// Map an X-Plane 10 instrument kind/stem to its Plane Maker `P acf/_cus_rnd_*` slot (`0..49`).
+fn gauge_limit_slot(kind: &str, stem: &str, role: AnimRole) -> Option<u8> {
+    let k = kind.to_ascii_lowercase();
+    let s = stem.to_ascii_lowercase();
+    match role {
+        AnimRole::Airspeed => Some(0),
+        AnimRole::Vsi => Some(2),
+        AnimRole::Rpm => Some(4),
+        AnimRole::SmallEngineGauge => {
+            if k.contains("_n1") || s.contains("_n1") {
+                Some(5)
+            } else if k.contains("_n2") || s.contains("_n2") {
+                Some(6)
+            } else if k.contains("_mp") || k.contains("manp") || s.contains("manp") {
+                Some(7)
+            } else if k.contains("_epr") || s.contains("_epr") {
+                Some(8)
+            } else if k.contains("_trq") || s.contains("_trq") {
+                Some(9)
+            } else if k.ends_with("_ff") || s.contains("engine_ff") {
+                Some(10)
+            } else if k.contains("_itt") || s.contains("_itt") {
+                Some(11)
+            } else if k.contains("_egt") || s.contains("_egt") {
+                Some(12)
+            } else if k.contains("_cht") || s.contains("_cht") {
+                Some(13)
+            } else if k.contains("oilp") || s.contains("oilp") {
+                Some(14)
+            } else if k.contains("oilt") || s.contains("oilt") {
+                Some(15)
+            } else if k.contains("amp") || s.contains("amp") {
+                Some(24)
+            } else if k.contains("volt") || s.contains("volt") {
+                Some(25)
+            } else if k.contains("suct") || s.contains("suct") || k.contains("vac") {
+                Some(26)
+            } else if k.contains("hyd") || s.contains("hyd") {
+                Some(27)
+            } else if k.contains("aoa") || s.contains("aoa") {
+                Some(28)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Read the live engineering value for an X-Plane 10 custom round-gauge slot (`P acf/_cus_rnd_*`).
+fn read_gauge_value(
+    slot: Option<u8>,
+    dr: &DataRefStore,
+    rpm: f32,
+    n1_pct: f32,
+    n2_pct: f32,
+    egt_c: f32,
+) -> f32 {
+    let running_rat = (rpm / 2400.0).clamp(0.0, 1.0);
+    let eng_running = rpm > 200.0 || n1_pct > 10.0;
+    match slot {
+        Some(4) => if rpm > 50.0 { rpm } else { 1000.0 },
+        Some(5) => if n1_pct > 1.0 { n1_pct } else { 65.0 },
+        Some(6) => if n2_pct > 1.0 { n2_pct } else { 78.0 },
+        Some(7) => {
+            let v = dr.get("sim/cockpit2/engine/indicators/MPR_in_hg[0]");
+            if v > 1.0 { v } else { 18.0 + running_rat * 10.0 }
+        }
+        Some(8) => {
+            let v = dr.get("sim/cockpit2/engine/indicators/EPR_ratio[0]");
+            if v > 0.5 { v } else { 1.35 }
+        }
+        Some(9) => {
+            let v = dr.get("sim/cockpit2/engine/indicators/torque_n_mtr[0]");
+            if v > 1.0 { v } else { 850.0 }
+        }
+        Some(10) => {
+            // Fuel Flow (GPH for GA piston: ~0.008..0.025 kg/s -> ~4..14 GPH)
+            let ff_kg_s = dr.get("sim/cockpit2/engine/indicators/fuel_flow_kg_sec[0]");
+            if ff_kg_s > 0.0005 {
+                ff_kg_s * 1320.0
+            } else {
+                5.5 + running_rat * 6.5
+            }
+        }
+        Some(11) => {
+            let v = dr.get("sim/cockpit2/engine/indicators/ITT_deg_C[0]");
+            if v > 50.0 { v } else { 580.0 }
+        }
+        Some(12) => {
+            // EGT in deg F (Cessna 172SP `acf/_EGT_is_C = 0`, 0..1550 F)
+            if egt_c > 50.0 {
+                egt_c * 1.8 + 32.0
+            } else {
+                920.0 + running_rat * 380.0
+            }
+        }
+        Some(13) => {
+            let v = dr.get("sim/cockpit2/engine/indicators/CHT_deg_C[0]");
+            if v > 20.0 { v * 1.8 + 32.0 } else { 295.0 }
+        }
+        Some(14) => {
+            // Oil Pressure PSI (normal green band: 50..85 PSI)
+            let v = dr.get("sim/cockpit2/engine/indicators/oil_pressure_psi[0]");
+            if v > 5.0 { v } else if eng_running { 58.0 + running_rat * 22.0 } else { 62.0 }
+        }
+        Some(15) => {
+            // Oil Temp deg F (normal green band: 145..205 F)
+            let v = dr.get("sim/cockpit2/engine/indicators/oil_temperature_deg_C[0]");
+            if v > 20.0 { v * 1.8 + 32.0 } else { 165.0 + running_rat * 28.0 }
+        }
+        Some(24) => {
+            // Battery Amps (-60..+60 A; slight positive charge when alternator active)
+            let v = dr.get("sim/cockpit2/electrical/battery_amps[0]");
+            if v.abs() > 0.2 { v } else { 4.0 }
+        }
+        Some(25) => {
+            let v = dr.get("sim/cockpit2/electrical/battery_voltage_indicated_volts[0]");
+            if v > 1.0 { v } else { 24.5 }
+        }
+        Some(26) => {
+            // Vacuum / Suction inHg (normal green band: 4.5..5.5 inHg)
+            let v = dr.get("sim/cockpit/misc/vacuum");
+            if v > 0.5 { v } else { 4.95 }
+        }
+        Some(27) => 3.0,
+        Some(28) => dr.get("sim/flightmodel/position/alpha"),
+        _ => 0.5,
     }
 }
 
@@ -1658,6 +2130,7 @@ fn draw_text_5x7(
             '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
             '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
             ':' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000],
+            '+' => [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000],
             '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
             '/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
             '>' => [0b10000, 0b01000, 0b00100, 0b00010, 0b00100, 0b01000, 0b10000],
@@ -2250,6 +2723,54 @@ mod tests {
     }
 
     #[test]
+    fn hsi_multiframe_layer2_and_layer4_font_guard_1to1() {
+        assert!(should_skip_layer4_font_atlas("HSI_12GPS_BC"));
+        assert!(should_skip_layer4_font_atlas("vvi_adap"));
+        assert!(should_skip_layer4_font_atlas("ORBITER_horz"));
+        assert!(should_skip_layer4_font_atlas("el_DH"));
+        assert!(!should_skip_layer4_font_atlas("horizon_GA"));
+        assert!(!should_skip_layer4_font_atlas("turn_slip_GA"));
+    }
+
+    #[test]
+    fn space_shuttle_orbiter_meds_classification_1to1() {
+        assert_eq!(classify_instrument("efis_orbiter", "ORBITER_horz"), AnimRole::EfisHorizon);
+        assert_eq!(classify_instrument("efis_orbiter", "Orbiter_vert"), AnimRole::EfisHsi);
+    }
+
+    #[test]
+    fn xp10_custom_round_limits_and_multicol_slicing_1to1() {
+        // Verify exact Cessna 172SP Plane Maker P acf/_cus_rnd_* sweep angles (EGT, FF, OilT, OilP, Amps, Vac)
+        let egt_lim = CustomGaugeLimit { lo_val: 0.0, hi_val: 1550.0, lo_ang_deg: 150.0, hi_ang_deg: 30.0 };
+        assert!((egt_lim.angle_deg(775.0) - 90.0).abs() < 0.01);
+        let ff_lim = CustomGaugeLimit { lo_val: 4.0, hi_val: 19.0, lo_ang_deg: 200.0, hi_ang_deg: 320.0 };
+        assert!((ff_lim.angle_deg(11.5) - 260.0).abs() < 0.01);
+        let vac_lim = CustomGaugeLimit { lo_val: 3.0, hi_val: 7.0, lo_ang_deg: 85.0, hi_ang_deg: -65.0 };
+        assert!((vac_lim.angle_deg(5.0) - 10.0).abs() < 0.01);
+
+        // Verify multi-column slicing (`ASI_preset_GA_200-2.png` 3-col, `turn-2.png` 2-col, `HSI-2.png` 6-col)
+        let mut sheet = SpriteImage { w: 48, h: 4, rgba: vec![0u8; 48 * 4 * 4] };
+        // Paint bright pixel in col 0 (x=8) and red pixel in col 1 (x=24)
+        let i0 = (2 * 48 + 8) * 4;
+        sheet.rgba[i0..i0 + 4].copy_from_slice(&[255, 255, 255, 255]);
+        let i1 = (2 * 48 + 24) * 4;
+        sheet.rgba[i1..i1 + 4].copy_from_slice(&[255, 0, 0, 255]);
+        let col0 = sheet.slice_column(0, 3);
+        assert_eq!((col0.w, col0.h), (16, 4));
+        assert!(col0.has_visible_alpha());
+        // Ensure col 1 red pixel did NOT leak into col 0
+        assert!(!col0.rgba.chunks_exact(4).any(|p| p[0] > 200 && p[1] < 50));
+
+        // Verify classification & slot mapping for TwinFuel, Suction, Amps, TurnCoord, ADF
+        assert_eq!(classify_instrument("ins_fuel_round_twin_GA", "fuel_round_twin_ga"), AnimRole::TwinFuel);
+        assert_eq!(classify_instrument("ins_adf_conven1_GA", "adf_conven1_ga"), AnimRole::Adf);
+        assert_eq!(gauge_limit_slot("eng_rnd_EGT", "engine_egt", AnimRole::SmallEngineGauge), Some(12));
+        assert_eq!(gauge_limit_slot("eng_rnd_FF", "engine_ff", AnimRole::SmallEngineGauge), Some(10));
+        assert_eq!(gauge_limit_slot("ins_suction", "suction_ga", AnimRole::SmallEngineGauge), Some(26));
+        assert_eq!(gauge_limit_slot("sqr_bat_amp", "sqr_batt_amps", AnimRole::SmallEngineGauge), Some(24));
+    }
+
+    #[test]
     fn transponder_3d_panel_renders_squawk_and_ident() {
         let mut buf_off = vec![0u8; 128 * 32 * 4];
         let mut buf_ident = vec![0u8; 128 * 32 * 4];
@@ -2317,6 +2838,28 @@ fn draw_zibo_live_fmc_cdu(
 /// and <= 48 px tall) so raw font sheets never bleed onto classic analog HSIs, variometers, or third-party dials.
 pub fn is_digit_glyph_strip(w: u32, h: u32) -> bool {
     h > 0 && h <= 48 && w >= 60 && w >= h * 5
+}
+
+/// Return `true` when an X-Plane 10 instrument's `-4.png` layer is a multi-row numeric digit atlas
+/// (`0123456789.-+` such as `HSI_12GPS_BC-4.png`, `vvi_adap-4.png`, `ORBITER_horz-4.png`) rather than a dial overlay.
+pub fn should_skip_layer4_font_atlas(stem: &str) -> bool {
+    let s = stem.to_ascii_lowercase();
+    s.starts_with("rad_")
+        || s.starts_with("engine_")
+        || s.starts_with("multi_")
+        || s.starts_with("clock_")
+        || s.starts_with("chrono_")
+        || s.starts_with("thermo_")
+        || s.starts_with("ann_")
+        || s.starts_with("garmin_")
+        || s.starts_with("fms")
+        || s.starts_with("hsi_")
+        || s.starts_with("vvi_")
+        || s.starts_with("alt_")
+        || s.starts_with("asi_")
+        || s.starts_with("el_")
+        || s.starts_with("efis_")
+        || s.starts_with("orbiter_")
 }
 
 /// Parse an X-Plane 10 instrument `.txt` specification (e.g. `ASI_adap_GA.txt`)

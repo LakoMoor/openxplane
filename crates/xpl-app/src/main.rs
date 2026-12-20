@@ -204,6 +204,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v114: Option<PathBuf>,
 
+    /// Render the v11.6.0 1:1 Cessna 172SP Gauges (P acf/_cus_rnd_*, Multi-Col -2.png, Turn Coord, Twin Fuel) + Crystal-Clean F-4 / P.180 / ASK-21 Cockpits
+    #[arg(long)]
+    capture_showcase_v116: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -15006,6 +15010,253 @@ fn capture_showcase_v114(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// v11.6.0 Showcase: 1:1 X-Plane 10 Mechanical Dial & Multi-Column Sprite Engine
+/// (`P acf/_cus_rnd_*` sweep limits, `.txt` needle pivot & Turn Coordinator pendulum, multi-col `-2.png`
+/// slicing for ASI/Horizon/Altimeter/VSI/TurnCoord/HSI/VOR/ADF/TwinFuel, and `-4.png` font-atlas guard)
+/// verified on Cessna 172SP, F-4 Phantom II, Piaggio P.180 Avanti II Ferrari Team, and Schleicher ASK-21.
+fn capture_showcase_v116(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v116 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v11.6 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v116"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 32_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, vsi: f32, slip: f32, rpm: f32| {
+        let mut dr = DataRefStore::new();
+        let ctrl = FlightControls {
+            throttle: 0.72,
+            prop_ratio: 1.0,
+            mixture: 0.90,
+            gear_down: false,
+            ..FlightControls::default()
+        };
+        ctrl.publish_cockpit_actuators(&mut dr);
+        dr.set("sim/graphics/view/view_is_external", 0.0);
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/vvi_fpm_pilot", vsi);
+        dr.set("sim/cockpit2/gauges/indicators/slip_deg", slip);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/cockpit2/autopilot/heading_dial_deg_mag_pilot", (hdg + 25.0).rem_euclid(360.0));
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/flightmodel/engine/POINT_tacrad[0]", rpm * std::f32::consts::TAU / 60.0);
+        dr.set("sim/cockpit2/fuel/fuel_quantity[0]", 54.0);
+        dr.set("sim/cockpit2/fuel/fuel_quantity[1]", 54.0);
+        dr.set("sim/weather/temperature_ambient_c", 15.0);
+        dr.set("sim/time/local_time_sec", 15.0 * 3600.0 + 11.0 * 60.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/cockpit/radios/com1_freq_hz", 11990.0);
+        dr.set("sim/cockpit/radios/nav1_freq_hz", 11680.0);
+        dr.set("sim/cockpit/radios/transponder_code", 1200.0);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1100.0, 420.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.08) * Quat::from_rotation_x(0.03);
+    let mut gif_frames: Vec<Vec<u8>> = Vec::with_capacity(24);
+
+    // 1. gfx_v116_c172_gauges_1to1_closeup.png (Cessna 172SP left cluster + Standard Six 1:1 close-up!)
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    if c172_path.is_file() {
+        if let Ok(c172_acf) = AcfAircraft::from_file(&c172_path) {
+            let eye = c172_acf.pilot_eye_m - c172_acf.cg_m;
+            let dir = c172_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c172_acf, &dir);
+            // Close-up framing the exact left cluster (Davtron OAT/Clock, Fuel, EGT/FF, Oil T/P, Vac/Amp) + Standard Six!
+            let cam_c = ac_p + ac_r * (eye + Vec3::new(-0.06, -0.06, -0.22));
+            let tgt_c = ac_p + ac_r * (eye + Vec3::new(-0.02, -0.20, -0.95));
+            let dr_c = make_dr(165.0, 102.0, 2450.0, 2.5, -12.0, 450.0, 1.8, 2350.0);
+            renderer
+                .render_to_png(
+                    cam_c,
+                    tgt_c,
+                    ac_p,
+                    ac_r,
+                    &dr_c,
+                    15.2,
+                    &[],
+                    &out_dir.join("gfx_v116_c172_gauges_1to1_closeup.png"),
+                )
+                .expect("save gfx_v116_c172_gauges_1to1_closeup.png");
+            log::info!("Saved gfx_v116_c172_gauges_1to1_closeup.png");
+
+            // First 12 frames of GIF: live banking Cessna 172SP gauges (Turn Coord airplane + ball, Horizon, ASI, Alt, VSI, DG, Engine needles)
+            for f in 0..12 {
+                let t = f as f32 / 11.0;
+                let roll = -22.0 + 44.0 * (t * std::f32::consts::PI).sin();
+                let slip = -4.5 + 9.0 * (t * std::f32::consts::PI).sin();
+                let hdg = (155.0 + t * 35.0).rem_euclid(360.0);
+                let ias = 82.0 + t * 38.0;
+                let alt = 2200.0 + t * 550.0;
+                let vsi = -400.0 + t * 1100.0;
+                let r_f = Quat::from_rotation_y(0.42 - t * 0.14)
+                    * Quat::from_rotation_z((roll * 0.4).to_radians())
+                    * Quat::from_rotation_x(0.03);
+                let cf = ac_p + r_f * (eye + Vec3::new(-0.04, -0.05, -0.18));
+                let tf = ac_p + r_f * (eye + Vec3::new(0.02, -0.20, -0.95));
+                let dr_f = make_dr(hdg, ias, alt, 2.5 + t * 4.0, roll, vsi, slip, 2100.0 + t * 400.0);
+                let rgba = renderer
+                    .render_to_rgba(cf, tf, ac_p, r_f, &dr_f, 15.2, &[])
+                    .expect("render c172 gif frame");
+                gif_frames.push(rgba);
+            }
+        }
+    }
+
+    // 2. gfx_v116_f4_phantom_crystal_clean_hsi.png (F-4 Phantom II clean mechanical HSI + 12 GIF frames)
+    let f4_path = app
+        .xplane_dir
+        .join("Aircraft/Fighters/F-4 Phantom/F-4.acf");
+    if f4_path.is_file() {
+        if let Ok(f4_acf) = AcfAircraft::from_file(&f4_path) {
+            let eye = f4_acf.pilot_eye_m - f4_acf.cg_m;
+            let dir = f4_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&f4_acf, &dir);
+            let cam_f4 = ac_p + ac_r * (eye + Vec3::new(0.0, -0.06, -0.04));
+            let tgt_f4 = ac_p + ac_r * (eye + Vec3::new(0.0, -0.34, -0.95));
+            let dr_f4 = make_dr(205.0, 340.0, 4800.0, 4.0, -14.0, 800.0, 0.5, 2500.0);
+            renderer
+                .render_to_png(
+                    cam_f4,
+                    tgt_f4,
+                    ac_p,
+                    ac_r,
+                    &dr_f4,
+                    15.2,
+                    &[],
+                    &out_dir.join("gfx_v116_f4_phantom_crystal_clean_hsi.png"),
+                )
+                .expect("save gfx_v116_f4_phantom_crystal_clean_hsi.png");
+            log::info!("Saved gfx_v116_f4_phantom_crystal_clean_hsi.png");
+
+            for f in 0..12 {
+                let t = f as f32 / 11.0;
+                let roll = -20.0 + 40.0 * (t * std::f32::consts::PI).sin();
+                let hdg = (190.0 + t * 50.0).rem_euclid(360.0);
+                let r_f = Quat::from_rotation_y(0.42 - t * 0.16)
+                    * Quat::from_rotation_z((roll * 0.45).to_radians())
+                    * Quat::from_rotation_x(0.04);
+                let cf = ac_p + r_f * (eye + Vec3::new(0.0, -0.06, -0.04));
+                let tf = ac_p + r_f * (eye + Vec3::new(0.0, -0.34, -0.95));
+                let dr_f = make_dr(hdg, 320.0 + t * 60.0, 4500.0 + t * 800.0, 4.0, roll, 600.0, 0.0, 2600.0);
+                let rgba = renderer
+                    .render_to_rgba(cf, tf, ac_p, r_f, &dr_f, 15.2, &[])
+                    .expect("render f4 gif frame");
+                gif_frames.push(rgba);
+            }
+        }
+    }
+
+    if !gif_frames.is_empty() {
+        save_animated_gif(
+            &gif_frames,
+            1600,
+            900,
+            720,
+            405,
+            115,
+            &out_dir.join("ui_v116_c172_and_f4_gauges_live_bank.gif"),
+        )
+        .expect("save ui_v116_c172_and_f4_gauges_live_bank.gif");
+        log::info!(
+            "Saved ui_v116_c172_and_f4_gauges_live_bank.gif ({} frames)",
+            gif_frames.len()
+        );
+    }
+
+    // 3. gfx_v116_p180_avanti_clean_hsi_cockpit.png (P.180 Avanti II Ferrari Team clean HSI)
+    let p180_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/P180 Avanti Ferrari Team/avanti.acf");
+    if p180_path.is_file() {
+        if let Ok(p180_acf) = AcfAircraft::from_file(&p180_path) {
+            let eye = p180_acf.pilot_eye_m - p180_acf.cg_m;
+            let dir = p180_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&p180_acf, &dir);
+            let cam_p = ac_p + ac_r * (eye + Vec3::new(0.18, -0.04, 0.10));
+            let tgt_p = ac_p + ac_r * (eye + Vec3::new(0.24, -0.26, -1.10));
+            let dr_p = make_dr(208.0, 265.0, 8500.0, 2.5, -8.0, 500.0, 0.0, 2000.0);
+            renderer
+                .render_to_png(
+                    cam_p,
+                    tgt_p,
+                    ac_p,
+                    ac_r,
+                    &dr_p,
+                    15.2,
+                    &[],
+                    &out_dir.join("gfx_v116_p180_avanti_clean_hsi_cockpit.png"),
+                )
+                .expect("save gfx_v116_p180_avanti_clean_hsi_cockpit.png");
+            log::info!("Saved gfx_v116_p180_avanti_clean_hsi_cockpit.png");
+        }
+    }
+
+    // 4. gfx_v116_ask21_clean_vario_cockpit.png (ASK-21 Glider clean vvi_adap variometer)
+    let ask_path = app.xplane_dir.join("Aircraft/Gliders/ASK21/ASK21.acf");
+    if ask_path.is_file() {
+        if let Ok(ask_acf) = AcfAircraft::from_file(&ask_path) {
+            let eye = ask_acf.pilot_eye_m - ask_acf.cg_m;
+            let dir = ask_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&ask_acf, &dir);
+            let cam_a = ac_p + ac_r * (eye + Vec3::new(0.0, -0.02, 0.14));
+            let tgt_a = ac_p + ac_r * (eye + Vec3::new(0.0, -0.28, -1.00));
+            let dr_a = make_dr(165.0, 58.0, 3200.0, 1.5, -10.0, 320.0, 0.8, 0.0);
+            renderer
+                .render_to_png(
+                    cam_a,
+                    tgt_a,
+                    ac_p,
+                    ac_r,
+                    &dr_a,
+                    15.2,
+                    &[],
+                    &out_dir.join("gfx_v116_ask21_clean_vario_cockpit.png"),
+                )
+                .expect("save gfx_v116_ask21_clean_vario_cockpit.png");
+            log::info!("Saved gfx_v116_ask21_clean_vario_cockpit.png");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -15046,7 +15297,12 @@ fn main() {
     let showcase_v110_dir = cli.capture_showcase_v110.clone();
     let showcase_v112_dir = cli.capture_showcase_v112.clone();
     let showcase_v114_dir = cli.capture_showcase_v114.clone();
+    let showcase_v116_dir = cli.capture_showcase_v116.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v116_dir {
+        capture_showcase_v116(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v114_dir {
         capture_showcase_v114(app, &dir);
         return;

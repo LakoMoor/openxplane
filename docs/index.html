@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v11.4.0 &middot; RUST &middot; WGPU &middot; 172/172 TESTS PASSING</div>
+          <div class="pill">v11.6.0 &middot; RUST &middot; WGPU &middot; 175/175 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,41 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v116_c172_gauges_1to1_closeup.png" alt="Cessna 172SP 1:1 3D cockpit gauges close-up showing Davtron OAT/Clock, Twin Fuel, EGT/FF, Oil T/P, Vac/Amp, Turn Coordinator, Airspeed, Horizon, Altimeter, DG, VSI, VOR1/2 and ADF" data-lightbox="1:1 Cessna 172SP Gauges (v11.6.0) — Driven directly by P acf/_cus_rnd_* sweep limits, .txt pivot/pendulum metadata, and multi-column -2.png slicing for every Standard Six, VOR/ADF, Twin Fuel & engine dial." />
+            <figcaption>
+              <strong>1:1 Cessna 172SP Gauges (v11.6.0)</strong>
+              <span><code>P acf/_cus_rnd_*</code> limits, <code>.txt</code> pivots &amp; multi-col <code>-2.png</code> slicing.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v116_c172_and_f4_gauges_live_bank.gif" alt="24-frame animated GIF showing live banking 1:1 gauges on Cessna 172SP and F-4 Phantom II crystal-clean mechanical HSI" data-lightbox="Live Banking 1:1 Gauges: Cessna 172SP & F-4 Phantom II (24-frame Metal GPU capture) — Live horizontal Turn Coordinator + slip ball, Artificial Horizon, Airspeed, Altimeter, DG, and clean F-4 HSI." />
+            <figcaption>
+              <strong>1:1 Live Banking Gauges (GIF, v11.6.0)</strong>
+              <span>24-frame C172 Standard Six + engine dials &amp; clean F-4 Phantom II HSI.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v116_f4_phantom_crystal_clean_hsi.png" alt="McDonnell Douglas F-4 Phantom II 3D cockpit with crystal-clean mechanical HSI compass rose and course arrow with zero 0123456789 digit bleed" data-lightbox="F-4 Phantom II — Crystal-Clean Mechanical HSI (v11.6.0) — 6-column HSI-2.png slicer + universal -4.png font-atlas guard eliminating all 0123456789 digit bleeds." />
+            <figcaption>
+              <strong>F-4 Phantom II Clean HSI (v11.6.0)</strong>
+              <span>6-column <code>HSI-2.png</code> slicer + universal <code>-4.png</code> digit-atlas guard.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v116_p180_avanti_clean_hsi_cockpit.png" alt="Piaggio P.180 Avanti II Ferrari Team interior 3D cockpit with crystal-clean right-side HSI, Altimeters, RMI and engine gauges" data-lightbox="Piaggio P.180 Avanti II Ferrari Team — Clean HSI & Gauges (v11.6.0) — Clean HSI_12GPS_BC compass rose & green course pointer on avanti_COCKPIT_INN.obj." />
+            <figcaption>
+              <strong>P.180 Avanti II Clean HSI (v11.6.0)</strong>
+              <span>Clean <code>HSI_12GPS_BC</code>, Altimeters &amp; RMI on <code>avanti_COCKPIT_INN.obj</code>.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v116_ask21_clean_vario_cockpit.png" alt="Schleicher ASK-21 Glider 3D cockpit with crystal-clean vvi_adap variometer needle and zero digit bleed" data-lightbox="Schleicher ASK-21 — Clean Variometer (v11.6.0) — Universal -4.png font guard & 3-column VVI-2.png slicer on ASK21_cockpit_INN.obj." />
+            <figcaption>
+              <strong>ASK-21 Clean Variometer (v11.6.0)</strong>
+              <span>Universal <code>-4.png</code> guard &amp; 3-col <code>VVI-2.png</code> slicer on ASK-21.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/gfx_v114_space_shuttle_3d_cockpit.png" alt="NASA Space Shuttle Orbiter 3D MEDS glass flight deck with overhead RCS switches, dual HUD combiners, 9 MFDs and drag chute controls rendered directly from X-Plane 10 Orbiter_Cockpit.obj" data-lightbox="Space Shuttle Orbiter — 3D MEDS Cockpit (v11.4.0) — Zero per-aircraft hardcoding: NASA Orbiter_Cockpit.obj overhead RCS panels, HUD combiners, 9 MEDS displays & drag chute switches." />
             <figcaption>

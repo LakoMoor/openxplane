@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-172%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-175%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -35,15 +35,25 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
 
-| Space Shuttle Orbiter — 3D MEDS Cockpit (`v11.4.0`) | P.180 Avanti II Ferrari 3D Cockpit (GIF, `v11.4.0`) |
+| 1:1 Cessna 172SP Gauges — `P acf/_cus_rnd_*` & Multi-Col `-2.png` (`v11.6.0`) | Live Banking 1:1 Gauges: C172 & F-4 Phantom II (GIF, `v11.6.0`) |
 | :---: | :---: |
-| ![Space Shuttle Orbiter 3D Cockpit](docs/assets/screenshots/gfx_v114_space_shuttle_3d_cockpit.png) | ![P.180 Avanti II Live 3D Cockpit GIF](docs/assets/screenshots/ui_v114_p180_avanti_cockpit_live_flight.gif) |
-| *Zero hardcoding: `Orbiter_Cockpit.obj` MEDS flight deck, overhead RCS panels & HUD* | *24-frame Piaggio P.180 Avanti II Ferrari Team `avanti_COCKPIT_INN.obj` banking flight* |
+| ![1:1 Cessna 172SP Gauges Closeup](docs/assets/screenshots/gfx_v116_c172_gauges_1to1_closeup.png) | ![1:1 Live Banking Gauges GIF](docs/assets/screenshots/ui_v116_c172_and_f4_gauges_live_bank.gif) |
+| *1:1 Davtron OAT/Clock, Twin Fuel, EGT/FF, Oil T/P, Vac/Amp, Turn Coord (`turn-2.png` + `turn.txt`) & Standard Six* | *24-frame Metal GPU capture: live banking Turn Coordinator, Horizon, ASI, Altimeter, DG & clean F-4 HSI* |
 
-| 1:1 X-Plane 10 `Aircraft & Situations` (`v11.4.0`) | P.180 Avanti II Ferrari — True `INN` Cockpit (`v11.4.0`) |
+| F-4 Phantom II — Crystal-Clean Mechanical HSI (`v11.6.0`) | P.180 Avanti II Ferrari — Crystal-Clean HSI & Gauges (`v11.6.0`) |
 | :---: | :---: |
-| ![1:1 XP10 Aircraft & Situations](docs/assets/screenshots/ui_v114_xp10_aircraft_situations_1to1.png) | ![P.180 Avanti II Ferrari INN Cockpit](docs/assets/screenshots/gfx_v114_p180_avanti_ferrari_cockpit_inn.png) |
-| *All 9 iconic X-Plane 10 `Special Starts` + `Other Aircraft (AI)` + `Saved Situations`* | *True interior `avanti_COCKPIT_INN.obj` twin-turboprop flight deck with dual yokes & MCP* |
+| ![F-4 Phantom II Crystal-Clean HSI](docs/assets/screenshots/gfx_v116_f4_phantom_crystal_clean_hsi.png) | ![P.180 Avanti II Clean HSI Cockpit](docs/assets/screenshots/gfx_v116_p180_avanti_clean_hsi_cockpit.png) |
+| *6-column `HSI-2.png` slicer + universal `-4.png` digit-atlas guard — zero `0123456789` bleed* | *Clean right-side `HSI_12GPS_BC`, Altimeters, RMI & engine gauges on `avanti_COCKPIT_INN.obj`* |
+
+| Schleicher ASK-21 — Clean `vvi_adap` Variometer (`v11.6.0`) | Space Shuttle Orbiter — 3D MEDS Cockpit (`v11.4.0`) |
+| :---: | :---: |
+| ![ASK-21 Glider Clean Variometer](docs/assets/screenshots/gfx_v116_ask21_clean_vario_cockpit.png) | ![Space Shuttle Orbiter 3D Cockpit](docs/assets/screenshots/gfx_v114_space_shuttle_3d_cockpit.png) |
+| *Universal `-4.png` font guard & 3-col `VVI-2.png` slicer on `ASK21_cockpit_INN.obj`* | *Zero hardcoding: `Orbiter_Cockpit.obj` MEDS flight deck, overhead RCS panels & HUD* |
+
+| P.180 Avanti II Ferrari 3D Cockpit (GIF, `v11.4.0`) | 1:1 X-Plane 10 `Aircraft & Situations` (`v11.4.0`) |
+| :---: | :---: |
+| ![P.180 Avanti II Live 3D Cockpit GIF](docs/assets/screenshots/ui_v114_p180_avanti_cockpit_live_flight.gif) | ![1:1 XP10 Aircraft & Situations](docs/assets/screenshots/ui_v114_xp10_aircraft_situations_1to1.png) |
+| *24-frame Piaggio P.180 Avanti II Ferrari Team `avanti_COCKPIT_INN.obj` banking flight* | *All 9 iconic X-Plane 10 `Special Starts` + `Other Aircraft (AI)` + `Saved Situations`* |
 
 | 1:1 X-Plane 10 `Date & Time` Golden Hour Sunset (`v11.2.0`) | 1:1 `Date & Time` Day → Sunset → Night LIT (GIF, `v11.2.0`) |
 | :---: | :---: |

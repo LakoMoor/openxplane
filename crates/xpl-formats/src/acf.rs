@@ -169,6 +169,27 @@ pub struct AcfFuelTank {
     pub pos_m: Vec3,
 }
 
+/// Custom round-gauge sweep limits parsed from X-Plane 10 `.acf` (`P acf/_cus_rnd_*`).
+#[derive(Debug, Clone, Copy)]
+pub struct CustomGaugeLimit {
+    pub lo_val: f32,
+    pub hi_val: f32,
+    pub lo_ang_deg: f32,
+    pub hi_ang_deg: f32,
+}
+
+impl CustomGaugeLimit {
+    /// Linearly map a live gauge value into its exact Plane Maker needle angle (degrees CW).
+    pub fn angle_deg(&self, val: f32) -> f32 {
+        let span = self.hi_val - self.lo_val;
+        if span.abs() < 1e-6 {
+            return self.lo_ang_deg;
+        }
+        let t = ((val - self.lo_val) / span).clamp(0.0, 1.0);
+        self.lo_ang_deg + (self.hi_ang_deg - self.lo_ang_deg) * t
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AcfAircraft {
     pub version: u32,
@@ -205,6 +226,8 @@ pub struct AcfAircraft {
     pub attached_objs: Vec<AcfAttachedObj>,
     pub panel_instruments: Vec<AcfPanelInstrument>,
     pub panel_uses_3d_origin: bool,
+    /// Plane Maker custom round-gauge needle limits indexed by X-Plane 10 limit slot (`0..49`).
+    pub custom_round_limits: HashMap<u8, CustomGaugeLimit>,
     pub properties: HashMap<String, String>,
 }
 
@@ -494,6 +517,28 @@ impl AcfAircraft {
         }
         let panel_uses_3d_origin = panel_instruments.iter().any(|i| i.pos_y < -20.0);
 
+        // Extract X-Plane 10 Plane Maker custom round-gauge sweep limits (`P acf/_cus_rnd_*`).
+        let mut custom_round_limits = HashMap::new();
+        for idx in 0u8..50 {
+            if get_i32(&format!("acf/_cus_rnd_use/{idx}"), 0) != 0 {
+                let lo_val = get_f32(&format!("acf/_cus_rnd_lo_val/{idx}"), 0.0);
+                let hi_val = get_f32(&format!("acf/_cus_rnd_hi_val/{idx}"), 1.0);
+                let lo_ang_deg = get_f32(&format!("acf/_cus_rnd_lo_ang/{idx}"), -120.0);
+                let hi_ang_deg = get_f32(&format!("acf/_cus_rnd_hi_ang/{idx}"), 120.0);
+                if (hi_ang_deg - lo_ang_deg).abs() > 0.5 {
+                    custom_round_limits.insert(
+                        idx,
+                        CustomGaugeLimit {
+                            lo_val,
+                            hi_val,
+                            lo_ang_deg,
+                            hi_ang_deg,
+                        },
+                    );
+                }
+            }
+        }
+
         Ok(Self {
             version,
             name,
@@ -526,6 +571,7 @@ impl AcfAircraft {
             attached_objs,
             panel_instruments,
             panel_uses_3d_origin,
+            custom_round_limits,
             properties: props,
         })
     }

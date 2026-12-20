@@ -14,7 +14,7 @@ pub mod snd;
 
 pub use acf::{
     AcfAircraft, AcfAttachedObj, AcfEngineSpec, AcfError, AcfFuelTank, AcfGear, AcfPanelInstrument,
-    AcfWing, EngineKind, PanelShowCondition, PanelShowOp,
+    AcfWing, CustomGaugeLimit, EngineKind, PanelShowCondition, PanelShowOp,
 };
 pub use afl::{AflError, Airfoil, AirfoilSample};
 pub use apt_dat::{

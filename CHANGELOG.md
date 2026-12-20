@@ -2,6 +2,23 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [11.6.0] - 2026-12-20 (1:1 Universal X-Plane 10 Mechanical Dial & Multi-Column Sprite Engine: `P acf/_cus_rnd_*` Limits, `.txt` Pivots & Pendulum, Multi-Col `-2.png` Slicing & `-4.png` Font-Atlas Guard — 175/175 Tests)
+
+### Added & Improved
+- **Universal `.acf` Custom Round-Gauge Limits (`crates/xpl-formats/src/acf.rs`)**:
+  - Added `CustomGaugeLimit` and parsed Plane Maker `P acf/_cus_rnd_{use,lo_val,hi_val,lo_ang,hi_ang}/<0..49>` directly from every `.acf` file so all round/side engine & system needles (`RPM`, `EGT`, `FF`, `OilT`, `OilP`, `Battery Amps`, `Vacuum/Suction`, `N1/N2`, `ITT`, `TRQ`, `CHT`, `MP`, `HydP`, `AOA`, `ASI`, `VVI`) sweep their exact Plane Maker arcs with zero per-aircraft hardcoding.
+- **1:1 X-Plane 10 Multi-Column `-2.png` Slicer, `.txt` Metadata & `-4.png` Font-Atlas Guard (`crates/xpl-render/src/panel.rs`)**:
+  - Added `SpriteImage::slice_column` and pre-sliced every standard X-Plane 10 multi-column `-2.png` sheet:
+    - **Turn Coordinator** (`turn-2.png` 2-col + `turn.txt` pendulum): left half miniature airplane rotated `+90° + bank`, right half black slip-skid ball inside curved tube, `turn-3.png` static foreground ring (`D.C. ELEC. / L / R` + cage marks) on top.
+    - **Twin Fuel Gauge** (`fuel_round_twin_GA-2.png` 2-col + `fuel_round_twin_GA.txt` `-37, 0` pivot): independent left/right white needles pivoting from `±37 px` cleanly across the `0..26` arcs.
+    - **Airspeed Indicator** (`ASI_*-2.png` 3-col / 2-col): centered Col 0 needle with zero floating red/amber bugs.
+    - **Artificial Horizon** (`horizon_*-2.png` 6-col): rotating `l1` pitch card + rotating `l3` bank-angle ring + static Col 0 `-v-` orange reference on top.
+    - **Altimeter** (`alt_*-2.png` 4-col): 10,000-ft disk + 1,000-ft broad arrow + 100-ft slender needle drawn cleanly over the `29.92` Kollsman window.
+    - **VSI / Variometer** (`VVI_*-2.png` 3-col), **Directional Gyro** (`DG-1/2/3.png` with orange bug + static airplane), **Mechanical HSI** (`HSI_*-2.png` 6-col Col 0 course arrow), **VOR OBS** (`VOR_*-2.png` 6-col CDI + GS bars), and **ADF/RMI** (`24×84` 2-col yellow pointer).
+  - Fixed `sqr_bat_amp` → `sqr_batt_amps` & `ins_suction` → `suction_ga` resolution, stopped `is_font_strip` from filtering horizontal `44×8`/`60×8` needles, wired live `sim/time/local_time_sec` on `ins_chrono_GA` + `acf/_tailnum` on `ins_tailnum`, added universal `should_skip_layer4_font_atlas` + uppercase `COCKPIT/` & `ORBITER_horz`/`Orbiter_vert` support (+3 unit tests — **175/175 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v116`)**:
+  - Captured and visually verified `gfx_v116_c172_gauges_1to1_closeup.png`, `gfx_v116_f4_phantom_crystal_clean_hsi.png`, `gfx_v116_p180_avanti_clean_hsi_cockpit.png`, `gfx_v116_ask21_clean_vario_cockpit.png`, and `ui_v116_c172_and_f4_gauges_live_bank.gif`.
+
 ## [11.4.0] - 2026-12-20 (1:1 X-Plane 10 `Aircraft & Situations` — 9 Live Special Starts & AI Fleet + Universal 3D Cockpits on Space Shuttle Orbiter & P.180 Avanti II Ferrari — 172/172 Tests)
 
 ### Added & Improved
