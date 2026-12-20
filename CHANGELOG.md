@@ -2,6 +2,21 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [11.8.0] - 2026-12-20 (Exhaustive 1:1 X-Plane 10 Kind→Bitmap Resolver, Live EFIS MFD Map, Hi-Res 3× Garmin 430 Unit-1 Sync, 1:1 `Rendering Options` & `Ctrl+M` 3D Flight Model Force Vectors — 178/178 Tests)
+
+### Added & Improved
+- **Exhaustive 1:1 X-Plane 10 Instrument Kind→Bitmap Resolver, Live MFD Map & 3× Garmin 430 (`crates/xpl-render/src/panel.rs`)**:
+  - Added full Plane Maker kind→bitmap aliases & naming rules: `rad_transponder_*` → `transponder_*`, `EFIS_{hdg,alt,spd,vvi}_disp` → `efis_disp_*`, `EFIS_map_s_*` → `map_s_*`, `horiz_gls_*` → `horizon_glass_*`, `horiz_{elec,vac}_flag*` / `horiz_small*` → `horizon_*`, `ins_HSI_gls_*` → `hsi_glass_*`, `ott_*_ann` → `ott_ann_*`, `ann_*` short→full, `*_nodig` suffix stripping (`asi_preset_BC_nodig`, `asi_adap_GA_nodig`), and `vvi{2,3,5,6}k_*` → `vvi_{2000,3000,5000,6000}_*`.
+  - Added `AnimRole::EfisMap` rendering a live X-Plane 10 Moving Map MFD (heading, concentric range arcs, FMS route legs `KSEA → SEA → PAE`, TCAS overlay, range readout) directly onto `map_s_BC/GA/HM`.
+  - Fixed single-Garmin Unit-1 synchronization (separate bezel/screen indices) and added proportional `1× / 2× / 3×` font scaling in `render_garmin_430_screen_ext` so `430×240` 3D UV Garmin screens render razor-sharp 1:1.
+  - Upgraded `AnimRole::AutopilotDisp` to show live `altitude_dial_ft` (`3500`) and `heading_dial_deg_mag_pilot` (`185`).
+- **1:1 Classic X-Plane 10 `Settings → Rendering Options` (`crates/xpl-config/src/lib.rs`, `crates/xpl-app/src/main.rs`)**:
+  - Added `Xp10RenderingOptions` (2-column X-Plane 10 dialog: `Texture Resolution`, `Trees`, `Objects`, `Roads`, `Cars`, `World Detail Distance`, `Shadow Detail`, `Water Reflection`, `HDR Rendering`, `Atmospheric Scattering`, `Volumetric Fog`, `Runways Follow Terrain Contours`, `Lateral FOV 45°..100°`, live VRAM MB readout) wired live to `SceneRenderer`.
+- **Iconic X-Plane 10 `Special → Show Flight Model (Ctrl+M)` (`crates/xpl-render/src/lib.rs`, `crates/xpl-app/src/main.rs`)**:
+  - Added `append_flight_model_vectors_3d` rendering real-time 3D Blade-Element green Lift vectors, red Drag vectors, yellow vertical-tail Side Force vectors, and cyan per-engine Thrust vectors directly on every `.acf` wing element and engine mount (+3 unit tests — **178/178 workspace tests passing!**).
+- **Metal GPU Showcase (`--capture-showcase-v118`)**:
+  - Captured and visually verified `gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png`, `gfx_v118_p180_avanti_full_glass_pfd_mfd_1to1.png`, `gfx_v118_ask21_full_instruments_1to1.png`, `ui_v118_xp10_rendering_options_and_flight_model_vectors.png`, and `ui_v118_p180_glass_and_flight_model_vectors_live.gif`.
+
 ## [11.6.0] - 2026-12-20 (1:1 Universal X-Plane 10 Mechanical Dial & Multi-Column Sprite Engine: `P acf/_cus_rnd_*` Limits, `.txt` Pivots & Pendulum, Multi-Col `-2.png` Slicing & `-4.png` Font-Atlas Guard — 175/175 Tests)
 
 ### Added & Improved

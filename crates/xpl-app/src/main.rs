@@ -208,6 +208,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v116: Option<PathBuf>,
 
+    /// Render the v11.8.0 Exhaustive 1:1 X-Plane 10 Instrument Resolver (XPDR/AP/Garmin/EFIS/MFD/ASI/VSI), 1:1 Rendering Options & Ctrl+M Flight Model Vectors
+    #[arg(long)]
+    capture_showcase_v118: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -342,6 +346,7 @@ struct OpenXPlaneApp {
     sim_paused: bool,
     landing_banner: Option<(String, Instant)>,
     show_rendering_options: bool,
+    xp10_rendering: xpl_config::Xp10RenderingOptions,
     show_logbook: bool,
     show_ground_services: bool,
     show_checklists: bool,
@@ -351,7 +356,6 @@ struct OpenXPlaneApp {
     shadows_enabled: bool,
     mouse_yoke_enabled: bool,
     fms_route: FmsRoute,
-    fms_waypoint_input: String,
     ai_traffic: AiTrafficSystem,
     atc: AtcController,
     com1_mhz: f32,
@@ -698,6 +702,7 @@ impl OpenXPlaneApp {
             sim_paused: false,
             landing_banner: None,
             show_rendering_options: false,
+            xp10_rendering: xpl_config::Xp10RenderingOptions::default(),
             show_logbook: false,
             show_ground_services: false,
             show_checklists: false,
@@ -712,7 +717,6 @@ impl OpenXPlaneApp {
                 r.add_waypoint("PAE", 47.920, -122.278, 5000.0);
                 r
             },
-            fms_waypoint_input: "PAE".to_string(),
             ai_traffic,
             atc,
             com1_mhz: 119.90,
@@ -2065,6 +2069,11 @@ impl OpenXPlaneApp {
                             ui.close_menu();
                         }
                     }
+                });
+                ui.menu_button("Special", |ui| {
+                    ui.checkbox(&mut self.show_force_vectors, "Show Flight Model (Ctrl+M)");
+                    ui.checkbox(&mut self.show_click_regions, "Show Click Regions in Cockpit");
+                    ui.checkbox(&mut self.show_data_output, "Show Data Output on Screen");
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let live_ias = xpl_config::live_ias_knots(s.ias_kts, s.velocity_world.length());
@@ -5122,32 +5131,84 @@ impl OpenXPlaneApp {
             self.show_vatsim_dialog = open;
         }
 
-        // X-Plane 10 Rendering Options Dialog
+        // 1:1 Classic X-Plane 10 Settings -> Rendering Options Dialog (wired live to SceneRenderer)
         if self.show_rendering_options {
             let mut open = self.show_rendering_options;
+            let mut close_now = false;
+            let vram_mb = self.xp10_rendering.estimated_vram_mb();
+            let vis_km = self.xp10_rendering.visibility_distance_m() / 1000.0;
             egui::Window::new("Rendering Options")
                 .open(&mut open)
-                .default_pos([420.0, 156.0])
+                .default_pos([26.0, 52.0])
+                .default_width(600.0)
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
-                    ui.checkbox(&mut self.shadows_enabled, "4096x4096 Poisson-Disk Shadows");
-                    ui.checkbox(&mut self.ai_traffic.enabled, "Live 3D AI Traffic (6 Aircraft)");
-                    ui.checkbox(&mut self.mouse_yoke_enabled, "X-Plane Mouse-Yoke Crosshair Box");
+                    ui.horizontal(|ui| {
+                        ui.strong("X-Plane 10 Rendering Options (Metal wgpu)");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Close").clicked() {
+                                close_now = true;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    ui.columns(2, |cols| {
+                        cols[0].strong("STUFF TO DRAW");
+                        cols[0].add_space(4.0);
+                        let cycle_row = |ui: &mut egui::Ui, label: &str, idx: &mut usize, labels: &[&str]| {
+                            ui.horizontal(|ui| {
+                                ui.label(label);
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let cur = labels[(*idx).min(labels.len() - 1)];
+                                    if ui.button(format!("{cur} [v]")).clicked() {
+                                        *idx = (*idx + 1) % labels.len();
+                                    }
+                                });
+                            });
+                        };
+                        cycle_row(&mut cols[0], "Texture Resolution:", &mut self.xp10_rendering.texture_res, &xpl_config::Xp10RenderingOptions::TEX_LABELS);
+                        cycle_row(&mut cols[0], "Number of Trees:", &mut self.xp10_rendering.trees, &xpl_config::Xp10RenderingOptions::TREE_LABELS);
+                        cycle_row(&mut cols[0], "Number of Objects:", &mut self.xp10_rendering.objects, &xpl_config::Xp10RenderingOptions::OBJ_LABELS);
+                        cycle_row(&mut cols[0], "Number of Roads:", &mut self.xp10_rendering.roads, &xpl_config::Xp10RenderingOptions::ROAD_LABELS);
+                        cycle_row(&mut cols[0], "Number of Cars:", &mut self.xp10_rendering.cars, &xpl_config::Xp10RenderingOptions::CAR_LABELS);
+                        cycle_row(&mut cols[0], "World Detail Distance:", &mut self.xp10_rendering.world_detail, &xpl_config::Xp10RenderingOptions::DETAIL_LABELS);
+                        cycle_row(&mut cols[0], "Shadow Detail:", &mut self.xp10_rendering.shadow_detail, &xpl_config::Xp10RenderingOptions::SHADOW_LABELS);
+                        cycle_row(&mut cols[0], "Water Reflection:", &mut self.xp10_rendering.water_reflection, &xpl_config::Xp10RenderingOptions::WATER_LABELS);
+
+                        cols[1].strong("SPECIAL RENDERING OPTIONS");
+                        cols[1].add_space(4.0);
+                        cols[1].checkbox(&mut self.xp10_rendering.hdr_rendering, "HDR Rendering (Per-Pixel Lighting)");
+                        cols[1].checkbox(&mut self.xp10_rendering.atmospheric_scattering, "Atmospheric Scattering (Rayleigh)");
+                        cols[1].checkbox(&mut self.xp10_rendering.volumetric_fog, "Draw Volumetric Fog");
+                        cols[1].checkbox(&mut self.xp10_rendering.runways_follow_contours, "Runways Follow Terrain Contours");
+                        cols[1].checkbox(&mut self.shadows_enabled, "2048x2048 Cascaded Sun Shadows");
+                        cols[1].checkbox(&mut self.ai_traffic.enabled, "Draw Other 3D AI Aircraft");
+                        cols[1].checkbox(&mut self.show_force_vectors, "Show Flight Model Vectors (Ctrl+M)");
+                        cols[1].add_space(6.0);
+                        cols[1].label("Lateral Field of View (deg):");
+                        cols[1].add(
+                            egui::Slider::new(&mut self.xp10_rendering.lateral_fov_deg, 45.0..=100.0)
+                                .suffix("°"),
+                        );
+                    });
                     ui.separator();
                     ui.horizontal(|ui| {
-                        ui.label("FMS Direct-To:");
-                        ui.text_edit_singleline(&mut self.fms_waypoint_input);
-                        if ui.button("Add Fix").clicked() {
-                            let needle = self.fms_waypoint_input.trim().to_ascii_uppercase();
-                            if let Some(fx) = self.nearby_fixes.iter().find(|f| f.ident.eq_ignore_ascii_case(&needle)) {
-                                self.fms_route.add_waypoint(&fx.ident, fx.lat_deg, fx.lon_deg, 3500.0);
-                            } else if let Some(nv) = self.nearby_navaids.iter().find(|n| n.ident.eq_ignore_ascii_case(&needle)) {
-                                self.fms_route.add_waypoint(&nv.ident, nv.lat_deg, nv.lon_deg, 3500.0);
-                            }
-                        }
+                        ui.monospace(format!(
+                            "Total size of all loaded textures: {} MB VRAM  |  Draw Dist: {:.0} km  |  FOV: {:.0}°",
+                            vram_mb,
+                            vis_km,
+                            self.xp10_rendering.clamped_fov_deg()
+                        ));
                     });
                 });
-            self.show_rendering_options = open;
+            // Sync live Rendering Options directly into SceneRenderer
+            self.shadows_enabled = self.xp10_rendering.shadow_detail > 0;
+            if let Some(renderer) = self.renderer.as_mut() {
+                renderer.fov_deg = self.xp10_rendering.clamped_fov_deg();
+                renderer.visibility_m = self.xp10_rendering.visibility_distance_m();
+                renderer.shadows_enabled = self.shadows_enabled;
+            }
+            self.show_rendering_options = open && !close_now;
         }
 
         // Pilot Logbook Dialog
@@ -6040,6 +6101,14 @@ impl ApplicationHandler for OpenXPlaneApp {
                                         self.canopy_target =
                                             if self.canopy_target > 0.5 { 0.0 } else { 1.0 };
                                     }
+                                    KeyCode::KeyM if ctrl_held => {
+                                        self.show_force_vectors = !self.show_force_vectors;
+                                        self.status_msg = if self.show_force_vectors {
+                                            "Flight Model Vectors: ON (Ctrl+M)".to_string()
+                                        } else {
+                                            "Flight Model Vectors: OFF (Ctrl+M)".to_string()
+                                        };
+                                    }
                                     KeyCode::KeyM => {
                                         self.show_local_map = !self.show_local_map;
                                     }
@@ -6372,7 +6441,15 @@ impl ApplicationHandler for OpenXPlaneApp {
                 }
 
                 let mut debug_lines = if self.show_force_vectors {
-                    build_force_lines(&self.fdm)
+                    let mut v = build_force_lines(&self.fdm);
+                    xpl_render::append_flight_model_vectors_3d(
+                        &mut v,
+                        &self.acf,
+                        self.fdm.state.position_m,
+                        self.fdm.state.orientation,
+                        &self.datarefs,
+                    );
+                    v
                 } else {
                     Vec::new()
                 };
@@ -15257,6 +15334,254 @@ fn capture_showcase_v116(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// v11.8.0 Showcase: Exhaustive 1:1 X-Plane 10 Kind->Bitmap Resolver (Transponder, KAP 140 Autopilot,
+/// Hi-Res 3x Garmin 430 Unit-1 Sync, Glass PFD/EHSI, Live MFD Moving Map, ASI/VSI across C172, P.180 Avanti II & ASK-21),
+/// 1:1 Classic X-Plane 10 `Rendering Options` dialog, and iconic `Ctrl+M` 3D Blade-Element Flight Model Vectors.
+fn capture_showcase_v118(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v118 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v11.8 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v118"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 36_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, vsi: f32, is_ext: bool| {
+        let mut dr = DataRefStore::new();
+        let ctrl = FlightControls {
+            throttle: 0.78,
+            prop_ratio: 1.0,
+            mixture: 0.90,
+            gear_down: false,
+            ..FlightControls::default()
+        };
+        ctrl.publish_cockpit_actuators(&mut dr);
+        dr.set("sim/graphics/view/view_is_external", if is_ext { 1.0 } else { 0.0 });
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/flightmodel/position/alpha", 4.5 + pitch * 0.4);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/vvi_fpm_pilot", vsi);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/cockpit2/autopilot/heading_dial_deg_mag_pilot", (hdg + 20.0).rem_euclid(360.0));
+        dr.set("sim/cockpit2/autopilot/altitude_dial_ft", 3500.0);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/flightmodel/engine/POINT_tacrad[0]", 2400.0 * std::f32::consts::TAU / 60.0);
+        dr.set("sim/cockpit2/fuel/fuel_quantity[0]", 54.0);
+        dr.set("sim/cockpit2/fuel/fuel_quantity[1]", 54.0);
+        dr.set("sim/weather/temperature_ambient_c", 15.0);
+        dr.set("sim/time/local_time_sec", 15.0 * 3600.0 + 11.0 * 60.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+        dr.set("sim/cockpit/radios/com1_freq_hz", 11990.0);
+        dr.set("sim/cockpit/radios/nav1_freq_hz", 11680.0);
+        dr.set("sim/cockpit/radios/com2_freq_hz", 12040.0);
+        dr.set("sim/cockpit/radios/nav2_freq_hz", 11340.0);
+        dr.set("sim/cockpit/radios/transponder_code", 1200.0);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1100.0, 420.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.10) * Quat::from_rotation_x(0.04);
+    let mut gif_frames: Vec<Vec<u8>> = Vec::with_capacity(24);
+
+    // 1. gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png (Cessna 172SP full Six-Pack + Hi-Res Garmin 430 + XPDR + KAP 140)
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    let c172_acf = AcfAircraft::from_file(&c172_path).expect("load Cessna 172SP");
+    let c172_eye = c172_acf.pilot_eye_m - c172_acf.cg_m;
+    let c172_dir = c172_path.parent().unwrap().to_path_buf();
+    renderer.load_aircraft(&c172_acf, &c172_dir);
+    app.acf = c172_acf.clone();
+    {
+        let cam_c = ac_p + ac_r * (c172_eye + Vec3::new(0.18, -0.04, -0.14));
+        let tgt_c = ac_p + ac_r * (c172_eye + Vec3::new(0.26, -0.22, -0.96));
+        let dr_c = make_dr(165.0, 105.0, 2450.0, 2.5, -10.0, 450.0, false);
+        renderer
+            .render_to_png(
+                cam_c,
+                tgt_c,
+                ac_p,
+                ac_r,
+                &dr_c,
+                15.2,
+                &[],
+                &out_dir.join("gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png"),
+            )
+            .expect("save gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png");
+        log::info!("Saved gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png");
+    }
+
+    // 2. ui_v118_xp10_rendering_options_and_flight_model_vectors.png (1:1 Rendering Options + Ctrl+M 3D Lift/Drag/Thrust Vectors!)
+    {
+        app.show_rendering_options = true;
+        app.show_force_vectors = true;
+        let dr_ext = make_dr(165.0, 112.0, 2600.0, 5.5, -14.0, 650.0, true);
+        let mut fm_lines = Vec::new();
+        xpl_render::append_flight_model_vectors_3d(&mut fm_lines, &c172_acf, ac_p, ac_r, &dr_ext);
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        renderer
+            .render_to_png_with_ui(
+                ac_p + Vec3::new(11.5, 4.4, 11.5),
+                ac_p + Vec3::new(-2.4, 0.2, 0.0),
+                ac_p,
+                ac_r,
+                &dr_ext,
+                15.2,
+                &fm_lines,
+                &jobs,
+                &delta,
+                &out_dir.join("ui_v118_xp10_rendering_options_and_flight_model_vectors.png"),
+            )
+            .expect("save ui_v118_xp10_rendering_options_and_flight_model_vectors.png");
+        log::info!("Saved ui_v118_xp10_rendering_options_and_flight_model_vectors.png");
+        app.show_rendering_options = false;
+    }
+
+    // 3. gfx_v118_p180_avanti_full_glass_pfd_mfd_1to1.png (P.180 Avanti II Ferrari Team: LIVE PFD, EHSI, MFD Moving Map, ASI & VSI!)
+    let p180_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/P180 Avanti Ferrari Team/avanti.acf");
+    if p180_path.is_file() {
+        if let Ok(p180_acf) = AcfAircraft::from_file(&p180_path) {
+            let eye = p180_acf.pilot_eye_m - p180_acf.cg_m;
+            let dir = p180_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&p180_acf, &dir);
+            let cam_p = ac_p + ac_r * (eye + Vec3::new(0.14, -0.02, 0.14));
+            let tgt_p = ac_p + ac_r * (eye + Vec3::new(0.18, -0.24, -1.10));
+            let dr_p = make_dr(208.0, 265.0, 8500.0, 3.0, -10.0, 650.0, false);
+            renderer
+                .render_to_png(
+                    cam_p,
+                    tgt_p,
+                    ac_p,
+                    ac_r,
+                    &dr_p,
+                    15.2,
+                    &[],
+                    &out_dir.join("gfx_v118_p180_avanti_full_glass_pfd_mfd_1to1.png"),
+                )
+                .expect("save gfx_v118_p180_avanti_full_glass_pfd_mfd_1to1.png");
+            log::info!("Saved gfx_v118_p180_avanti_full_glass_pfd_mfd_1to1.png");
+
+            // First 12 GIF frames: P.180 Avanti II live banking glass PFD + EHSI + MFD Moving Map
+            for f in 0..12 {
+                let t = f as f32 / 11.0;
+                let roll = -18.0 + 36.0 * (t * std::f32::consts::PI).sin();
+                let hdg = (195.0 + t * 35.0).rem_euclid(360.0);
+                let r_f = Quat::from_rotation_y(0.42 - t * 0.12)
+                    * Quat::from_rotation_z((roll * 0.45).to_radians())
+                    * Quat::from_rotation_x(0.03);
+                let cf = ac_p + r_f * (eye + Vec3::new(0.14, -0.02, 0.14));
+                let tf = ac_p + r_f * (eye + Vec3::new(0.18, -0.24, -1.10));
+                let dr_f = make_dr(hdg, 240.0 + t * 45.0, 8200.0 + t * 500.0, 3.0, roll, 550.0, false);
+                let rgba = renderer
+                    .render_to_rgba(cf, tf, ac_p, r_f, &dr_f, 15.2, &[])
+                    .expect("render p180 glass gif frame");
+                gif_frames.push(rgba);
+            }
+        }
+    }
+
+    // 4. gfx_v118_ask21_full_instruments_1to1.png (ASK-21 Glider with LIVE left Airspeed Indicator ASI_adap_GA!)
+    let ask_path = app.xplane_dir.join("Aircraft/Gliders/ASK21/ASK21.acf");
+    if ask_path.is_file() {
+        if let Ok(ask_acf) = AcfAircraft::from_file(&ask_path) {
+            let eye = ask_acf.pilot_eye_m - ask_acf.cg_m;
+            let dir = ask_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&ask_acf, &dir);
+            let cam_a = ac_p + ac_r * (eye + Vec3::new(0.0, -0.02, 0.14));
+            let tgt_a = ac_p + ac_r * (eye + Vec3::new(0.0, -0.28, -1.00));
+            let dr_a = make_dr(165.0, 62.0, 3200.0, 1.5, -10.0, 320.0, false);
+            renderer
+                .render_to_png(
+                    cam_a,
+                    tgt_a,
+                    ac_p,
+                    ac_r,
+                    &dr_a,
+                    15.2,
+                    &[],
+                    &out_dir.join("gfx_v118_ask21_full_instruments_1to1.png"),
+                )
+                .expect("save gfx_v118_ask21_full_instruments_1to1.png");
+            log::info!("Saved gfx_v118_ask21_full_instruments_1to1.png");
+        }
+    }
+
+    // Last 12 GIF frames: Cessna 172SP exterior climb/bank with live Ctrl+M 3D Blade-Element Lift/Drag/Thrust Vectors!
+    renderer.load_aircraft(&c172_acf, &c172_dir);
+    for f in 0..12 {
+        let t = f as f32 / 11.0;
+        let roll = -22.0 + 44.0 * (t * std::f32::consts::PI).sin();
+        let pitch = 3.0 + 7.0 * (t * std::f32::consts::PI).sin();
+        let r_f = Quat::from_rotation_y(0.42 + t * 0.45)
+            * Quat::from_rotation_z((roll * 0.5).to_radians())
+            * Quat::from_rotation_x(pitch.to_radians());
+        let mut dr_f = make_dr(165.0 + t * 30.0, 95.0 + t * 30.0, 2500.0 + t * 350.0, pitch, roll, 500.0, true);
+        dr_f.set("sim/joystick/yoke_roll_ratio", (roll / 30.0).clamp(-1.0, 1.0));
+        let mut fm_lines = Vec::new();
+        xpl_render::append_flight_model_vectors_3d(&mut fm_lines, &c172_acf, ac_p, r_f, &dr_f);
+        let orb_ang = 0.65 + t * 0.9;
+        let cam_f = ac_p + Vec3::new(orb_ang.cos() * 13.0, 4.2, orb_ang.sin() * 13.0);
+        let rgba = renderer
+            .render_to_rgba(cam_f, ac_p, ac_p, r_f, &dr_f, 15.2, &fm_lines)
+            .expect("render flight model vectors gif frame");
+        gif_frames.push(rgba);
+    }
+
+    if !gif_frames.is_empty() {
+        save_animated_gif(
+            &gif_frames,
+            1600,
+            900,
+            720,
+            405,
+            115,
+            &out_dir.join("ui_v118_p180_glass_and_flight_model_vectors_live.gif"),
+        )
+        .expect("save ui_v118_p180_glass_and_flight_model_vectors_live.gif");
+        log::info!(
+            "Saved ui_v118_p180_glass_and_flight_model_vectors_live.gif ({} frames)",
+            gif_frames.len()
+        );
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -15298,7 +15623,12 @@ fn main() {
     let showcase_v112_dir = cli.capture_showcase_v112.clone();
     let showcase_v114_dir = cli.capture_showcase_v114.clone();
     let showcase_v116_dir = cli.capture_showcase_v116.clone();
+    let showcase_v118_dir = cli.capture_showcase_v118.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v118_dir {
+        capture_showcase_v118(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v116_dir {
         capture_showcase_v116(app, &dir);
         return;

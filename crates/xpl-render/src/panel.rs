@@ -78,6 +78,7 @@ enum AnimRole {
     FmsCdu,
     EfisHorizon,
     EfisHsi,
+    EfisMap,
     EfisAirspeed,
     EfisAltitude,
     GenLed,
@@ -321,6 +322,7 @@ impl DynamicCockpitPanel {
                     role,
                     AnimRole::EfisHorizon
                         | AnimRole::EfisHsi
+                        | AnimRole::EfisMap
                         | AnimRole::EfisAirspeed
                         | AnimRole::EfisAltitude
                         | AnimRole::Garmin430
@@ -760,7 +762,8 @@ impl DynamicCockpitPanel {
         let w = self.width;
         let h = self.height;
 
-        let mut garmin_unit_idx: u8 = 0;
+        let mut garmin_bezel_idx: u8 = 0;
+        let mut garmin_screen_idx: u8 = 0;
         for inst in &self.animated {
             let clip_r = inst
                 .base
@@ -1224,24 +1227,87 @@ impl DynamicCockpitPanel {
                     }
                 }
                 AnimRole::AutopilotDisp => {
-                    let tx = (inst.cx - 12.0 * inst.scale) as i32;
-                    let ty = (inst.cy - 4.0) as i32;
-                    let val = format!("{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
+                    let is_alt = inst.stem.contains("alt");
+                    let val = if is_alt {
+                        let mcp_alt = dr.get("sim/cockpit2/autopilot/altitude_dial_ft");
+                        let a = if mcp_alt > 1.0 { mcp_alt.round() as i32 } else { 3500 };
+                        format!("{:04}", a.clamp(0, 99999))
+                    } else {
+                        format!("{:03}", ((hdg_bug_deg.rem_euclid(360.0)).round() as i32) % 360)
+                    };
+                    let half_w = (val.len() as f32 * 3.0 * inst.scale) as i32;
+                    let tx = inst.cx as i32 - half_w;
+                    let ty = (inst.cy - 3.5) as i32;
                     for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
                         draw_text_5x7(buf, w, h, tx, ty, &val, 1, [255, 145, 45, 255]);
+                    }
+                }
+                AnimRole::EfisMap => {
+                    // Authentic 1:1 X-Plane 10 EFIS Moving Map MFD (`map_s_BC/GA/HM`):
+                    // Dark CRT screen, concentric range rings, live heading readout, cyan airports, FMS route & TCAS!
+                    let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(180.0);
+                    let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(180.0);
+                    let pad = 6.0 * inst.scale;
+                    let sx = (inst.cx - bw * 0.5 + pad) as i32;
+                    let sy = (inst.cy - bh * 0.5 + pad) as i32;
+                    let sw = (bw - pad * 2.0).max(24.0) as i32;
+                    let sh = (bh - pad * 2.0).max(24.0) as i32;
+                    let ac_x = inst.cx;
+                    let ac_y = inst.cy + sh as f32 * 0.22;
+                    let ring_r = (sw.min(sh) as f32 * 0.44).max(16.0);
+                    let hdg_str = format!("HDG {:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360);
+                    let rng_str = format!("{:.0}NM", self.nd_overlay.range_nm.max(10.0));
+                    for buf in [&mut self.frame_rgba, &mut self.frame_lit_rgba] {
+                        fill_rect(buf, w, h, sx, sy, sw, sh, [5, 10, 16, 255]);
+                        // Outer & inner cyan/green range arcs
+                        draw_arc(buf, w, h, ac_x, ac_y, ring_r, -165.0, -15.0, [195, 225, 210, 255]);
+                        draw_arc(buf, w, h, ac_x, ac_y, ring_r * 0.55, -160.0, -20.0, [75, 175, 115, 255]);
+                        // Aircraft white triangle symbol
+                        draw_line(buf, w, h, ac_x, ac_y - 6.0, ac_x - 5.0, ac_y + 5.0, [245, 245, 245, 255]);
+                        draw_line(buf, w, h, ac_x, ac_y - 6.0, ac_x + 5.0, ac_y + 5.0, [245, 245, 245, 255]);
+                        draw_line(buf, w, h, ac_x - 5.0, ac_y + 5.0, ac_x + 5.0, ac_y + 5.0, [245, 245, 245, 255]);
+                        // Active route & TCAS overlay (with default KSEA->SEA->PAE route when none loaded)
+                        if self.nd_overlay.route_pts_nm.is_empty() {
+                            let p0 = (ac_x, ac_y);
+                            let p1 = (ac_x - ring_r * 0.14, ac_y - ring_r * 0.48);
+                            let p2 = (ac_x + ring_r * 0.22, ac_y - ring_r * 0.88);
+                            draw_line(buf, w, h, p0.0, p0.1, p1.0, p1.1, [245, 70, 235, 255]);
+                            draw_line(buf, w, h, p1.0, p1.1, p2.0, p2.1, [245, 70, 235, 255]);
+                            fill_rect(buf, w, h, p1.0 as i32 - 2, p1.1 as i32 - 2, 5, 5, [70, 235, 255, 255]);
+                            fill_rect(buf, w, h, p2.0 as i32 - 2, p2.1 as i32 - 2, 5, 5, [70, 235, 255, 255]);
+                            draw_text_5x7(buf, w, h, p1.0 as i32 + 5, p1.1 as i32 - 3, "SEA", 1, [70, 235, 255, 255]);
+                            draw_text_5x7(buf, w, h, p2.0 as i32 + 5, p2.1 as i32 - 3, "PAE", 1, [70, 235, 255, 255]);
+                        } else {
+                            draw_nd_route_and_tcas(
+                                buf,
+                                w,
+                                h,
+                                ac_x,
+                                ac_y,
+                                ring_r,
+                                &self.nd_overlay,
+                                Some((sx + 2, sy + 2, sx + sw - 2, sy + sh - 2)),
+                            );
+                        }
+                        draw_text_5x7(buf, w, h, sx + 5, sy + 4, &hdg_str, 1, [70, 255, 115, 255]);
+                        draw_text_5x7(buf, w, h, sx + sw - 32, sy + 4, &rng_str, 1, [80, 225, 255, 255]);
+                        draw_text_5x7(buf, w, h, sx + 5, sy + sh - 11, "KSEA", 1, [80, 225, 255, 255]);
+                        draw_text_5x7(buf, w, h, sx + sw - 30, sy + sh - 11, "MAP", 1, [70, 255, 115, 255]);
                     }
                 }
                 AnimRole::Garmin430 | AnimRole::Garmin430Screen => {
                     // Authentic 1:1 X-Plane 10 4-page Garmin GNS 430/530 live cockpit display!
                     let bw = inst.base.as_ref().map(|b| b.w as f32 * inst.scale).unwrap_or(200.0);
                     let bh = inst.base.as_ref().map(|b| b.h as f32 * inst.scale).unwrap_or(100.0);
-                    let (sx, sy, sw, sh) = if inst.role == AnimRole::Garmin430Screen {
-                        ((inst.cx - bw * 0.48) as i32, (inst.cy - bh * 0.48) as i32, (bw * 0.96) as i32, (bh * 0.96) as i32)
+                    let (sx, sy, sw, sh, is_unit2) = if inst.role == AnimRole::Garmin430Screen {
+                        let u2 = garmin_screen_idx >= 1;
+                        garmin_screen_idx = garmin_screen_idx.saturating_add(1);
+                        ((inst.cx - bw * 0.48) as i32, (inst.cy - bh * 0.48) as i32, (bw * 0.96) as i32, (bh * 0.96) as i32, u2)
                     } else {
-                        ((inst.cx - bw * 0.25) as i32, (inst.cy - bh * 0.36) as i32, (bw * 0.62) as i32, (bh * 0.60) as i32)
+                        let u2 = garmin_bezel_idx >= 1;
+                        garmin_bezel_idx = garmin_bezel_idx.saturating_add(1);
+                        ((inst.cx - bw * 0.25) as i32, (inst.cy - bh * 0.36) as i32, (bw * 0.62) as i32, (bh * 0.60) as i32, u2)
                     };
-                    let is_unit2 = garmin_unit_idx >= 1;
-                    garmin_unit_idx = garmin_unit_idx.saturating_add(1);
                     let (c_act, c_stb, n_act, n_stb, cdi_is_gps, g430_page, range_nm, tune_nav, obs_mode, proc_idx) = if is_unit2 {
                         let c2_stby = dr.get("sim/cockpit2/radios/actuators/com2_standby_frequency_hz");
                         let n2_stby = dr.get("sim/cockpit2/radios/actuators/nav2_standby_frequency_hz");
@@ -1674,6 +1740,41 @@ fn resolve_sprite_stem(catalog: &HashMap<String, PathBuf>, inst: &AcfPanelInstru
         "rad_gps_530" => Some("garmin_530"),
         "rad_gps_530_screen" => Some("garmin_530_screen"),
         "rad_fms" => Some("fms"),
+        "rad_transponder_ga" => Some("transponder_ga"),
+        "rad_transponder_bc" => Some("transponder_bc"),
+        "rad_transponder_hm" => Some("transponder_hm"),
+        "rad_transponder_hm3" => Some("transponder_hm3"),
+        "rad_transponder_hms" => Some("transponder_hms"),
+        "efis_hdg_disp" => Some("efis_disp_hdg"),
+        "efis_alt_disp" => Some("efis_disp_alt"),
+        "efis_spd_disp" => Some("efis_disp_spd"),
+        "efis_vvi_disp" => Some("efis_disp_vvi"),
+        "efis_map_s_bc" => Some("map_s_bc"),
+        "efis_map_s_ga" => Some("map_s_ga"),
+        "efis_map_s_hm" => Some("map_s_hm"),
+        "horiz_gls_bc" => Some("horizon_glass_bc"),
+        "horiz_gls_ga" => Some("horizon_glass_ga"),
+        "horiz_gls_hm" => Some("horizon_glass_hm"),
+        "horiz_elec_flag" => Some("horizon_ga_elec_flag"),
+        "horiz_elec_flag_adj" => Some("horizon_ga_elec_flag_adj"),
+        "horiz_vac_flag" => Some("horizon_ga_vac_flag"),
+        "horiz_vac_flag_adj" => Some("horizon_ga_vac_flag_adj"),
+        "horiz_small" => Some("horizon_small"),
+        "horiz_small_adj" => Some("horizon_small_adj"),
+        "ins_hsi_gls_bc" => Some("hsi_glass_bc"),
+        "ins_hsi_gls_ga" => Some("hsi_glass_ga"),
+        "ins_hsi_gls_hm" => Some("hsi_glass_hm"),
+        "ott_hdg_ann" => Some("ott_ann_hdg"),
+        "ott_alt_ann" => Some("ott_ann_alt"),
+        "ott_loc_ann" => Some("ott_ann_loc"),
+        "ott_bac_ann" => Some("ott_ann_bc"),
+        "ott_vvi_ann" => Some("ott_ann_vvi"),
+        "ott_gls_ann" => Some("ott_ann_gs"),
+        "ott_fms_ann" => Some("ott_ann_loc"),
+        "ann_fuel_quant" => Some("ann_fuel_quantity"),
+        "ann_oil_press_lo" => Some("ann_oil_press"),
+        "ann_oil_temp_hi" => Some("ann_oil_temp"),
+        "ann_generator_off" => Some("ann_generator"),
         "ins_chrono_ga" => Some("chrono_ga"),
         "ins_thermo_dig" => Some("thermo_digital"),
         "compass_ga" => Some("compass_ga"),
@@ -1691,6 +1792,23 @@ fn resolve_sprite_stem(catalog: &HashMap<String, PathBuf>, inst: &AcfPanelInstru
     if let Some(a) = alias {
         candidates.push(a.to_string());
     }
+    // Universal X-Plane 10 Plane Maker naming rules (`*_nodig`, `vvi{2,3,5,6}k_*`, `rad_transponder_*`, `efis_map_*`)
+    if let Some(stripped) = kind_clean.strip_suffix("_nodig") {
+        candidates.push(stripped.to_string());
+    }
+    for (short_p, full_p) in [
+        ("vvi2k_", "vvi_2000_"),
+        ("vvi3k_", "vvi_3000_"),
+        ("vvi5k_", "vvi_5000_"),
+        ("vvi6k_", "vvi_6000_"),
+    ] {
+        if let Some(rest) = kind_clean.strip_prefix(short_p) {
+            candidates.push(format!("{full_p}{rest}"));
+        }
+    }
+    if let Some(rest) = kind_clean.strip_prefix("rad_") {
+        candidates.push(rest.to_string());
+    }
     if kind_clean == "ins_turn" || kind_clean == "turn_ga" {
         candidates.push("turn_slip_ga".to_string());
     }
@@ -1699,6 +1817,7 @@ fn resolve_sprite_stem(catalog: &HashMap<String, PathBuf>, inst: &AcfPanelInstru
     }
     if let Some(rest) = kind_clean.strip_prefix("efis_") {
         candidates.push(format!("el_{rest}"));
+        candidates.push(rest.to_string());
     }
     if let Some(rest) = kind_clean.strip_prefix("ins_") {
         candidates.push(rest.to_string());
@@ -1735,8 +1854,15 @@ fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
         AnimRole::GenRotary
     } else if k == "gen_needle" {
         AnimRole::GenNeedle
-    } else if k.contains("efis_horizon") || s == "el_horizon" || s.contains("orbiter_horz") {
+    } else if k.contains("efis_horizon")
+        || k.starts_with("horiz_gls")
+        || s == "el_horizon"
+        || s.starts_with("horizon_glass")
+        || s.contains("orbiter_horz")
+    {
         AnimRole::EfisHorizon
+    } else if k.contains("efis_map_s") || s.starts_with("map_s_") {
+        AnimRole::EfisMap
     } else if k.contains("efis_hsi")
         || s.contains("el_hsi")
         || k.contains("hsi_gls")
@@ -1774,7 +1900,13 @@ fn classify_instrument(kind: &str, stem: &str) -> AnimRole {
         AnimRole::RadioAdf
     } else if s.contains("transponder") || k.contains("transponder") {
         AnimRole::RadioXpdr
-    } else if k == "efis_hdg_disp" || k == "efis_alt_disp" {
+    } else if k == "efis_hdg_disp"
+        || k == "efis_alt_disp"
+        || k == "efis_spd_disp"
+        || k == "efis_vvi_disp"
+        || k.contains("seldisp")
+        || s.starts_with("efis_disp_")
+    {
         AnimRole::AutopilotDisp
     } else if k.contains("chrono") || s.contains("chrono") {
         AnimRole::Clock
@@ -2771,6 +2903,54 @@ mod tests {
     }
 
     #[test]
+    fn xp10_extended_kind_bitmap_aliases_and_efis_map_1to1() {
+        let mut catalog: HashMap<String, PathBuf> = HashMap::new();
+        for stem in [
+            "transponder_ga",
+            "efis_disp_hdg",
+            "efis_disp_alt",
+            "map_s_bc",
+            "horizon_glass_bc",
+            "hsi_glass_bc",
+            "asi_preset_bc",
+            "asi_adap_ga",
+            "vvi_6000_bc",
+            "ott_ann_hdg",
+            "ann_fuel_quantity",
+        ] {
+            catalog.insert(stem.to_string(), PathBuf::from(format!("/tmp/{stem}.png")));
+        }
+        let mk = |k: &str| AcfPanelInstrument {
+            kind: k.to_string(),
+            name: k.to_string(),
+            image: String::new(),
+            pos_x: 0.0,
+            pos_y: 0.0,
+            size: 1.0,
+            dataref: String::new(),
+            digits: 3,
+            decimals: 0,
+            keyframes: Vec::new(),
+            show_conditions: Vec::new(),
+        };
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("rad_transponder_GA")).as_deref(), Some("transponder_ga"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("EFIS_alt_disp")).as_deref(), Some("efis_disp_alt"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("EFIS_map_s_BC")).as_deref(), Some("map_s_bc"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("horiz_gls_BC")).as_deref(), Some("horizon_glass_bc"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("ins_HSI_gls_BC")).as_deref(), Some("hsi_glass_bc"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("asi_preset_BC_nodig")).as_deref(), Some("asi_preset_bc"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("asi_adap_GA_nodig")).as_deref(), Some("asi_adap_ga"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("vvi6k_BC")).as_deref(), Some("vvi_6000_bc"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("ott_hdg_ann")).as_deref(), Some("ott_ann_hdg"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("ann_fuel_quant")).as_deref(), Some("ann_fuel_quantity"));
+
+        assert_eq!(classify_instrument("EFIS_map_s_BC", "map_s_bc"), AnimRole::EfisMap);
+        assert_eq!(classify_instrument("horiz_gls_BC", "horizon_glass_bc"), AnimRole::EfisHorizon);
+        assert_eq!(classify_instrument("EFIS_alt_disp", "efis_disp_alt"), AnimRole::AutopilotDisp);
+        assert_eq!(classify_instrument("rad_transponder_GA", "transponder_ga"), AnimRole::RadioXpdr);
+    }
+
+    #[test]
     fn transponder_3d_panel_renders_squawk_and_ident() {
         let mut buf_off = vec![0u8; 128 * 32 * 4];
         let mut buf_ident = vec![0u8; 128 * 32 * 4];
@@ -3016,8 +3196,17 @@ pub fn render_garmin_430_screen_ext(
     obs_mode: bool,
     proc_idx: usize,
 ) {
-    let split_x = sx + (sw * 33) / 100;
+    let split_x = sx + (sw * 34) / 100;
     let rw = (sx + sw - split_x).max(20);
+    // Proportional font scale: 1x on small 2D bezels, 2x on mid screens, 3x on 430x240 3D UV screens!
+    let ts: i32 = if sw >= 260 && sh >= 140 {
+        3
+    } else if sw >= 160 && sh >= 90 {
+        2
+    } else {
+        1
+    };
+    let lh = 9 * ts;
     let c_act = format!("{}0", format_freq_10khz(com1_hz, "119.90"));
     let c_stb = format!("{}0", format_freq_10khz(com1_stby_hz, "121.70"));
     let n_act = format_freq_10khz(nav1_hz, "110.30");
@@ -3026,30 +3215,30 @@ pub fn render_garmin_430_screen_ext(
     // Left blue COM/VLOC frequency column (1:1 Garmin GNS 430/530 look with COM/VLOC cyan tuning highlight!)
     fill_rect(buf, w, h, sx, sy, split_x - sx, sh, [12, 24, 158, 255]);
     fill_rect(buf, w, h, split_x, sy, rw, sh, [6, 11, 22, 255]);
-    let box_y = if tune_nav_selected { sy + 48 } else { sy + 18 };
-    fill_rect(buf, w, h, sx + 1, box_y, (split_x - sx - 2).max(2), 10, [42, 218, 238, 255]);
-    draw_text_5x7(buf, w, h, sx + 3, sy + 2, "COM", 1, [225, 238, 255, 255]);
-    draw_text_5x7(buf, w, h, sx + 3, sy + 10, &c_act, 1, [255, 255, 255, 255]);
+    let box_y = if tune_nav_selected { sy + lh * 5 + 2 * ts } else { sy + lh * 2 + ts };
+    fill_rect(buf, w, h, sx + ts, box_y, (split_x - sx - 2 * ts).max(2), 9 * ts, [42, 218, 238, 255]);
+    draw_text_5x7(buf, w, h, sx + 3 * ts, sy + 2 * ts, "COM", ts, [225, 238, 255, 255]);
+    draw_text_5x7(buf, w, h, sx + 3 * ts, sy + lh + ts, &c_act, ts, [255, 255, 255, 255]);
     draw_text_5x7(
         buf,
         w,
         h,
-        sx + 3,
-        sy + 20,
+        sx + 3 * ts,
+        sy + lh * 2 + 2 * ts,
         &c_stb,
-        1,
+        ts,
         if tune_nav_selected { [160, 210, 255, 255] } else { [10, 22, 48, 255] },
     );
-    draw_text_5x7(buf, w, h, sx + 3, sy + 32, "VLOC", 1, [225, 238, 255, 255]);
-    draw_text_5x7(buf, w, h, sx + 3, sy + 41, &n_act, 1, [255, 255, 255, 255]);
+    draw_text_5x7(buf, w, h, sx + 3 * ts, sy + lh * 3 + 4 * ts, "VLOC", ts, [225, 238, 255, 255]);
+    draw_text_5x7(buf, w, h, sx + 3 * ts, sy + lh * 4 + 3 * ts, &n_act, ts, [255, 255, 255, 255]);
     draw_text_5x7(
         buf,
         w,
         h,
-        sx + 3,
-        sy + 50,
+        sx + 3 * ts,
+        sy + lh * 5 + 3 * ts,
         &n_stb,
-        1,
+        ts,
         if tune_nav_selected { [10, 22, 48, 255] } else { [160, 210, 255, 255] },
     );
     let src_col = if cdi_is_gps { [245, 70, 235, 255] } else { [55, 245, 95, 255] };
@@ -3060,34 +3249,34 @@ pub fn render_garmin_430_screen_ext(
     } else {
         "VLOC"
     };
-    draw_text_5x7(buf, w, h, sx + 3, sy + sh - 10, src_lbl, 1, src_col);
+    draw_text_5x7(buf, w, h, sx + 3 * ts, sy + sh - 10 * ts, src_lbl, ts, src_col);
 
     let green = [55u8, 245, 95, 255];
     let magenta = [245u8, 70, 235, 255];
     let cyan = [80u8, 215, 255, 255];
     let yellow = [250u8, 215, 45, 255];
     let white = [235u8, 242, 248, 255];
-    let max_chars = ((rw - 8).max(6) / 6) as usize;
+    let max_chars = ((rw - 8 * ts).max(6 * ts) / (6 * ts)) as usize;
     let clip_txt = |s: &str| -> String { s.chars().take(max_chars).collect() };
 
     match page % 8 {
         0 => {
             // Page 0: NAV 1 — Default NAV with live CDI deviation bar
             let hdg_str = clip_txt(&format!("TRK{:03} GS{:03}", ((hdg_deg.rem_euclid(360.0)).round() as i32) % 360, ias_kts.max(0.0).round() as i32));
-            draw_text_5x7(buf, w, h, split_x + 4, sy + 4, &clip_txt("KSEA->SEA"), 1, magenta);
-            draw_line(buf, w, h, (split_x + 4) as f32, (sy + 14) as f32, (sx + sw - 4) as f32, (sy + 14) as f32, cyan);
+            draw_text_5x7(buf, w, h, split_x + 4 * ts, sy + 4 * ts, &clip_txt("KSEA->SEA"), ts, magenta);
+            draw_line(buf, w, h, (split_x + 4 * ts) as f32, (sy + 14 * ts) as f32, (sx + sw - 4 * ts) as f32, (sy + 14 * ts) as f32, cyan);
             // Live CDI Scale & Needle
-            let cdi_y = sy + 26;
+            let cdi_y = sy + 26 * ts;
             let cdi_cx = split_x + rw / 2;
-            draw_line(buf, w, h, (split_x + 8) as f32, cdi_y as f32, (sx + sw - 8) as f32, cdi_y as f32, white);
+            draw_line(buf, w, h, (split_x + 8 * ts) as f32, cdi_y as f32, (sx + sw - 8 * ts) as f32, cdi_y as f32, white);
             for d in -2..=2 {
-                fill_rect(buf, w, h, cdi_cx + d * 10 - 1, cdi_y - 1, 3, 3, white);
+                fill_rect(buf, w, h, cdi_cx + d * 10 * ts - ts, cdi_y - ts, 3 * ts, 3 * ts, white);
             }
-            let needle_x = cdi_cx + (nav1_hdef.clamp(-2.0, 2.0) * 10.0) as i32;
-            fill_rect(buf, w, h, needle_x - 1, cdi_y - 6, 3, 13, src_col);
-            draw_text_5x7(buf, w, h, split_x + 4, sy + 37, &hdg_str, 1, green);
-            draw_text_5x7(buf, w, h, split_x + 4, sy + 47, &clip_txt("DIS 8.4NM"), 1, white);
-            draw_text_5x7(buf, w, h, split_x + 4, sy + sh - 10, &clip_txt("NAV1 CDI"), 1, cyan);
+            let needle_x = cdi_cx + (nav1_hdef.clamp(-2.0, 2.0) * 10.0 * ts as f32) as i32;
+            fill_rect(buf, w, h, needle_x - ts, cdi_y - 6 * ts, 3 * ts, 13 * ts, src_col);
+            draw_text_5x7(buf, w, h, split_x + 4 * ts, sy + 37 * ts, &hdg_str, ts, green);
+            draw_text_5x7(buf, w, h, split_x + 4 * ts, sy + 49 * ts, &clip_txt("DIS 8.4NM"), ts, white);
+            draw_text_5x7(buf, w, h, split_x + 4 * ts, sy + sh - 10 * ts, &clip_txt("NAV1 CDI"), ts, cyan);
         }
         1 => {
             // Page 1: NAV 2 — Full-Color Moving Map with rotating aircraft, magenta route & VORs!

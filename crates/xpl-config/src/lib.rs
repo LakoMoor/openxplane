@@ -1603,6 +1603,75 @@ impl Xp10SituationsState {
     }
 }
 
+/// 1:1 Classic X-Plane 10 `Settings -> Rendering Options` state wired live to `SceneRenderer`.
+#[derive(Debug, Clone)]
+pub struct Xp10RenderingOptions {
+    pub texture_res: usize,       // 0..=4: Very Low, Normal, High, Very High, Extreme
+    pub trees: usize,             // 0..=4: None, Sparse, Populated, Filled In, Overgrown
+    pub objects: usize,           // 0..=4: None, Default, A Lot, Tons, Extreme
+    pub roads: usize,             // 0..=4: None, Default, Tons, Extreme, Insane
+    pub cars: usize,              // 0..=3: None, Kansas Residential, Chicago Suburbs, Siberian Winter
+    pub world_detail: usize,      // 0..=4: Very Low, Low, Medium, High, Very High
+    pub shadow_detail: usize,     // 0..=4: Static, Overlay, 3D on Aircraft, Global Low, Global Melt
+    pub water_reflection: usize,  // 0..=4: None, Low, Medium, High, Complete
+    pub hdr_rendering: bool,
+    pub atmospheric_scattering: bool,
+    pub volumetric_fog: bool,
+    pub runways_follow_contours: bool,
+    pub lateral_fov_deg: f32,
+}
+
+impl Default for Xp10RenderingOptions {
+    fn default() -> Self {
+        Self {
+            texture_res: 3, // Very High
+            trees: 3,       // Filled In
+            objects: 3,     // Tons
+            roads: 2,       // Tons
+            cars: 2,        // Chicago Suburbs
+            world_detail: 3,// High
+            shadow_detail: 3,// Global Low
+            water_reflection: 3,// High
+            hdr_rendering: true,
+            atmospheric_scattering: true,
+            volumetric_fog: true,
+            runways_follow_contours: true,
+            lateral_fov_deg: 62.0,
+        }
+    }
+}
+
+impl Xp10RenderingOptions {
+    pub const TEX_LABELS: [&'static str; 5] = ["Very Low", "Normal", "High", "Very High", "Extreme"];
+    pub const TREE_LABELS: [&'static str; 5] = ["None", "Sparse", "Populated", "Filled In", "Overgrown"];
+    pub const OBJ_LABELS: [&'static str; 5] = ["None", "Default", "A Lot", "Tons", "Extreme"];
+    pub const ROAD_LABELS: [&'static str; 5] = ["None", "Default", "Tons", "Extreme", "Insane"];
+    pub const CAR_LABELS: [&'static str; 4] = ["None", "Kansas Residential", "Chicago Suburbs", "Siberian Winter"];
+    pub const DETAIL_LABELS: [&'static str; 5] = ["Very Low", "Low", "Medium", "High", "Very High"];
+    pub const SHADOW_LABELS: [&'static str; 5] = ["Static", "Overlay", "3D on Aircraft", "Global Low", "Global Melt"];
+    pub const WATER_LABELS: [&'static str; 5] = ["None", "Low", "Medium", "High", "Complete"];
+
+    /// Estimated GPU VRAM footprint in megabytes (authentic X-Plane 10 bottom readout).
+    pub fn estimated_vram_mb(&self) -> u32 {
+        let tex_mb = [160u32, 340, 620, 1080, 1840][self.texture_res.min(4)];
+        let obj_mb = (self.objects.min(4) as u32) * 145 + (self.trees.min(4) as u32) * 70;
+        let fx_mb = if self.hdr_rendering { 280 } else { 80 }
+            + (self.shadow_detail.min(4) as u32) * 65
+            + (self.water_reflection.min(4) as u32) * 55;
+        tex_mb + obj_mb + fx_mb
+    }
+
+    /// World visibility / draw distance in meters mapped from `world_detail` & `volumetric_fog`.
+    pub fn visibility_distance_m(&self) -> f32 {
+        let base = [12_000.0_f32, 20_000.0, 28_000.0, 38_000.0, 52_000.0][self.world_detail.min(4)];
+        if self.volumetric_fog { base } else { base * 1.25 }
+    }
+
+    pub fn clamped_fov_deg(&self) -> f32 {
+        self.lateral_fov_deg.clamp(45.0, 100.0)
+    }
+}
+
 /// Execute an authentic X-Plane 10 3D cockpit Garmin GNS 430/530 or Radio Stack manipulator command
 /// (e.g. `sim/GPS/g430n1_com_ff`, `sim/GPS/g430n1_nav_ff`, `sim/GPS/g430n1_cdi`, `sim/GPS/g430n1_zoom_in`,
 /// `sim/GPS/g430n1_page_up`, `sim/GPS/g430n1_fpl`, `sim/radios/stby_com1_coarse_up`, etc.).
@@ -2436,5 +2505,21 @@ mod tests {
         assert_eq!(sit.ai_aircraft_count, 10);
         sit.set_ai_count(0);
         assert_eq!(sit.ai_aircraft_count, 0);
+    }
+
+    #[test]
+    fn xp10_rendering_options_vram_and_fov_1to1() {
+        let mut r = Xp10RenderingOptions::default();
+        let high_vram = r.estimated_vram_mb();
+        assert!(high_vram > 1200);
+        r.texture_res = 0;
+        r.hdr_rendering = false;
+        r.objects = 0;
+        assert!(r.estimated_vram_mb() < high_vram);
+        r.lateral_fov_deg = 140.0;
+        assert_eq!(r.clamped_fov_deg(), 100.0);
+        r.lateral_fov_deg = 20.0;
+        assert_eq!(r.clamped_fov_deg(), 45.0);
+        assert!(r.visibility_distance_m() >= 12_000.0);
     }
 }

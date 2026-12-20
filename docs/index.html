@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v11.6.0 &middot; RUST &middot; WGPU &middot; 175/175 TESTS PASSING</div>
+          <div class="pill">v11.8.0 &middot; RUST &middot; WGPU &middot; 178/178 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,41 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png" alt="Cessna 172SP full 1:1 3D cockpit radio stack with hi-res 3x Garmin GNS 430 Unit 1, COM1/2, ADF, glowing amber ALT 1200 Transponder and KAP 140 Autopilot 3500/185" data-lightbox="1:1 Cessna 172SP Full Radio Stack (v11.8.0) — Proportional 3x Garmin GNS 430 (Unit 1 synced), glowing amber ALT 1200 Transponder, and KAP 140 Autopilot ALT/HDG displays." />
+            <figcaption>
+              <strong>1:1 C172 Radio Stack, XPDR &amp; AP (v11.8.0)</strong>
+              <span>3&times; Garmin 430 (Unit 1), <code>ALT 1200</code> XPDR &amp; <code>KAP 140</code> AP.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v118_p180_avanti_full_glass_pfd_mfd_1to1.png" alt="Piaggio P.180 Avanti II Ferrari Team full glass cockpit with live EADI PFD, EHSI, center MFD Moving Map, dual Airspeed Indicators and dual 6000-fpm VSIs" data-lightbox="Piaggio P.180 Avanti II — Full Live Glass PFD, EHSI & MFD Map (v11.8.0) — Zero hardcoding: horizon_glass_BC, HSI_glass_BC, live map_s_BC MFD Moving Map, dual ASI_preset_BC & VVI_6000_BC." />
+            <figcaption>
+              <strong>P.180 Avanti II Full Glass PFD &amp; MFD (v11.8.0)</strong>
+              <span>Live <code>horizon_glass_BC</code>, <code>HSI_glass_BC</code> &amp; <code>map_s_BC</code> MFD.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v118_xp10_rendering_options_and_flight_model_vectors.png" alt="1:1 Classic X-Plane 10 Rendering Options dialog over Cessna 172SP banking with Ctrl+M 3D Blade-Element green lift, red drag, yellow rudder and cyan thrust force vectors" data-lightbox="1:1 X-Plane 10 Rendering Options + Ctrl+M 3D Flight Model Vectors (v11.8.0) — Classic 2-column Rendering Options wired live to SceneRenderer + live blade-element lift/drag/thrust vectors." />
+            <figcaption>
+              <strong>1:1 Rendering Options &amp; Ctrl+M Vectors (v11.8.0)</strong>
+              <span>Live VRAM/FOV/Shadows + 3D blade-element Lift, Drag &amp; Thrust vectors.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v118_p180_glass_and_flight_model_vectors_live.gif" alt="24-frame animated GIF showing P.180 Avanti II live banking glass PFD/EHSI/MFD cockpit and Cessna 172SP orbiting with Ctrl+M 3D blade-element aerodynamic force vectors" data-lightbox="P.180 Glass Cockpit & Ctrl+M Flight Model Vectors Live (24-frame Metal GPU capture) — Live banking PFD/EHSI/MFD + real-time 3D lift/drag/thrust blade-element vectors." />
+            <figcaption>
+              <strong>Glass Flight Deck &amp; Ctrl+M Vectors (GIF, v11.8.0)</strong>
+              <span>24-frame P.180 live glass PFD/MFD + C172 3D aerodynamic vectors.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v118_ask21_full_instruments_1to1.png" alt="Schleicher ASK-21 Glider 3D cockpit with live left Airspeed Indicator ASI_adap_GA, clean variometer and altimeter" data-lightbox="Schleicher ASK-21 — Live Full Instruments (v11.8.0) — Universal *_nodig resolver brings ASK-21 ASI_adap_GA airspeed alive alongside clean variometer & altimeter." />
+            <figcaption>
+              <strong>ASK-21 Full 1:1 Instruments (v11.8.0)</strong>
+              <span>Universal <code>*_nodig</code> resolver lights up ASK-21 <code>ASI_adap_GA</code>.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/gfx_v116_c172_gauges_1to1_closeup.png" alt="Cessna 172SP 1:1 3D cockpit gauges close-up showing Davtron OAT/Clock, Twin Fuel, EGT/FF, Oil T/P, Vac/Amp, Turn Coordinator, Airspeed, Horizon, Altimeter, DG, VSI, VOR1/2 and ADF" data-lightbox="1:1 Cessna 172SP Gauges (v11.6.0) — Driven directly by P acf/_cus_rnd_* sweep limits, .txt pivot/pendulum metadata, and multi-column -2.png slicing for every Standard Six, VOR/ADF, Twin Fuel & engine dial." />
             <figcaption>

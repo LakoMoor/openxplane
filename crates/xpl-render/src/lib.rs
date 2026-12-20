@@ -5016,6 +5016,121 @@ pub fn append_wingtip_vortex_spirals(
     }
 }
 
+/// Append authentic 1:1 X-Plane 10 `Ctrl+M` (`Special -> Show Flight Model`) 3D Blade-Element
+/// aerodynamic force vectors directly onto every `.acf` wing element and engine mount:
+/// - **Green (`#22FF55`)**: Spanwise element Lift vectors (+normal) with elliptical distribution & aileron/flap delta.
+/// - **Red (`#FF3344`)**: Element Drag vectors (+Z aft).
+/// - **Cyan (`#33DDFF`)**: Per-engine Thrust vectors (-Z forward).
+pub fn append_flight_model_vectors_3d(
+    lines: &mut Vec<(Vec3, Vec3, [f32; 4])>,
+    acf: &AcfAircraft,
+    aircraft_pos: Vec3,
+    aircraft_rot: Quat,
+    dr: &DataRefStore,
+) {
+    let ias_kts = dr.get("sim/flightmodel/position/indicated_airspeed").max(15.0);
+    let alpha_deg = dr.get("sim/flightmodel/position/alpha");
+    let roll_cmd = dr.get("sim/joystick/yoke_roll_ratio");
+    let pitch_cmd = dr.get("sim/joystick/yoke_pitch_ratio");
+    let yaw_cmd = dr.get("sim/joystick/yoke_heading_ratio");
+    let flap_rat = dr.get("sim/cockpit2/controls/flap_ratio").clamp(0.0, 1.0);
+    let throt = dr.get("sim/cockpit2/engine/actuators/throttle_ratio[0]").max(0.25);
+
+    let lift_col = [0.18, 1.0, 0.36, 0.96];
+    let drag_col = [1.0, 0.24, 0.28, 0.95];
+    let thrust_col = [0.22, 0.88, 1.0, 0.98];
+    let side_col = [1.0, 0.86, 0.22, 0.94];
+
+    let q_scale = (ias_kts / 110.0).clamp(0.35, 2.2);
+    let push_arrow = |out: &mut Vec<(Vec3, Vec3, [f32; 4])>, p0: Vec3, dir_world: Vec3, col: [f32; 4]| {
+        let len = dir_world.length();
+        if len < 0.08 {
+            return;
+        }
+        let p1 = p0 + dir_world;
+        let u = dir_world / len;
+        let ref_up = if u.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+        let side = u.cross(ref_up).normalize_or_zero();
+        let perp = side.cross(u).normalize_or_zero();
+        // Thickened shaft (central + 2 micro-offset strands for crisp MSAA readability)
+        out.push((p0, p1, col));
+        out.push((p0 + side * 0.03, p1 + side * 0.03, col));
+        out.push((p0 - side * 0.03, p1 - side * 0.03, col));
+        // 4-barb 3D arrowhead
+        let head = (len * 0.22).clamp(0.14, 0.65);
+        let spread = head * 0.42;
+        let base = p1 - u * head;
+        out.push((p1, base + side * spread, col));
+        out.push((p1, base - side * spread, col));
+        out.push((p1, base + perp * spread, col));
+        out.push((p1, base - perp * spread, col));
+    };
+
+    for wing in &acf.wings {
+        let n_el = wing.elements.clamp(2, 10);
+        let dih = wing.dihedral_deg.to_radians();
+        let swp = wing.sweep_deg.to_radians();
+        let span_dir = Vec3::new(
+            wing.side_mult * dih.cos() * swp.cos(),
+            dih.sin(),
+            swp.sin(),
+        )
+        .normalize_or_zero();
+        let is_vstab = wing.dihedral_deg.abs() > 60.0;
+        let normal_local = if is_vstab {
+            Vec3::X
+        } else {
+            Vec3::new(-wing.side_mult * dih.sin(), dih.cos(), 0.0).normalize_or_zero()
+        };
+
+        for e in 0..n_el {
+            let frac = (e as f32 + 0.5) / n_el as f32;
+            let el_local = (wing.root_pos_m - acf.cg_m) + span_dir * (wing.semi_len_m * frac);
+            let el_world = aircraft_pos + aircraft_rot * el_local;
+            let chord = wing.root_chord_m + (wing.tip_chord_m - wing.root_chord_m) * frac;
+            let ellip = (1.0 - (frac * 0.92).powi(2)).max(0.18).sqrt();
+
+            let has_ail = wing.aileron_mask.get(e).copied().unwrap_or(false);
+            let has_elv = wing.elevator_mask.get(e).copied().unwrap_or(false);
+            let has_rud = wing.rudder_mask.get(e).copied().unwrap_or(false);
+            let has_flp = wing.flap_mask.get(e).copied().unwrap_or(false);
+
+            if is_vstab {
+                let side_mag = (0.35 + yaw_cmd.abs() * 1.4 + if has_rud { 0.45 } else { 0.0 })
+                    * chord
+                    * q_scale
+                    * ellip
+                    * 0.65;
+                let sgn = if yaw_cmd.abs() > 0.02 { yaw_cmd.signum() } else { 1.0 };
+                push_arrow(lines, el_world, aircraft_rot * (normal_local * side_mag * sgn), side_col);
+            } else {
+                let cl_local = (0.55
+                    + alpha_deg.clamp(-6.0, 16.0) * 0.08
+                    + if has_flp { flap_rat * 0.65 } else { 0.0 }
+                    + if has_ail { -wing.side_mult * roll_cmd * 0.55 } else { 0.0 }
+                    + if has_elv { -pitch_cmd * 0.55 } else { 0.0 })
+                .clamp(-1.2, 2.4);
+                let lift_len = cl_local * chord * q_scale * ellip * 1.35;
+                push_arrow(lines, el_world, aircraft_rot * (normal_local * lift_len), lift_col);
+            }
+
+            let drag_len = (0.38 + if has_flp { flap_rat * 0.45 } else { 0.0 })
+                * chord
+                * q_scale
+                * ellip
+                * 1.25;
+            push_arrow(lines, el_world, aircraft_rot * (Vec3::Z * drag_len), drag_col);
+        }
+    }
+
+    // Per-engine thrust vectors (-Z forward in body coordinates)
+    for eng in &acf.engine_specs {
+        let eng_world = aircraft_pos + aircraft_rot * (eng.pos_m - acf.cg_m);
+        let thrust_len = (1.6 + throt * 2.8) * (eng.prop_radius_m.max(0.75) * 0.9);
+        push_arrow(lines, eng_world, aircraft_rot * (Vec3::NEG_Z * thrust_len), thrust_col);
+    }
+}
+
 /// Append a forked 3D cloud-to-ground lightning bolt (electric-white core + violet-blue plasma branches)
 /// for X-Plane 10/11 thunderstorm scenes.
 pub fn append_lightning_bolt_3d(
@@ -6218,5 +6333,28 @@ mod particle_tests {
         assert!(inn.is_visible(false) && !out.is_visible(false) && std.is_visible(false));
         // Outside Chase/Orbit (is_external = true): OUT (3D pilot) visible, INN hidden!
         assert!(!inn.is_visible(true) && out.is_visible(true) && std.is_visible(true));
+    }
+
+    #[test]
+    fn blade_element_flight_model_vectors_3d_1to1() {
+        let acf_path = std::path::Path::new(
+            "/Users/lakomoor/ported/XPL/X-Plane 10/Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf",
+        );
+        if !acf_path.is_file() {
+            return;
+        }
+        let acf = xpl_formats::AcfAircraft::from_file(acf_path).expect("parse C172 .acf");
+        let mut dr = DataRefStore::new();
+        dr.set("sim/flightmodel/position/indicated_airspeed", 105.0);
+        dr.set("sim/flightmodel/position/alpha", 4.5);
+        dr.set("sim/cockpit2/engine/actuators/throttle_ratio[0]", 0.80);
+        let mut lines = Vec::new();
+        append_flight_model_vectors_3d(&mut lines, &acf, Vec3::ZERO, Quat::IDENTITY, &dr);
+        let green = lines.iter().filter(|l| l.2[1] > 0.9 && l.2[0] < 0.3).count();
+        let red = lines.iter().filter(|l| l.2[0] > 0.9 && l.2[1] < 0.35).count();
+        let cyan = lines.iter().filter(|l| l.2[2] > 0.9 && l.2[1] > 0.8).count();
+        assert!(green > 20, "must emit green blade-element lift vectors (got {green})");
+        assert!(red > 20, "must emit red blade-element drag vectors (got {red})");
+        assert!(cyan >= 7, "must emit cyan engine thrust vector arrow (got {cyan})");
     }
 }

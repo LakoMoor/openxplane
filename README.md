@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-175%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-178%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -35,15 +35,25 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
 
-| 1:1 Cessna 172SP Gauges — `P acf/_cus_rnd_*` & Multi-Col `-2.png` (`v11.6.0`) | Live Banking 1:1 Gauges: C172 & F-4 Phantom II (GIF, `v11.6.0`) |
+| 1:1 Cessna 172SP Radio Stack — 3x Garmin 430, XPDR & KAP 140 (`v11.8.0`) | P.180 Avanti II Glass Flight Deck & `Ctrl+M` Vectors (GIF, `v11.8.0`) |
 | :---: | :---: |
-| ![1:1 Cessna 172SP Gauges Closeup](docs/assets/screenshots/gfx_v116_c172_gauges_1to1_closeup.png) | ![1:1 Live Banking Gauges GIF](docs/assets/screenshots/ui_v116_c172_and_f4_gauges_live_bank.gif) |
-| *1:1 Davtron OAT/Clock, Twin Fuel, EGT/FF, Oil T/P, Vac/Amp, Turn Coord (`turn-2.png` + `turn.txt`) & Standard Six* | *24-frame Metal GPU capture: live banking Turn Coordinator, Horizon, ASI, Altimeter, DG & clean F-4 HSI* |
+| ![1:1 Cessna 172SP Full Radio Stack XPDR AP](docs/assets/screenshots/gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png) | ![P.180 Glass Cockpit & Ctrl+M Flight Model Vectors GIF](docs/assets/screenshots/ui_v118_p180_glass_and_flight_model_vectors_live.gif) |
+| *Hi-res 3× Garmin GNS 430 (Unit 1 synced), glowing amber `ALT 1200` XPDR & `3500 / 185` KAP 140 Autopilot* | *24-frame Metal GPU capture: P.180 Avanti II live PFD/EHSI/MFD + Cessna 172SP `Ctrl+M` 3D blade-element vectors* |
 
-| F-4 Phantom II — Crystal-Clean Mechanical HSI (`v11.6.0`) | P.180 Avanti II Ferrari — Crystal-Clean HSI & Gauges (`v11.6.0`) |
+| P.180 Avanti II — Full Live Glass PFD, EHSI & MFD Map (`v11.8.0`) | 1:1 `Rendering Options` + `Ctrl+M` 3D Flight Model Vectors (`v11.8.0`) |
 | :---: | :---: |
-| ![F-4 Phantom II Crystal-Clean HSI](docs/assets/screenshots/gfx_v116_f4_phantom_crystal_clean_hsi.png) | ![P.180 Avanti II Clean HSI Cockpit](docs/assets/screenshots/gfx_v116_p180_avanti_clean_hsi_cockpit.png) |
-| *6-column `HSI-2.png` slicer + universal `-4.png` digit-atlas guard — zero `0123456789` bleed* | *Clean right-side `HSI_12GPS_BC`, Altimeters, RMI & engine gauges on `avanti_COCKPIT_INN.obj`* |
+| ![P.180 Avanti II Full Glass PFD MFD](docs/assets/screenshots/gfx_v118_p180_avanti_full_glass_pfd_mfd_1to1.png) | ![1:1 XP10 Rendering Options & Ctrl+M Force Vectors](docs/assets/screenshots/ui_v118_xp10_rendering_options_and_flight_model_vectors.png) |
+| *Zero hardcoding: `horizon_glass_BC`, `HSI_glass_BC`, live `map_s_BC` MFD, dual `ASI_preset_BC` & `VVI_6000_BC`* | *Classic 2-column `Settings → Rendering Options` wired live to `SceneRenderer` + `Ctrl+M` lift/drag/thrust vectors* |
+
+| Schleicher ASK-21 — Live `ASI_adap_GA`, Vario & Alt (`v11.8.0`) | 1:1 Cessna 172SP Gauges — `P acf/_cus_rnd_*` & Multi-Col `-2.png` (`v11.6.0`) |
+| :---: | :---: |
+| ![ASK-21 Glider Full 1:1 Instruments](docs/assets/screenshots/gfx_v118_ask21_full_instruments_1to1.png) | ![1:1 Cessna 172SP Gauges Closeup](docs/assets/screenshots/gfx_v116_c172_gauges_1to1_closeup.png) |
+| *Universal `*_nodig` resolver brings ASK-21 `ASI_adap_GA` airspeed alive alongside clean variometer & altimeter* | *1:1 Davtron OAT/Clock, Twin Fuel, EGT/FF, Oil T/P, Vac/Amp, Turn Coord (`turn-2.png` + `turn.txt`) & Standard Six* |
+
+| Live Banking 1:1 Gauges: C172 & F-4 Phantom II (GIF, `v11.6.0`) | F-4 Phantom II — Crystal-Clean Mechanical HSI (`v11.6.0`) |
+| :---: | :---: |
+| ![1:1 Live Banking Gauges GIF](docs/assets/screenshots/ui_v116_c172_and_f4_gauges_live_bank.gif) | ![F-4 Phantom II Crystal-Clean HSI](docs/assets/screenshots/gfx_v116_f4_phantom_crystal_clean_hsi.png) |
+| *24-frame Metal GPU capture: live banking Turn Coordinator, Horizon, ASI, Altimeter, DG & clean F-4 HSI* | *6-column `HSI-2.png` slicer + universal `-4.png` digit-atlas guard — zero `0123456789` bleed* |
 
 | Schleicher ASK-21 — Clean `vvi_adap` Variometer (`v11.6.0`) | Space Shuttle Orbiter — 3D MEDS Cockpit (`v11.4.0`) |
 | :---: | :---: |
