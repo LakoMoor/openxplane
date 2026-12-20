@@ -2,6 +2,18 @@
 
 All notable changes to **OpenXPlane** are documented in this file.
 
+## [12.0.0] - 2026-12-20 (Landmark Release: 1:1 `Aircraft → Open Livery`, Interactive 4-Mode `Location → Local Map` & Universal Turboprop/Multi-Engine Instrument Resolver — 181/181 Tests)
+
+### Added & Improved
+- **1:1 X-Plane 10 `Aircraft → Open Livery` (`crates/xpl-formats/src/lib.rs`, `crates/xpl-render/src/lib.rs`, `crates/xpl-app/src/main.rs`)**:
+  - Added `DiscoveredLivery` & `discover_aircraft_liveries(aircraft_dir)` scanning `<aircraft_dir>/liveries/*` + case-insensitive subdirectory texture override priority (`<livery>/objects/<sub/>`, `<livery>/Objects/`, `<livery>/`) in `SceneRenderer::load_aircraft_with_livery` + classic `Aircraft → Open Livery...` hot-swap dialog (verified on Cessna 172SP `skyhawk waves` & 75-part 4K Zibo 737-800X `AXP KLM PH-BXW 737-800`).
+- **1:1 Interactive 4-Mode `Location → Local Map` (`crates/xpl-config/src/lib.rs`, `crates/xpl-app/src/main.rs`)**:
+  - Added `Xp10LocalMapMode` (`Textured`, `Sectional`, `Low Enroute`, `High Enroute`) & `local_map_screen_to_world_m`, click/drag aircraft teleport on the map canvas, live `Altitude / Speed / Heading / Pitch` sliders modifying `xpl-fdm` in real time, and one-click `NAV1 ILS 110.30 / VOR SEA 116.80` navaid tuning.
+- **Universal Turboprop & Multi-Engine Instrument Resolver (`crates/xpl-render/src/panel.rs`)**:
+  - Added generic `eng_rnd_<X>` → `engine_<X>` mapping (`ITT`, `Torque`, `N1`, `N2`, `CHT`, `MP`, `EPR`) + `ins_fuel_round_tape`, `ins_chrono_bc`, `ins_atmo_temp_dig`, `ann_fuel_press_lo`, `ann_inverter_off`, `ann_auto_ignit_on` — lighting up all 12 twin-turboprop dials (`93/169` resolved, **`64` live animated**) on **Beechcraft King Air C90B** (+3 unit tests — **181/181 workspace tests passing!**).
+- **Metal GPU Landmark Showcase (`--capture-showcase-v120`)**:
+  - Captured and visually verified `ui_v120_xp10_open_livery_c172_skyhawk_waves.png`, `gfx_v120_b738_klm_livery_live_swap.png`, `ui_v120_xp10_interactive_local_map_1to1.png`, `gfx_v120_king_air_c90b_turboprop_gauges_1to1.png`, and `ui_v120_live_livery_swap_and_local_map.gif`.
+
 ## [11.8.0] - 2026-12-20 (Exhaustive 1:1 X-Plane 10 Kind→Bitmap Resolver, Live EFIS MFD Map, Hi-Res 3× Garmin 430 Unit-1 Sync, 1:1 `Rendering Options` & `Ctrl+M` 3D Flight Model Force Vectors — 178/178 Tests)
 
 ### Added & Improved

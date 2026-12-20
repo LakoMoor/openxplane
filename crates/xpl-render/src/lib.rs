@@ -2238,7 +2238,14 @@ impl SceneRenderer {
                 .and_then(|tex_name| {
                     let mut search_dirs = Vec::new();
                     if let Some(ref ld) = livery_dir {
+                        if let Ok(rel_sub) = obj_parent.strip_prefix(&objects_dir) {
+                            if !rel_sub.as_os_str().is_empty() {
+                                search_dirs.push(ld.join("objects").join(rel_sub));
+                                search_dirs.push(ld.join("Objects").join(rel_sub));
+                            }
+                        }
                         search_dirs.push(ld.join("objects"));
+                        search_dirs.push(ld.join("Objects"));
                         search_dirs.push(ld.clone());
                     }
                     search_dirs.push(obj_parent.to_path_buf());

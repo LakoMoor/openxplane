@@ -89,6 +89,45 @@ pub struct DiscoveredAircraft {
     pub acf_path: PathBuf,
 }
 
+/// An installed X-Plane 10 aircraft livery (`Default` or `<aircraft_dir>/liveries/<name>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredLivery {
+    pub name: String,
+    pub dir: Option<PathBuf>,
+}
+
+/// Scan `<aircraft_dir>/liveries/*` for all installed X-Plane 10 liveries (always starting with `Default`).
+pub fn discover_aircraft_liveries(aircraft_dir: &Path) -> Vec<DiscoveredLivery> {
+    let mut out = vec![DiscoveredLivery {
+        name: "Default".to_string(),
+        dir: None,
+    }];
+    for sub in ["liveries", "Liveries"] {
+        let root = aircraft_dir.join(sub);
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        let mut found = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    if !name.starts_with('.') {
+                        found.push(DiscoveredLivery {
+                            name: name.to_string(),
+                            dir: Some(p),
+                        });
+                    }
+                }
+            }
+        }
+        found.sort_by_key(|a| a.name.to_ascii_lowercase());
+        out.extend(found);
+        break;
+    }
+    out
+}
+
 /// Scan `<xplane_dir>/Aircraft` (and `Extra Aircraft`) for all `.acf` files.
 pub fn discover_aircraft(xplane_dir: &Path) -> Vec<DiscoveredAircraft> {
     let mut list = Vec::new();
@@ -652,5 +691,22 @@ END_SOUND_ATTACHMENT
             route.len() >= 2,
             "Airway auto-router should find real airway waypoints between KSEA and KPDX"
         );
+    }
+
+    #[test]
+    fn discover_real_aircraft_liveries_1to1() {
+        let c172_dir = xplane_root().join("Aircraft/General Aviation/Cessna 172SP");
+        if !c172_dir.is_dir() {
+            return;
+        }
+        let livs = discover_aircraft_liveries(&c172_dir);
+        assert_eq!(livs[0].name, "Default");
+        assert!(livs[0].dir.is_none());
+        assert!(
+            livs.len() >= 3,
+            "Expected Default + stock Cessna 172SP liveries (got {})",
+            livs.len()
+        );
+        assert!(livs.iter().any(|l| l.name.to_ascii_lowercase().contains("skyhawk")));
     }
 }

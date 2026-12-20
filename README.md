@@ -8,7 +8,7 @@
 [![Website](https://img.shields.io/badge/Live%20Site-lakomoor.github.io%2Fopenxplane-0ea5e9?logo=githubpages&logoColor=white)](https://lakomoor.github.io/openxplane/)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Graphics](https://img.shields.io/badge/Renderer-wgpu%20(Metal%20%7C%20Vulkan%20%7C%20DX12)-6366f1)](https://wgpu.rs/)
-[![Tests](https://img.shields.io/badge/Workspace%20Tests-178%20Passing-22c55e)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Workspace%20Tests-181%20Passing-22c55e)](#testing--verification)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [**Live Website & Gallery**](https://lakomoor.github.io/openxplane/) · [**Architecture**](ARCHITECTURE.md) · [**Quickstart**](#-quickstart) · [**Contributing**](CONTRIBUTING.md)
@@ -35,15 +35,25 @@ Inspired by [**openOMSI**](https://github.com/openOMSI-org/openOMSI) and [**Open
 
 All screenshots and animated GIFs below are captured directly from OpenXPlane's headless Metal `wgpu` renderer using unmodified X-Plane 10 assets.
 
-| 1:1 Cessna 172SP Radio Stack — 3x Garmin 430, XPDR & KAP 140 (`v11.8.0`) | P.180 Avanti II Glass Flight Deck & `Ctrl+M` Vectors (GIF, `v11.8.0`) |
+| King Air C90B — 12 Live Turboprop Dials, Dual GNS 530/430 & EHSI (`v12.0.0`) | Live `Open Livery` Swap & 4-Mode `Local Map` (GIF, `v12.0.0`) |
 | :---: | :---: |
-| ![1:1 Cessna 172SP Full Radio Stack XPDR AP](docs/assets/screenshots/gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png) | ![P.180 Glass Cockpit & Ctrl+M Flight Model Vectors GIF](docs/assets/screenshots/ui_v118_p180_glass_and_flight_model_vectors_live.gif) |
-| *Hi-res 3× Garmin GNS 430 (Unit 1 synced), glowing amber `ALT 1200` XPDR & `3500 / 185` KAP 140 Autopilot* | *24-frame Metal GPU capture: P.180 Avanti II live PFD/EHSI/MFD + Cessna 172SP `Ctrl+M` 3D blade-element vectors* |
+| ![King Air C90B 1:1 Turboprop Cockpit](docs/assets/screenshots/gfx_v120_king_air_c90b_turboprop_gauges_1to1.png) | ![Live Livery Swap & 4-Mode Local Map GIF](docs/assets/screenshots/ui_v120_live_livery_swap_and_local_map.gif) |
+| *64 live animated gauges: Dual ITT/Torque/Prop/N1/FF/Oil, Dual GNS 530+430, clean EHSI & `N43XS`* | *24-frame Metal GPU capture: hot-swapping 4 C172 liveries + cycling all 4 `Local Map` chart modes* |
 
-| P.180 Avanti II — Full Live Glass PFD, EHSI & MFD Map (`v11.8.0`) | 1:1 `Rendering Options` + `Ctrl+M` 3D Flight Model Vectors (`v11.8.0`) |
+| Zibo 737-800X — Live `KLM PH-BXW` Livery Hot-Swap (`v12.0.0`) | 1:1 `Aircraft → Open Livery` — C172 `skyhawk waves` (`v12.0.0`) |
 | :---: | :---: |
-| ![P.180 Avanti II Full Glass PFD MFD](docs/assets/screenshots/gfx_v118_p180_avanti_full_glass_pfd_mfd_1to1.png) | ![1:1 XP10 Rendering Options & Ctrl+M Force Vectors](docs/assets/screenshots/ui_v118_xp10_rendering_options_and_flight_model_vectors.png) |
-| *Zero hardcoding: `horizon_glass_BC`, `HSI_glass_BC`, live `map_s_BC` MFD, dual `ASI_preset_BC` & `VVI_6000_BC`* | *Classic 2-column `Settings → Rendering Options` wired live to `SceneRenderer` + `Ctrl+M` lift/drag/thrust vectors* |
+| ![Zibo 737-800X KLM Livery Swap](docs/assets/screenshots/gfx_v120_b738_klm_livery_live_swap.png) | ![1:1 XP10 Open Livery Cessna 172SP](docs/assets/screenshots/ui_v120_xp10_open_livery_c172_skyhawk_waves.png) |
+| *Universal `liveries/<name>/objects/` `.dds`/`.png` override on 75-part 4K Boeing 737-800X* | *Classic X-Plane 10 `Open Livery` dialog repainting Cessna 172SP live on Metal GPU* |
+
+| 1:1 Interactive 4-Mode `Location → Local Map` (`v12.0.0`) | 1:1 Cessna 172SP Radio Stack — 3x Garmin 430, XPDR & KAP 140 (`v11.8.0`) |
+| :---: | :---: |
+| ![1:1 Interactive Local Map](docs/assets/screenshots/ui_v120_xp10_interactive_local_map_1to1.png) | ![1:1 Cessna 172SP Full Radio Stack XPDR AP](docs/assets/screenshots/gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png) |
+| *`Textured / Sectional / Low / High Enroute`, click-drag teleport, live `Alt/Spd/Hdg/Pit` & 1-click NAV tune* | *Hi-res 3× Garmin GNS 430 (Unit 1 synced), glowing amber `ALT 1200` XPDR & `3500 / 185` KAP 140 Autopilot* |
+
+| P.180 Avanti II Glass Flight Deck & `Ctrl+M` Vectors (GIF, `v11.8.0`) | P.180 Avanti II — Full Live Glass PFD, EHSI & MFD Map (`v11.8.0`) |
+| :---: | :---: |
+| ![P.180 Glass Cockpit & Ctrl+M Flight Model Vectors GIF](docs/assets/screenshots/ui_v118_p180_glass_and_flight_model_vectors_live.gif) | ![P.180 Avanti II Full Glass PFD MFD](docs/assets/screenshots/gfx_v118_p180_avanti_full_glass_pfd_mfd_1to1.png) |
+| *24-frame Metal GPU capture: P.180 Avanti II live PFD/EHSI/MFD + Cessna 172SP `Ctrl+M` 3D blade-element vectors* | *Zero hardcoding: `horizon_glass_BC`, `HSI_glass_BC`, live `map_s_BC` MFD, dual `ASI_preset_BC` & `VVI_6000_BC`* |
 
 | Schleicher ASK-21 — Live `ASI_adap_GA`, Vario & Alt (`v11.8.0`) | 1:1 Cessna 172SP Gauges — `P acf/_cus_rnd_*` & Multi-Col `-2.png` (`v11.6.0`) |
 | :---: | :---: |

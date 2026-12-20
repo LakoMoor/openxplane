@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <div class="pill">v11.8.0 &middot; RUST &middot; WGPU &middot; 178/178 TESTS PASSING</div>
+          <div class="pill">v12.0.0 &middot; RUST &middot; WGPU &middot; 181/181 TESTS PASSING</div>
           <h1>An Open-Source 1:1 Flight Simulator Engine for <span>X-Plane 10/11</span></h1>
           <p class="lead">
             Inspired by OpenMW and OpenOMSI, <strong>OpenXPlane</strong> is a modular 64-bit Rust reimplementation of the X-Plane 10/11 runtime. Fly unmodified <code>.acf</code> aircraft (including study-level Zibo 737-800X &amp; B747-400) with 1:1 per-engine blade-element physics, live 3D glass cockpits, embedded XLua &amp; XPLM 3.0 SDK, native VATSIM FSD online networking, 5-channel 3D audio, USB HID HOTAS, and A* ATC taxi routing.
@@ -64,6 +64,41 @@
           <p>Captured directly from OpenXPlane&rsquo;s <code>wgpu</code> Metal renderer using unmodified X-Plane 10 stock Cessna 172SP &amp; KSEA assets. Click any image to inspect full-size.</p>
         </div>
         <div class="gallery-grid">
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v120_king_air_c90b_turboprop_gauges_1to1.png" alt="Beechcraft King Air C90B 3D cockpit with 12 live turboprop engine gauges (ITT, Torque, Prop RPM, N1, Fuel Flow, Oil), Dual Garmin GNS 530 and 430, clean EADI/EHSI and real N43XS tailnum" data-lightbox="King Air C90B — 64 Live Animated 1:1 Gauges (v12.0.0) — Universal eng_rnd_* -> engine_* resolver lights up all 12 turboprop engine dials alongside Dual GNS 530/430, EADI/EHSI & N43XS." />
+            <figcaption>
+              <strong>King Air C90B 1:1 Turboprop Cockpit (v12.0.0)</strong>
+              <span>12 live ITT/TRQ/RPM/N1/FF/Oil dials, Dual GNS 530/430 &amp; clean EHSI.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/gfx_v120_b738_klm_livery_live_swap.png" alt="Boeing 737-800X hot-swapped live into royal-blue KLM PH-BXW livery flying over Puget Sound on Apple M4 Metal wgpu" data-lightbox="Zibo 737-800X — Live KLM PH-BXW Livery Hot-Swap (v12.0.0) — Universal X-Plane 10 liveries/<name>/objects/ texture override across all 75 4K OBJ8 parts." />
+            <figcaption>
+              <strong>Zibo 737-800X KLM Livery Swap (v12.0.0)</strong>
+              <span>Live <code>Open Livery</code> hot-swap on 75-part 4K Boeing 737-800X.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v120_xp10_open_livery_c172_skyhawk_waves.png" alt="1:1 X-Plane 10 Aircraft Open Livery dialog repainting Cessna 172SP live into skyhawk waves livery" data-lightbox="1:1 X-Plane 10 Aircraft -> Open Livery (v12.0.0) — Instant live livery hot-swapping across all installed stock & third-party liveries." />
+            <figcaption>
+              <strong>1:1 XP10 Open Livery — C172 Waves (v12.0.0)</strong>
+              <span>Instant repaint of Cessna 172SP into <code>skyhawk waves</code> livery.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v120_xp10_interactive_local_map_1to1.png" alt="1:1 Interactive X-Plane 10 Local Map in Sectional mode with 4 chart tabs, EGPWS terrain, ILS feathers, VOR roses, AI traffic, click-drag teleport and live Alt/Spd/Hdg/Pit sliders" data-lightbox="1:1 Interactive X-Plane 10 Local Map (v12.0.0) — 4 chart modes (Textured/Sectional/Low/High Enroute), click-drag teleport, Alt/Spd/Hdg/Pit sliders & 1-click NAV tuning." />
+            <figcaption>
+              <strong>1:1 Interactive 4-Mode Local Map (v12.0.0)</strong>
+              <span>Click-drag teleport, 4 chart modes, <code>Alt/Spd/Hdg/Pit</code> &amp; NAV tune.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="assets/screenshots/ui_v120_live_livery_swap_and_local_map.gif" alt="24-frame animated GIF cycling all 4 Cessna 172SP liveries live and switching all 4 X-Plane 10 Local Map chart modes" data-lightbox="Live Open Livery Swap & 4-Mode Local Map (24-frame Metal GPU capture) — Cycling Default -> skyhawk -> skyhawk waves -> full_white + Textured/Sectional/Low/High Enroute map modes." />
+            <figcaption>
+              <strong>Live Livery Swap &amp; Local Map (GIF, v12.0.0)</strong>
+              <span>24-frame C172 livery cycling &amp; 4-mode <code>Local Map</code> workflow.</span>
+            </figcaption>
+          </figure>
           <figure class="shot-card">
             <img src="assets/screenshots/gfx_v118_c172_full_radio_stack_xpdr_ap_1to1.png" alt="Cessna 172SP full 1:1 3D cockpit radio stack with hi-res 3x Garmin GNS 430 Unit 1, COM1/2, ADF, glowing amber ALT 1200 Transponder and KAP 140 Autopilot 3500/185" data-lightbox="1:1 Cessna 172SP Full Radio Stack (v11.8.0) — Proportional 3x Garmin GNS 430 (Unit 1 synced), glowing amber ALT 1200 Transponder, and KAP 140 Autopilot ALT/HDG displays." />
             <figcaption>

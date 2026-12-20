@@ -212,6 +212,10 @@ struct Cli {
     #[arg(long)]
     capture_showcase_v118: Option<PathBuf>,
 
+    /// Render the v12.0.0 Landmark Release: 1:1 Open Livery (C172 & Zibo 737-800X KLM), Interactive 4-Mode Local Map & King Air C90B Turboprop Gauges
+    #[arg(long)]
+    capture_showcase_v120: Option<PathBuf>,
+
     /// Skip the OpenXPlane Launcher screen and jump straight into flight
     #[arg(long)]
     quick_start: bool,
@@ -347,6 +351,8 @@ struct OpenXPlaneApp {
     landing_banner: Option<(String, Instant)>,
     show_rendering_options: bool,
     xp10_rendering: xpl_config::Xp10RenderingOptions,
+    show_open_livery: bool,
+    local_map_mode: xpl_config::Xp10LocalMapMode,
     show_logbook: bool,
     show_ground_services: bool,
     show_checklists: bool,
@@ -703,6 +709,8 @@ impl OpenXPlaneApp {
             landing_banner: None,
             show_rendering_options: false,
             xp10_rendering: xpl_config::Xp10RenderingOptions::default(),
+            show_open_livery: false,
+            local_map_mode: xpl_config::Xp10LocalMapMode::Sectional,
             show_logbook: false,
             show_ground_services: false,
             show_checklists: false,
@@ -1820,6 +1828,10 @@ impl OpenXPlaneApp {
                         self.show_open_aircraft = true;
                         ui.close_menu();
                     }
+                    if ui.button("Open Livery...").clicked() {
+                        self.show_open_livery = true;
+                        ui.close_menu();
+                    }
                     if ui.button("Aircraft & Situations (Special Starts / AI)...").clicked() {
                         self.show_aircraft_situations = true;
                         ui.close_menu();
@@ -2563,31 +2575,75 @@ impl OpenXPlaneApp {
         // X-Plane 10/11 Local Map (M) & Instructor Operator Station (IOS) — Runways, ILS Feather Cones, VOR Compass Roses & Track
         if self.show_local_map {
             let mut open = self.show_local_map;
-            egui::Window::new(format!("Local Map (IFR Low Enroute / IOS) — {}", self.runway_scene.airport_icao))
+            egui::Window::new(format!(
+                "Local Map ({}) — {}",
+                self.local_map_mode.label(),
+                self.runway_scene.airport_icao
+            ))
                 .open(&mut open)
-                .default_pos([28.0, 148.0])
-                .default_size([670.0, 420.0])
+                .default_pos([28.0, 56.0])
+                .default_size([720.0, 465.0])
                 .resizable(false)
                 .show(&self.egui_ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
+                            // 1:1 X-Plane 10 4-Mode Chart Tabs (Textured / Sectional / Low Enroute / High Enroute)
                             ui.horizontal(|ui| {
-                                ui.label("Range (NM):");
-                                ui.add(egui::Slider::new(&mut self.map_zoom_nm, 2.0..=30.0));
-                                ui.label(egui::RichText::new("IFR Low Enroute").small().color(egui::Color32::from_rgb(56, 189, 248)));
+                                for mode in xpl_config::Xp10LocalMapMode::ALL {
+                                    if ui
+                                        .selectable_label(self.local_map_mode == mode, mode.label())
+                                        .clicked()
+                                    {
+                                        self.local_map_mode = mode;
+                                    }
+                                }
+                                ui.separator();
+                                ui.label("NM:");
+                                ui.add(egui::Slider::new(&mut self.map_zoom_nm, 2.0..=30.0).show_value(true));
                             });
 
-                            let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(455.0, 365.0),
-                                egui::Sense::hover(),
+                            let (rect, resp) = ui.allocate_exact_size(
+                                egui::vec2(465.0, 390.0),
+                                egui::Sense::click_and_drag(),
                             );
                             let painter = ui.painter_at(rect);
-                            painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(13, 21, 32));
-                            painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(44, 72, 108)));
+                            let bg_rgb = self.local_map_mode.bg_rgb();
+                            painter.rect_filled(
+                                rect,
+                                4.0,
+                                egui::Color32::from_rgb(bg_rgb[0], bg_rgb[1], bg_rgb[2]),
+                            );
+                            painter.rect_stroke(
+                                rect,
+                                4.0,
+                                egui::Stroke::new(1.0, egui::Color32::from_rgb(44, 72, 108)),
+                            );
 
                             let ac = self.fdm.state.position_m;
                             let range_m = self.map_zoom_nm * 1852.0;
                             let px_per_m = (rect.width().min(rect.height()) * 0.48) / range_m;
+
+                            // Interactive click/drag anywhere on Local Map teleports aircraft in real time!
+                            if (resp.clicked() || resp.dragged()) && resp.interact_pointer_pos().is_some() {
+                                if let Some(ptr) = resp.interact_pointer_pos() {
+                                    let (wx, wz) = xpl_config::local_map_screen_to_world_m(
+                                        ptr.x,
+                                        ptr.y,
+                                        rect.center().x,
+                                        rect.center().y,
+                                        ac.x,
+                                        ac.z,
+                                        px_per_m,
+                                    );
+                                    let ground_y = self.runway_scene.sample_ground_y_local(wx, wz);
+                                    self.fdm.state.position_m.x = wx;
+                                    self.fdm.state.position_m.z = wz;
+                                    if self.fdm.state.position_m.y < ground_y + 150.0 {
+                                        self.fdm.state.position_m.y = ground_y + 300.0;
+                                    }
+                                    self.fdm.state.on_ground = false;
+                                }
+                            }
 
                             // Live EGPWS DSF Terrain Radar (16×16 color-coded elevation cells relative to aircraft)
                             let grid_n = 16usize;
@@ -2805,21 +2861,66 @@ impl OpenXPlaneApp {
 
                         ui.separator();
 
-                        // 1:1 X-Plane Instructor Operator Station (IOS) Right Sidebar
+                        // 1:1 X-Plane 10 Local Map Right Flight-Reposition & Navaid Tuning Panel
                         ui.vertical(|ui| {
-                            ui.set_width(185.0);
-                            ui.label(egui::RichText::new("INSTRUCTOR STATION (IOS)").strong().size(11.0).color(egui::Color32::from_rgb(56, 189, 248)));
+                            ui.set_width(220.0);
+                            ui.label(egui::RichText::new("FLIGHT POSITION & NAVAIDS").strong().size(11.0).color(egui::Color32::from_rgb(56, 189, 248)));
                             ui.separator();
-                            ui.monospace(format!("APT:  {} (433 ft)", self.runway_scene.airport_icao));
-                            ui.monospace("ILS:  16L 110.30 MHz");
-                            ui.monospace("CRS:  162°  GS 3.0°");
+                            ui.monospace(format!("APT: {}  ({:.0} ft)", self.runway_scene.airport_icao, alt_msl_ft));
+                            ui.small("Click/Drag map to move aircraft");
+                            ui.add_space(4.0);
+
+                            let mut alt_sl = (self.fdm.state.position_m.y / 0.3048 + 433.0).clamp(433.0, 45_000.0);
+                            ui.horizontal(|ui| {
+                                ui.label("Alt:");
+                                if ui.add(egui::Slider::new(&mut alt_sl, 433.0..=25_000.0).suffix(" ft")).changed() {
+                                    self.fdm.state.position_m.y = ((alt_sl - 433.0) * 0.3048).max(2.0);
+                                    self.fdm.state.on_ground = false;
+                                }
+                            });
+                            let mut spd_sl = (self.fdm.state.velocity_world.length() * 1.943_844).clamp(0.0, 450.0);
+                            ui.horizontal(|ui| {
+                                ui.label("Spd:");
+                                if ui.add(egui::Slider::new(&mut spd_sl, 0.0..=350.0).suffix(" kt")).changed() {
+                                    let hdg_r = self.fdm.state.heading_deg.to_radians();
+                                    let fwd = Vec3::new(hdg_r.sin(), 0.0, -hdg_r.cos());
+                                    self.fdm.state.velocity_world = fwd * (spd_sl / 1.943_844);
+                                }
+                            });
+                            let mut hdg_sl = self.fdm.state.heading_deg.rem_euclid(360.0);
+                            ui.horizontal(|ui| {
+                                ui.label("Hdg:");
+                                if ui.add(egui::Slider::new(&mut hdg_sl, 0.0..=359.0).suffix("°")).changed() {
+                                    self.fdm.state.heading_deg = hdg_sl;
+                                    self.fdm.state.orientation = glam::Quat::from_rotation_y(-hdg_sl.to_radians());
+                                }
+                            });
+                            let mut pit_sl = self.fdm.state.pitch_deg.clamp(-20.0, 25.0);
+                            ui.horizontal(|ui| {
+                                ui.label("Pit:");
+                                if ui.add(egui::Slider::new(&mut pit_sl, -15.0..=20.0).suffix("°")).changed() {
+                                    self.fdm.state.pitch_deg = pit_sl;
+                                    self.fdm.state.orientation = glam::Quat::from_rotation_y(-self.fdm.state.heading_deg.to_radians())
+                                        * glam::Quat::from_rotation_x(pit_sl.to_radians());
+                                }
+                            });
                             ui.separator();
-                            ui.monospace(format!("ALT:  {:5.0} ft MSL", alt_msl_ft));
-                            ui.monospace(format!("IAS:  {:5.1} kt", s.velocity_world.length() * 1.943_844));
-                            ui.monospace(format!("HDG:  {:03.0}° MAG", self.fdm.state.heading_deg));
+                            ui.label(egui::RichText::new("One-Click Navaid Tune:").small());
+                            ui.horizontal(|ui| {
+                                if ui.small_button("NAV1 ILS 110.30").clicked() {
+                                    self.garmin_n1.nav_active_10khz = 11030;
+                                    self.datarefs.set("sim/cockpit/radios/nav1_freq_hz", 11030.0);
+                                    self.status_msg = "Tuned NAV1 -> ILS 16L 110.30 MHz".into();
+                                }
+                                if ui.small_button("VOR SEA 116.80").clicked() {
+                                    self.garmin_n1.nav_active_10khz = 11680;
+                                    self.datarefs.set("sim/cockpit/radios/nav1_freq_hz", 11680.0);
+                                    self.status_msg = "Tuned NAV1 -> SEA VOR 116.80 MHz".into();
+                                }
+                            });
                             ui.separator();
-                            ui.label(egui::RichText::new("Quick Position:").small());
-                            if ui.button("✈ 3 NM Final (ILS 16L)").clicked() {
+                            ui.label(egui::RichText::new("Quick Approach:").small());
+                            if ui.button("3 NM Final (ILS 16L)").clicked() {
                                 if let Some(rwy) = self.runway_scene.runways.first() {
                                     let dir = Vec3::new(rwy.end2.x - rwy.end1.x, 0.0, rwy.end2.z - rwy.end1.z)
                                         .normalize_or_zero();
@@ -2835,7 +2936,7 @@ impl OpenXPlaneApp {
                                     self.controls.flaps = 0.5;
                                 }
                             }
-                            if ui.button("✈ 10 NM Final (ILS 16L)").clicked() {
+                            if ui.button("10 NM Final (ILS 16L)").clicked() {
                                 if let Some(rwy) = self.runway_scene.runways.first() {
                                     let dir = Vec3::new(rwy.end2.x - rwy.end1.x, 0.0, rwy.end2.z - rwy.end1.z)
                                         .normalize_or_zero();
@@ -2846,8 +2947,8 @@ impl OpenXPlaneApp {
                                     self.fdm.state.on_ground = false;
                                 }
                             }
-                            ui.add_space(6.0);
-                            ui.small("Green cones: ILS Localizer\nCyan rings: VOR Roses\nMagenta: Active FMS Route");
+                            ui.add_space(4.0);
+                            ui.small("Green: ILS  Cyan: VOR  Magenta: FMS");
                         });
                     });
                 });
@@ -3812,6 +3913,62 @@ impl OpenXPlaneApp {
                 self.launch_special_start(st);
             }
             self.show_aircraft_situations = open && !close_now;
+        }
+
+        // 1:1 Classic X-Plane 10 Aircraft -> Open Livery Dialog (live hot-swap of liveries/<name>/objects/*)
+        if self.show_open_livery {
+            let mut open = self.show_open_livery;
+            let mut close_now = false;
+            let mut apply_idx: Option<usize> = None;
+            egui::Window::new(format!("Open Livery — {}", self.acf.name))
+                .open(&mut open)
+                .default_pos([28.0, 56.0])
+                .default_width(360.0)
+                .resizable(false)
+                .show(&self.egui_ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong(format!("Installed Liveries ({})", self.liveries.len()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Close").clicked() {
+                                close_now = true;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                        for (idx, liv) in self.liveries.iter().enumerate() {
+                            let selected = self.selected_livery_idx == idx;
+                            if ui.selectable_label(selected, liv).clicked() {
+                                self.selected_livery_idx = idx;
+                                apply_idx = Some(idx);
+                            }
+                        }
+                    });
+                    ui.separator();
+                    let cur = self
+                        .liveries
+                        .get(self.selected_livery_idx)
+                        .map(String::as_str)
+                        .unwrap_or("Default");
+                    ui.monospace(format!("Active Livery: {cur}"));
+                });
+            if let Some(idx) = apply_idx {
+                let liv = self
+                    .liveries
+                    .get(idx)
+                    .cloned()
+                    .unwrap_or_else(|| "Default".to_string());
+                let aircraft_dir = self
+                    .aircraft_path
+                    .parent()
+                    .unwrap_or(&self.xplane_dir)
+                    .to_path_buf();
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.load_aircraft_with_livery(&self.acf, &aircraft_dir, Some(&liv));
+                }
+                self.status_msg = format!("Applied Livery: {liv}");
+            }
+            self.show_open_livery = open && !close_now;
         }
 
         // 1:1 X-Plane 10 File -> Open Aircraft Browser (All stock & third-party .acf files by category)
@@ -15582,6 +15739,277 @@ fn capture_showcase_v118(mut app: OpenXPlaneApp, out_dir: &Path) {
     }
 }
 
+/// v12.0.0 Landmark Showcase: 1:1 X-Plane 10 `Aircraft -> Open Livery` (Cessna 172SP `skyhawk waves` & Zibo 737-800X `KLM`),
+/// Interactive 4-Mode `Location -> Local Map` (`Textured / Sectional / Low Enroute / High Enroute` + click-to-reposition + Alt/Spd/Hdg/Pit sliders),
+/// and Beechcraft King Air C90B turboprop engine cluster (`eng_rnd_* -> engine_*`).
+fn capture_showcase_v120(mut app: OpenXPlaneApp, out_dir: &Path) {
+    std::fs::create_dir_all(out_dir).expect("create v120 showcase dir");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("No GPU adapter found for v12.0 showcase");
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("openxplane_showcase_v120"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .expect("Failed to request GPU device");
+    let mut renderer = SceneRenderer::new_headless(device, queue, 1600, 900);
+    renderer.load_runway_scene_textured(&app.runway_scene, &app.xplane_dir);
+    renderer.load_scenery_objects(
+        &app.runway_scene,
+        &app.xplane_dir,
+        &app.scenery_library,
+        6000.0,
+        250,
+    );
+    renderer.visibility_m = 36_000.0;
+    app.use_xp10_classic_theme = true;
+    app.profile.auto_hide_menubar = false;
+    app.in_launcher = false;
+    app.show_hud_panel = false;
+    app.show_six_pack = false;
+    app.show_flight_strip = false;
+    app.show_data_output = false;
+
+    let make_dr = |hdg: f32, ias: f32, alt_ft: f32, pitch: f32, roll: f32, is_ext: bool| {
+        let mut dr = DataRefStore::new();
+        let ctrl = FlightControls {
+            throttle: 0.78,
+            prop_ratio: 1.0,
+            mixture: 0.90,
+            gear_down: false,
+            ..FlightControls::default()
+        };
+        ctrl.publish_cockpit_actuators(&mut dr);
+        dr.set("sim/graphics/view/view_is_external", if is_ext { 1.0 } else { 0.0 });
+        dr.set("sim/flightmodel/position/indicated_airspeed", ias);
+        dr.set("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", ias);
+        dr.set("sim/cockpit2/gauges/indicators/altitude_ft_pilot", alt_ft);
+        dr.set("sim/cockpit2/gauges/indicators/vvi_fpm_pilot", 450.0);
+        dr.set("sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot", hdg);
+        dr.set("sim/cockpit2/autopilot/heading_dial_deg_mag_pilot", (hdg + 20.0).rem_euclid(360.0));
+        dr.set("sim/cockpit2/autopilot/altitude_dial_ft", 8500.0);
+        dr.set("sim/flightmodel/position/psi", hdg);
+        dr.set("sim/flightmodel/position/theta", pitch);
+        dr.set("sim/flightmodel/position/phi", roll);
+        dr.set("sim/cockpit2/gauges/indicators/pitch_electric_deg_pilot", pitch);
+        dr.set("sim/cockpit2/gauges/indicators/roll_electric_deg_pilot", roll);
+        dr.set("sim/flightmodel/engine/POINT_tacrad[0]", 2000.0 * std::f32::consts::TAU / 60.0);
+        dr.set("sim/cockpit2/engine/indicators/ITT_deg_C[0]", 665.0);
+        dr.set("sim/cockpit2/engine/indicators/torque_n_mtr[0]", 1350.0);
+        dr.set("sim/cockpit2/engine/indicators/N1_percent[0]", 89.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[0]", 1.0);
+        dr.set("sim/flightmodel2/engines/prop_is_disc[1]", 1.0);
+        dr.set("sim/cockpit/radios/com1_freq_hz", 11990.0);
+        dr.set("sim/cockpit/radios/nav1_freq_hz", 11680.0);
+        dr.set("sim/cockpit/radios/transponder_code", 1200.0);
+        dr.set("sim/cockpit/radios/transponder_mode", 3.0);
+        dr
+    };
+
+    let ac_p = Vec3::new(-1100.0, 420.0, -520.0);
+    let ac_r = Quat::from_rotation_y(0.42) * Quat::from_rotation_z(-0.08) * Quat::from_rotation_x(0.03);
+    let mut gif_frames: Vec<Vec<u8>> = Vec::with_capacity(24);
+
+    // 1. ui_v120_xp10_open_livery_c172_skyhawk_waves.png (1:1 Open Livery dialog + live-repainted Cessna 172SP!)
+    let c172_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/Cessna 172SP/Cessna_172SP.acf");
+    let c172_acf = AcfAircraft::from_file(&c172_path).expect("load C172");
+    let c172_dir = c172_path.parent().unwrap().to_path_buf();
+    let c172_livs = xpl_formats::discover_aircraft_liveries(&c172_dir);
+    app.acf = c172_acf.clone();
+    app.aircraft_path = c172_path.clone();
+    app.liveries = c172_livs.iter().map(|l| l.name.clone()).collect();
+    let waves_idx = app
+        .liveries
+        .iter()
+        .position(|l| l.eq_ignore_ascii_case("skyhawk waves"))
+        .unwrap_or(0);
+    app.selected_livery_idx = waves_idx;
+    renderer.load_aircraft_with_livery(&c172_acf, &c172_dir, Some("skyhawk waves"));
+    app.show_open_livery = true;
+    {
+        let dr_ext = make_dr(165.0, 108.0, 2600.0, 2.5, -8.0, true);
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        renderer
+            .render_to_png_with_ui(
+                ac_p + Vec3::new(10.5, 2.8, 10.0),
+                ac_p + Vec3::new(-1.8, -0.2, 0.0),
+                ac_p,
+                ac_r,
+                &dr_ext,
+                15.0,
+                &[],
+                &jobs,
+                &delta,
+                &out_dir.join("ui_v120_xp10_open_livery_c172_skyhawk_waves.png"),
+            )
+            .expect("save ui_v120_xp10_open_livery_c172_skyhawk_waves.png");
+        log::info!("Saved ui_v120_xp10_open_livery_c172_skyhawk_waves.png");
+    }
+
+    // First 12 GIF frames: cycle all 4 Cessna 172SP liveries (Default -> skyhawk -> skyhawk waves -> full_white)
+    let liv_names = ["Default", "skyhawk", "skyhawk waves", "full_white"];
+    for f in 0..12 {
+        let lidx = (f / 3).min(liv_names.len() - 1);
+        let lname = liv_names[lidx];
+        if f % 3 == 0 {
+            renderer.load_aircraft_with_livery(&c172_acf, &c172_dir, Some(lname));
+            app.selected_livery_idx = app
+                .liveries
+                .iter()
+                .position(|l| l.eq_ignore_ascii_case(lname))
+                .unwrap_or(0);
+        }
+        let ang = 0.65 + (f as f32 / 11.0) * 0.7;
+        let dr_f = make_dr(165.0, 108.0, 2600.0, 2.5, -8.0, true);
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                ac_p + Vec3::new(ang.cos() * 12.0, 2.8, ang.sin() * 12.0),
+                ac_p + Vec3::new(-1.8, -0.2, 0.0),
+                ac_p,
+                ac_r,
+                &dr_f,
+                15.0,
+                &[],
+                &jobs,
+                &delta,
+            )
+            .expect("render livery gif frame");
+        gif_frames.push(rgba);
+    }
+    app.show_open_livery = false;
+
+    // 2. ui_v120_xp10_interactive_local_map_1to1.png (1:1 Interactive 4-Mode Local Map!)
+    app.show_local_map = true;
+    app.local_map_mode = xpl_config::Xp10LocalMapMode::Sectional;
+    app.fdm.state.position_m = Vec3::new(0.0, 650.0, -3200.0);
+    app.fdm.state.heading_deg = 162.0;
+    app.fdm.state.velocity_world = Vec3::new(14.0, 0.0, 48.0);
+    {
+        let dr_m = make_dr(162.0, 105.0, 2565.0, 1.5, -4.0, true);
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        renderer
+            .render_to_png_with_ui(
+                ac_p + Vec3::new(11.0, 3.4, 11.0),
+                ac_p + Vec3::new(-2.0, 0.0, 0.0),
+                ac_p,
+                ac_r,
+                &dr_m,
+                15.0,
+                &[],
+                &jobs,
+                &delta,
+                &out_dir.join("ui_v120_xp10_interactive_local_map_1to1.png"),
+            )
+            .expect("save ui_v120_xp10_interactive_local_map_1to1.png");
+        log::info!("Saved ui_v120_xp10_interactive_local_map_1to1.png");
+    }
+
+    // Last 12 GIF frames: cycle all 4 X-Plane 10 Local Map modes (Textured -> Sectional -> Low Enroute -> High Enroute)
+    for f in 0..12 {
+        app.local_map_mode = xpl_config::Xp10LocalMapMode::ALL[(f / 3).min(3)];
+        app.fdm.state.heading_deg = (155.0 + f as f32 * 4.0).rem_euclid(360.0);
+        let dr_m = make_dr(app.fdm.state.heading_deg, 105.0, 2565.0, 1.5, -4.0, true);
+        let (jobs, delta) = run_headless_ui_pass(&mut app, &mut renderer);
+        let rgba = renderer
+            .render_to_rgba_with_ui(
+                ac_p + Vec3::new(11.0, 3.4, 11.0),
+                ac_p + Vec3::new(-2.0, 0.0, 0.0),
+                ac_p,
+                ac_r,
+                &dr_m,
+                15.0,
+                &[],
+                &jobs,
+                &delta,
+            )
+            .expect("render local map gif frame");
+        gif_frames.push(rgba);
+    }
+    app.show_local_map = false;
+
+    if !gif_frames.is_empty() {
+        save_animated_gif(
+            &gif_frames,
+            1600,
+            900,
+            720,
+            405,
+            150,
+            &out_dir.join("ui_v120_live_livery_swap_and_local_map.gif"),
+        )
+        .expect("save ui_v120_live_livery_swap_and_local_map.gif");
+        log::info!(
+            "Saved ui_v120_live_livery_swap_and_local_map.gif ({} frames)",
+            gif_frames.len()
+        );
+    }
+
+    // 3. gfx_v120_b738_klm_livery_live_swap.png (Zibo 737-800X live KLM royal-blue livery swap!)
+    let b738_path = app
+        .xplane_dir
+        .join("Aircraft/Heavy Metal/B737-800X/b738.acf");
+    if b738_path.is_file() {
+        if let Ok(b738_acf) = AcfAircraft::from_file(&b738_path) {
+            let b738_dir = b738_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft_with_livery(&b738_acf, &b738_dir, Some("AXP KLM PH-BXW 737-800"));
+            let dr_738 = make_dr(165.0, 240.0, 4500.0, 4.5, -10.0, true);
+            renderer
+                .render_to_png(
+                    ac_p + Vec3::new(26.0, 6.5, 24.0),
+                    ac_p + Vec3::new(0.0, 0.5, 0.0),
+                    ac_p,
+                    ac_r,
+                    &dr_738,
+                    15.2,
+                    &[],
+                    &out_dir.join("gfx_v120_b738_klm_livery_live_swap.png"),
+                )
+                .expect("save gfx_v120_b738_klm_livery_live_swap.png");
+            log::info!("Saved gfx_v120_b738_klm_livery_live_swap.png");
+        }
+    }
+
+    // 4. gfx_v120_king_air_c90b_turboprop_gauges_1to1.png (King Air C90B live turboprop ITT/TRQ/RPM/FF/EHSI/Garmin!)
+    let c90_path = app
+        .xplane_dir
+        .join("Aircraft/General Aviation/KingAir C90B/KingAirC90B.acf");
+    if c90_path.is_file() {
+        if let Ok(c90_acf) = AcfAircraft::from_file(&c90_path) {
+            let eye = c90_acf.pilot_eye_m - c90_acf.cg_m;
+            let dir = c90_path.parent().unwrap().to_path_buf();
+            renderer.load_aircraft(&c90_acf, &dir);
+            let cam_k = ac_p + ac_r * (eye + Vec3::new(0.22, -0.02, 0.10));
+            let tgt_k = ac_p + ac_r * (eye + Vec3::new(0.28, -0.22, -1.05));
+            let dr_k = make_dr(205.0, 215.0, 12_500.0, 2.5, -8.0, false);
+            renderer
+                .render_to_png(
+                    cam_k,
+                    tgt_k,
+                    ac_p,
+                    ac_r,
+                    &dr_k,
+                    15.2,
+                    &[],
+                    &out_dir.join("gfx_v120_king_air_c90b_turboprop_gauges_1to1.png"),
+                )
+                .expect("save gfx_v120_king_air_c90b_turboprop_gauges_1to1.png");
+            log::info!("Saved gfx_v120_king_air_c90b_turboprop_gauges_1to1.png");
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -15624,7 +16052,12 @@ fn main() {
     let showcase_v114_dir = cli.capture_showcase_v114.clone();
     let showcase_v116_dir = cli.capture_showcase_v116.clone();
     let showcase_v118_dir = cli.capture_showcase_v118.clone();
+    let showcase_v120_dir = cli.capture_showcase_v120.clone();
     let app = OpenXPlaneApp::new(cli);
+    if let Some(dir) = showcase_v120_dir {
+        capture_showcase_v120(app, &dir);
+        return;
+    }
     if let Some(dir) = showcase_v118_dir {
         capture_showcase_v118(app, &dir);
         return;

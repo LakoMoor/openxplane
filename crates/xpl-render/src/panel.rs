@@ -1772,11 +1772,16 @@ fn resolve_sprite_stem(catalog: &HashMap<String, PathBuf>, inst: &AcfPanelInstru
         "ott_gls_ann" => Some("ott_ann_gs"),
         "ott_fms_ann" => Some("ott_ann_loc"),
         "ann_fuel_quant" => Some("ann_fuel_quantity"),
+        "ann_fuel_press_lo" => Some("ann_fuel_press"),
         "ann_oil_press_lo" => Some("ann_oil_press"),
         "ann_oil_temp_hi" => Some("ann_oil_temp"),
         "ann_generator_off" => Some("ann_generator"),
+        "ann_inverter_off" => Some("ann_inverter"),
+        "ann_auto_ignit_on" => Some("ann_auto_ignit"),
+        "ins_fuel_round_tape" => Some("fuel_round_tape"),
         "ins_chrono_ga" => Some("chrono_ga"),
-        "ins_thermo_dig" => Some("thermo_digital"),
+        "ins_chrono_bc" => Some("chrono_bc"),
+        "ins_thermo_dig" | "ins_atmo_temp_dig" => Some("thermo_digital"),
         "compass_ga" => Some("compass_ga"),
         "efis_horizon" => Some("el_horizon"),
         "efis_airspeed" => Some("el_airspeed"),
@@ -1792,7 +1797,10 @@ fn resolve_sprite_stem(catalog: &HashMap<String, PathBuf>, inst: &AcfPanelInstru
     if let Some(a) = alias {
         candidates.push(a.to_string());
     }
-    // Universal X-Plane 10 Plane Maker naming rules (`*_nodig`, `vvi{2,3,5,6}k_*`, `rad_transponder_*`, `efis_map_*`)
+    // Universal X-Plane 10 Plane Maker naming rules (`*_nodig`, `eng_rnd_* -> engine_*`, `vvi{2,3,5,6}k_*`, `rad_*`, `efis_*`)
+    if let Some(rest) = kind_clean.strip_prefix("eng_rnd_") {
+        candidates.push(format!("engine_{rest}"));
+    }
     if let Some(stripped) = kind_clean.strip_suffix("_nodig") {
         candidates.push(stripped.to_string());
     }
@@ -2948,6 +2956,45 @@ mod tests {
         assert_eq!(classify_instrument("horiz_gls_BC", "horizon_glass_bc"), AnimRole::EfisHorizon);
         assert_eq!(classify_instrument("EFIS_alt_disp", "efis_disp_alt"), AnimRole::AutopilotDisp);
         assert_eq!(classify_instrument("rad_transponder_GA", "transponder_ga"), AnimRole::RadioXpdr);
+    }
+
+    #[test]
+    fn turboprop_eng_rnd_kind_resolver_1to1() {
+        let mut catalog: HashMap<String, PathBuf> = HashMap::new();
+        for stem in [
+            "engine_itt",
+            "engine_trq",
+            "engine_n1",
+            "engine_n2",
+            "engine_cht",
+            "fuel_round_tape",
+            "chrono_bc",
+            "ann_fuel_press",
+            "ann_inverter",
+        ] {
+            catalog.insert(stem.to_string(), PathBuf::from(format!("/tmp/{stem}.png")));
+        }
+        let mk = |k: &str| AcfPanelInstrument {
+            kind: k.to_string(),
+            name: k.to_string(),
+            image: String::new(),
+            pos_x: 0.0,
+            pos_y: 0.0,
+            size: 1.0,
+            dataref: String::new(),
+            digits: 3,
+            decimals: 0,
+            keyframes: Vec::new(),
+            show_conditions: Vec::new(),
+        };
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("eng_rnd_ITT")).as_deref(), Some("engine_itt"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("eng_rnd_TRQ")).as_deref(), Some("engine_trq"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("eng_rnd_N1")).as_deref(), Some("engine_n1"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("ins_fuel_round_tape")).as_deref(), Some("fuel_round_tape"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("ins_chrono_BC")).as_deref(), Some("chrono_bc"));
+        assert_eq!(resolve_sprite_stem(&catalog, &mk("ann_fuel_press_lo")).as_deref(), Some("ann_fuel_press"));
+        assert_eq!(gauge_limit_slot("eng_rnd_ITT", "engine_itt", AnimRole::SmallEngineGauge), Some(11));
+        assert_eq!(gauge_limit_slot("eng_rnd_TRQ", "engine_trq", AnimRole::SmallEngineGauge), Some(9));
     }
 
     #[test]

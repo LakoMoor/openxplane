@@ -1672,6 +1672,64 @@ impl Xp10RenderingOptions {
     }
 }
 
+/// Authentic 1:1 X-Plane 10 4-mode `Location -> Local Map` chart style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Xp10LocalMapMode {
+    Textured,
+    Sectional,
+    LowEnroute,
+    HighEnroute,
+}
+
+impl Xp10LocalMapMode {
+    pub const ALL: [Self; 4] = [
+        Self::Textured,
+        Self::Sectional,
+        Self::LowEnroute,
+        Self::HighEnroute,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Textured => "Textured",
+            Self::Sectional => "Sectional",
+            Self::LowEnroute => "Low Enroute",
+            Self::HighEnroute => "High Enroute",
+        }
+    }
+
+    /// Chart background RGB tint matching authentic X-Plane 10 map modes.
+    pub fn bg_rgb(self) -> [u8; 3] {
+        match self {
+            Self::Textured => [14, 24, 34],
+            Self::Sectional => [216, 224, 206],
+            Self::LowEnroute => [226, 232, 238],
+            Self::HighEnroute => [16, 22, 34],
+        }
+    }
+
+    pub fn is_light_chart(self) -> bool {
+        matches!(self, Self::Sectional | Self::LowEnroute)
+    }
+}
+
+/// Convert a click/drag point on the 1:1 X-Plane 10 Local Map canvas into world `(x, z)` meters.
+pub fn local_map_screen_to_world_m(
+    click_x: f32,
+    click_y: f32,
+    center_x: f32,
+    center_y: f32,
+    ac_x: f32,
+    ac_z: f32,
+    px_per_m: f32,
+) -> (f32, f32) {
+    let scale = px_per_m.max(1e-6);
+    (
+        ac_x + (click_x - center_x) / scale,
+        ac_z + (click_y - center_y) / scale,
+    )
+}
+
 /// Execute an authentic X-Plane 10 3D cockpit Garmin GNS 430/530 or Radio Stack manipulator command
 /// (e.g. `sim/GPS/g430n1_com_ff`, `sim/GPS/g430n1_nav_ff`, `sim/GPS/g430n1_cdi`, `sim/GPS/g430n1_zoom_in`,
 /// `sim/GPS/g430n1_page_up`, `sim/GPS/g430n1_fpl`, `sim/radios/stby_com1_coarse_up`, etc.).
@@ -2521,5 +2579,18 @@ mod tests {
         r.lateral_fov_deg = 20.0;
         assert_eq!(r.clamped_fov_deg(), 45.0);
         assert!(r.visibility_distance_m() >= 12_000.0);
+    }
+
+    #[test]
+    fn xp10_local_map_modes_and_reposition_math_1to1() {
+        assert_eq!(Xp10LocalMapMode::ALL.len(), 4);
+        assert!(Xp10LocalMapMode::Sectional.is_light_chart());
+        assert!(Xp10LocalMapMode::LowEnroute.is_light_chart());
+        assert!(!Xp10LocalMapMode::Textured.is_light_chart());
+        assert!(!Xp10LocalMapMode::HighEnroute.is_light_chart());
+        // Click 100 px right & 50 px up (negative Y = North = -Z) at 0.05 px/m -> +2000m E, -1000m N
+        let (wx, wz) = local_map_screen_to_world_m(300.0, 150.0, 200.0, 200.0, 100.0, -500.0, 0.05);
+        assert!((wx - 2100.0).abs() < 1e-2);
+        assert!((wz - (-1500.0)).abs() < 1e-2);
     }
 }
